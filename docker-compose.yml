@@ -14,14 +14,14 @@ services:
   #   volumes:
   #     - postgres_data:/var/lib/postgresql/data
 
-  # mongodb:
-  #   image: mongo:8
-  #   container_name: bms-mongodb
-  #   restart: unless-stopped
-  #   ports:
-  #     - "27017:27017"
-  #   volumes:
-  #     - mongodb_data:/data/db
+  mongodb:
+    image: mongo:8
+    container_name: bms-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
 
   redis:
     image: redis:7-alpine
@@ -47,6 +47,6 @@ services:
 
 volumes:
   # postgres_data:
-  # mongodb_data:
+  mongodb_data:
   redis_data:
   rabbitmq_data:
