@@ -1,0 +1,59 @@
+import { z } from 'zod';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+/**
+ * Environment variables schema with validation
+ * All env vars must be defined in .env file
+ */
+const envSchema = z.object({
+  // Server
+  PORT: z.string().default('3001'),
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+
+  // API Gateway (all external service calls go through this)
+  ISA_API_GATEWAY_URL: z.string().url('ISA_API_GATEWAY_URL is required'),
+  
+  // Hardware API Key for service-to-service communication
+  HARDWARE_API_KEY: z.string().min(1, 'HARDWARE_API_KEY is required'),
+  
+  // PostgreSQL
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+
+  // MongoDB (READ ONLY)
+  MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
+  MONGODB_EVENTS_COLLECTION: z.string().default('deviceEvents'),
+
+  // Redis
+  REDIS_HOST: z.string().default('localhost'),
+  REDIS_PORT: z.string().default('6379').transform(Number),
+
+  // RabbitMQ
+  RABBITMQ_URL: z.string().min(1, 'RABBITMQ_URL is required'),
+  RABBITMQ_DEVICE_QUEUE: z.string().default('rule-engine.events.bms'),
+
+  // JWT
+  JWT_SECRET: z.string().min(10, 'JWT_SECRET must be at least 32 characters'),
+
+  // Config engine
+  CONFIG_ENGINE_COMMAND_PATH: z.string().default('/v1/api/commands/device/111111/commands'),
+  CONFIG_ENGINE_DEVICE_PATH: z.string().default('/v1/api/devices/111111'),
+
+  // Reports
+  REPORT_OUTPUT_DIR: z.string().default('./reports'),
+});
+
+const result = envSchema.safeParse(process.env);
+
+if (!result.success) {
+    const missingVars = result.error.issues.map((err) => err.path.join('.'));
+    console.error('❌ Environment validation failed. Missing or invalid variables:');
+    console.error(missingVars.join(', '));
+    console.error(result.error.format());
+    process.exit(1);
+}
+
+export const env = result.success ? result.data : ({} as z.infer<typeof envSchema>);
+
+

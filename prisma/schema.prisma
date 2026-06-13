@@ -1,0 +1,497 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DeviceCategory {
+  ENERGY_METER
+  UG_TANK
+  AG_TANK
+  PUMP
+  VALVE
+  GENERATOR
+  LT_PANEL
+  FIRE_PUMP
+  HVAC_CHILLER
+  HVAC_AHU
+  HVAC_COOLING_TOWER
+  VRV
+  AQI_SENSOR
+  BREAKER
+  STP
+  WTP
+  LIFT
+  LIGHTING
+  FIRE_PANEL
+  CONTROLLER
+  SENSOR
+  OTHER
+}
+
+enum AreaScope {
+  SITE
+  BUILDING
+}
+
+enum FunctionalSystem {
+  WATER_SUPPLY
+  SEWAGE
+  WATER_TREATMENT
+  DG_POWER
+  ELECTRICAL
+  FIRE_SAFETY
+  HVAC
+  LIGHTING_CONTROL
+  LIFT_ELEVATOR
+  AIR_QUALITY
+  GENERIC
+}
+
+enum ReportScope {
+  SITE
+  BUILDING
+  AREA
+  DEVICE
+  ENERGY_GROUP
+}
+
+enum ReportType {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum ReportStatus {
+  PENDING
+  GENERATING
+  READY
+  FAILED
+}
+
+enum CommandStatus {
+  SENT
+  ACKNOWLEDGED
+  FAILED
+}
+
+enum ActionSource {
+  USER
+  RULE_ENGINE
+  SCHEDULE
+  SYSTEM
+}
+
+enum SnapshotInterval {
+  MIN_15
+  HOURLY
+  DAILY
+}
+
+enum AlarmState {
+  NORMAL
+  WARNING
+  ALARM
+  CRITICAL
+  MAINTENANCE
+  INACTIVE
+  SENSOR_FAULT
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model Site {
+  id                Int   @id @default(autoincrement())
+  sochiotLocationId Int      @unique
+  name              String
+  address           String?
+  city              String?
+  state             String?
+  pincode           String?
+  latitude          Float?
+  longitude         Float?
+  timezone          String   @default("Asia/Kolkata")
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  buildings    Building[]
+  areas        Area[]
+  energyGroups EnergyGroup[]
+  devices      Device[]
+  commands     DeviceCommand[]
+  actionLogs   ModuleActionLog[]
+  dgSessions   DgSession[]
+  reports      Report[]
+  tickets      Ticket[]
+
+  @@index([sochiotLocationId])
+  @@map("sites")
+}
+
+model Building {
+  id           Int   @id @default(autoincrement())
+  siteId       Int
+  site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name         String
+  code         String?
+  totalFloors  Int?
+  description  String?
+  isActive     Boolean  @default(true)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  areas   Area[]
+  devices Device[]
+  tickets Ticket[]
+
+  @@index([siteId])
+  @@map("buildings")
+}
+
+model Area {
+  id               Int           @id @default(autoincrement())
+  siteId           Int
+  site             Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  buildingId       Int?
+  building         Building?        @relation(fields: [buildingId], references: [id])
+  scope            AreaScope
+  functionalSystem FunctionalSystem @default(GENERIC)
+  name             String
+  description      String?
+  floorNumber      Int?
+  isActive         Boolean          @default(true)
+  displayOrder     Int              @default(0)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  devices Device[]
+  tickets Ticket[]
+
+  @@index([siteId])
+  @@index([buildingId])
+  @@index([siteId, scope])
+  @@index([siteId, functionalSystem])
+  @@map("areas")
+}
+
+model EnergyGroup {
+  id           Int   @id @default(autoincrement())
+  siteId       Int
+  site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  devices Device[]
+
+  @@unique([siteId, name])
+  @@index([siteId])
+  @@map("energy_groups")
+}
+
+model DeviceProfile {
+  id                String           @id @default(cuid())
+  name              String
+  category          DeviceCategory
+  functionalSystem  FunctionalSystem @default(GENERIC)
+  description       String?
+  fieldMappings     Json
+  defaultThresholds Json
+  dashboardConfig   Json?
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  devices Device[]
+
+  @@unique([category])
+  @@index([category])
+  @@index([functionalSystem])
+  @@map("device_profiles")
+}
+
+model Device {
+  id              Int        @id @default(autoincrement())
+  siteId          Int
+  site            Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  areaId          Int?
+  area            Area?         @relation(fields: [areaId], references: [id])
+  buildingId      Int?
+  building        Building?     @relation(fields: [buildingId], references: [id])
+  profileId       String
+  profile         DeviceProfile @relation(fields: [profileId], references: [id])
+  energyGroupId   Int?
+  energyGroup     EnergyGroup?  @relation(fields: [energyGroupId], references: [id])
+  sochiotDeviceId Int           @unique
+  sochiotPanelId  Int?
+  sochiotModuleId Int?
+  sochiotMeta     Json?
+  name            String
+  description     String?
+  serialNumber    String?
+  category        DeviceCategory
+  displayOrder    Int           @default(0)
+  thresholdConfig Json?
+  liveFields      Json?
+  isActive        Boolean       @default(true)
+  installedAt     DateTime?
+  lastSeenAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  commands    DeviceCommand[]
+  actionLogs  ModuleActionLog[]
+  dgSessions  DgSession[]
+  reportItems ReportDevice[]
+  tickets     Ticket[]
+
+  @@index([siteId])
+  @@index([areaId])
+  @@index([buildingId])
+  @@index([sochiotDeviceId])
+  @@index([profileId])
+  @@index([energyGroupId])
+  @@index([siteId, category])
+  @@map("devices")
+}
+
+model TelemetrySnapshot {
+  id              String           @id @default(cuid())
+  siteId          String
+  sochiotDeviceId Int
+  deviceId        String
+  fieldKey        String
+  interval        SnapshotInterval
+  windowStart     DateTime
+  windowEnd       DateTime
+  avgValue        Float?
+  minValue        Float?
+  maxValue        Float?
+  firstValue      Float?
+  lastValue       Float?
+  sumValue        Float?
+  readingCount    Int              @default(0)
+  alarmState      AlarmState       @default(NORMAL)
+  alarmCount      Int              @default(0)
+  normalCount     Int              @default(0)
+  maintenanceCount Int             @default(0)
+  sensorFaultCount Int             @default(0)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@unique([sochiotDeviceId, fieldKey, interval, windowStart])
+  @@index([siteId, interval, windowStart])
+  @@index([sochiotDeviceId, interval, windowStart])
+  @@index([deviceId, interval, windowStart])
+  @@index([deviceId, fieldKey, interval, windowStart])
+  @@map("telemetry_snapshots")
+}
+
+model DeviceCommand {
+  id                Int        @id @default(autoincrement())
+  siteId            Int
+  site              Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  deviceId          Int
+  device            Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  requestedByUserId String?
+  source            ActionSource
+  fieldKey          String
+  commandValue      String
+  sochiotPayload    Json?
+  sochiotResponse   Json?
+  status            CommandStatus @default(SENT)
+  sentAt            DateTime      @default(now())
+  acknowledgedAt    DateTime?
+  failedAt          DateTime?
+  errorMessage      String?
+  ipAddress         String?
+  userAgent         String?
+  metadata          Json?
+
+  @@index([deviceId])
+  @@index([siteId])
+  @@index([deviceId, sentAt])
+  @@index([requestedByUserId])
+  @@map("device_commands")
+}
+
+model ModuleActionLog {
+  id                Int       @id @default(autoincrement())
+  siteId            Int
+  site              Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  deviceId          Int
+  device            Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  action            String
+  source            ActionSource
+  performedByUserId String?
+  previousValue     String?
+  newValue          String?
+  metadata          Json?
+  ipAddress         String?
+  userAgent         String?
+  succeededAt       DateTime?
+  failedAt          DateTime?
+  failureReason     String?
+  createdAt         DateTime     @default(now())
+
+  @@index([deviceId, createdAt])
+  @@index([siteId, createdAt])
+  @@index([performedByUserId, createdAt])
+  @@map("module_action_logs")
+}
+
+model DgSession {
+  id                 Int    @id @default(autoincrement())
+  siteId             Int
+  site               Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  deviceId           Int
+  device             Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  startedAt          DateTime
+  stoppedAt          DateTime?
+  runtimeMinutes     Int?
+  generatedUnits     Float?
+  fuelConsumedLitres Float?
+  dieselRatePerLitre Float?
+  totalCost          Float?
+  costPerUnit        Float?
+  avgLoadKw          Float?
+  peakLoadKw         Float?
+  startedByUserId    String?
+  stoppedByUserId    String?
+  notes              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([deviceId])
+  @@index([siteId, startedAt])
+  @@map("dg_sessions")
+}
+
+model Report {
+  id                Int           @id @default(autoincrement())
+  siteId            Int
+  site              Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  title             String
+  reportType        ReportType
+  scope             ReportScope
+  status            ReportStatus     @default(PENDING)
+  scopeEntityId     String
+  functionalSystem  FunctionalSystem?
+  periodStart       DateTime
+  periodEnd         DateTime
+  generatedData     Json?
+  pdfUrl            String?
+  generatedAt       DateTime?
+  errorMessage      String?
+  requestedByUserId String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  devices ReportDevice[]
+
+  @@index([siteId, reportType])
+  @@index([siteId, scope])
+  @@index([status])
+  @@index([periodStart, periodEnd])
+  @@map("reports")
+}
+
+model ReportDevice {
+  reportId Int
+  report   Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  deviceId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([reportId, deviceId])
+  @@index([deviceId])
+  @@map("report_devices")
+}
+
+model Ticket {
+  id               Int         @id @default(autoincrement())
+  siteId           Int
+  site             Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  buildingId       Int?
+  building         Building?      @relation(fields: [buildingId], references: [id])
+  areaId           Int?
+  area             Area?          @relation(fields: [areaId], references: [id])
+  deviceId         Int?
+  device           Device?        @relation(fields: [deviceId], references: [id])
+  title            String
+  description      String
+  status           TicketStatus   @default(OPEN)
+  priority         TicketPriority @default(MEDIUM)
+  reportedByUserId String
+  assignedToUserId String?
+  resolvedByUserId String?
+  slaHours         Int?
+  dueAt            DateTime?
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  comments    TicketComment[]
+  attachments TicketAttachment[]
+
+  @@index([siteId, status])
+  @@index([deviceId])
+  @@index([areaId])
+  @@index([buildingId])
+  @@index([assignedToUserId])
+  @@index([status, priority])
+  @@map("tickets")
+}
+
+model TicketComment {
+  id           Int   @id @default(autoincrement())
+  ticketId     Int
+  ticket       Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorUserId String
+  body         String
+  isInternal   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([ticketId])
+  @@map("ticket_comments")
+}
+
+model TicketAttachment {
+  id               Int   @id @default(autoincrement())
+  ticketId         Int
+  ticket           Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  uploadedByUserId String
+  fileName         String
+  fileUrl          String
+  mimeType         String
+  fileSizeBytes    Int
+  createdAt        DateTime @default(now())
+
+  @@index([ticketId])
+  @@map("ticket_attachments")
+}

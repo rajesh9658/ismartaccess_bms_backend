@@ -1,0 +1,90 @@
+import cron from 'node-cron';
+import { runTelemetryRollup } from './telemetryRollup';
+import logger from '../common/utils/logger';
+import { SnapshotInterval } from '../generated/prisma/client';
+
+/**
+ * Scheduler - Manages all cron jobs for BMS
+ * 
+ * Jobs:
+ * - 15-min rollup: Every 15 minutes
+ * - Hourly rollup: At 5 minutes past each hour
+ * - Daily rollup: At 10 minutes past midnight
+ */
+
+let isSchedulerInitialized = false;
+
+/**
+ * Initialize all scheduled jobs
+ */
+export function startScheduler(): void {
+  if (isSchedulerInitialized) {
+    logger.warn('Scheduler already initialized');
+    return;
+  }
+
+  logger.info('Starting scheduler jobs...');
+
+  // 15-min rollup - runs at */15 * * * *
+  const fifteenMinJob = cron.schedule('*/15 * * * *', async () => {
+    logger.info('Running 15-min telemetry rollup...');
+    try {
+      await runTelemetryRollup(SnapshotInterval.MIN_15);
+      logger.info('15-min telemetry rollup completed');
+    } catch (error) {
+      logger.error('15-min telemetry rollup failed:', error);
+    }
+  });
+
+  // Hourly rollup - runs at 5 minutes past each hour (5 * * * *)
+  const hourlyJob = cron.schedule('5 * * * *', async () => {
+    logger.info('Running hourly telemetry rollup...');
+    try {
+      await runTelemetryRollup(SnapshotInterval.HOURLY);
+      logger.info('Hourly telemetry rollup completed');
+    } catch (error) {
+      logger.error('Hourly telemetry rollup failed:', error);
+    }
+  });
+
+  // Daily rollup - runs at 10 minutes past midnight (10 0 * * *)
+  const dailyJob = cron.schedule('10 0 * * *', async () => {
+    logger.info('Running daily telemetry rollup...');
+    try {
+      await runTelemetryRollup(SnapshotInterval.DAILY);
+      logger.info('Daily telemetry rollup completed');
+    } catch (error) {
+      logger.error('Daily telemetry rollup failed:', error);
+    }
+  });
+
+  isSchedulerInitialized = true;
+  logger.info('All scheduler jobs started successfully');
+
+  // Graceful shutdown for cron jobs
+  process.on('SIGTERM', () => {
+    logger.info('Stopping scheduler jobs...');
+    fifteenMinJob.stop();
+    hourlyJob.stop();
+    dailyJob.stop();
+    isSchedulerInitialized = false;
+  });
+}
+
+/**
+ * Stop all scheduled jobs
+ */
+export function stopScheduler(): void {
+  if (!isSchedulerInitialized) {
+    return;
+  }
+  logger.info('Stopping scheduler...');
+  isSchedulerInitialized = false;
+}
+
+/**
+ * Check if scheduler is running
+ */
+export function isSchedulerRunning(): boolean {
+  return isSchedulerInitialized;
+}

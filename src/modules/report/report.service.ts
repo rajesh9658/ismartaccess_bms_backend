@@ -1,0 +1,325 @@
+import { ReportRepository } from './report.repository';
+import { CreateReportInput } from './report.dto';
+import { SiteService } from '../site/site.service';
+
+import { prisma } from '../../config/prisma';
+import { NotFoundError } from '../../common/errors/HttpErrors';
+import { ReportScope, SnapshotInterval, ReportStatus } from '../../generated/prisma/client';
+import { generatePDF } from './pdf.generator';
+import logger from '../../common/utils/logger';
+import fs from 'fs';
+import path from 'path';
+import { env } from '../../config/env';
+
+const siteService = new SiteService();
+
+
+/**
+ * Report service - business logic layer
+ */
+export class ReportService {
+  private repository: ReportRepository;
+
+  constructor() {
+    this.repository = new ReportRepository();
+  }
+
+  async createReport(siteId: number, data: CreateReportInput, userId?: string) {
+    await siteService.findById(siteId);
+    
+    const report = await this.repository.create({
+      ...data,
+      siteId,
+      requestedByUserId: userId,
+    });
+    
+    // Start async generation
+    setImmediate(() => {
+      this.generateReportContent(report.id, siteId).catch(error => {
+        logger.error(`Async report generation failed`, { reportId: report.id, error });
+      });
+    });
+    
+    return {
+      reportId: report.id,
+      status: ReportStatus.PENDING,
+      message: 'Report generation started',
+    };
+  }
+  
+  private async generateReportContent(reportId: number, siteId: number) {
+    try {
+      // Update status to GENERATING
+      await this.repository.updateStatus(reportId, ReportStatus.GENERATING);
+      
+      const report = await this.repository.findById(reportId, siteId);
+      if (!report) {
+        throw new Error(`Report ${reportId} not found`);
+      }
+      
+      // Determine devices in scope
+      let deviceIds: number[] = [];
+      
+      switch (report.scope) {
+        case ReportScope.SITE:
+          const devices = await prisma.device.findMany({
+            where: { siteId, isActive: true },
+            select: { id: true },
+          });
+          deviceIds = devices.map(d => d.id);
+          break;
+          
+        case ReportScope.BUILDING:
+          const buildingDevices = await prisma.device.findMany({
+            where: { siteId, buildingId: Number(report.scopeEntityId), isActive: true },
+            select: { id: true },
+          });
+          deviceIds = buildingDevices.map(d => d.id);
+          break;
+          
+        case ReportScope.AREA:
+          const areaDevices = await prisma.device.findMany({
+            where: { siteId, areaId: Number(report.scopeEntityId), isActive: true },
+            select: { id: true },
+          });
+          deviceIds = areaDevices.map(d => d.id);
+          break;
+          
+        case ReportScope.DEVICE:
+          deviceIds = [Number(report.scopeEntityId)];
+          break;
+          
+        case ReportScope.ENERGY_GROUP:
+          const energyGroupDevices = await prisma.device.findMany({
+            where: { siteId, energyGroupId: Number(report.scopeEntityId), isActive: true },
+            select: { id: true },
+          });
+          deviceIds = energyGroupDevices.map(d => d.id);
+          break;
+      }
+      
+      // Store device associations
+      if (deviceIds.length > 0) {
+        await this.repository.addReportDevices(reportId, deviceIds);
+      }
+      
+      // Build generated data
+      const generatedData = await this.buildReportData(report, deviceIds);
+      
+      // Generate PDF
+      const site = await siteService.findById(siteId);
+      await generatePDF(String(reportId), {
+        ...generatedData,
+        meta: {
+          ...generatedData.meta,
+          siteName: site.name,
+        },
+      });
+      
+      // Update report with success
+      const pdfUrl = `/reports/${reportId}.pdf`;
+      await this.repository.updateStatus(reportId, ReportStatus.READY, generatedData, pdfUrl);
+      
+      logger.info(`Report generation completed`, { reportId, deviceCount: deviceIds.length });
+      
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logger.error(`Report generation failed`, { reportId, error: errorMessage });
+      await this.repository.updateStatus(reportId, ReportStatus.FAILED, undefined, undefined, errorMessage);
+    }
+  }
+  
+  private async buildReportData(report: any, deviceIds: number[]) {
+    const devicesWithData = [];
+    let energyTotal = 0;
+    const energyByGroup = new Map();
+    let dgRuntimeTotal = 0;
+    let dgCostTotal = 0;
+    const dgSessionsList = [];
+    
+    for (const deviceId of deviceIds) {
+      const device = await prisma.device.findUnique({
+        where: { id: deviceId },
+        include: {
+          profile: true,
+          energyGroup: true,
+        },
+      });
+      
+      if (!device) continue;
+      
+      const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+      const fields = [];
+      
+      for (const [fieldKey, fieldDef] of Object.entries(fieldMappings)) {
+        if (!fieldDef.graphable) continue;
+        
+        // Query telemetry snapshots
+        const snapshots = await prisma.telemetrySnapshot.findMany({
+          where: {
+            deviceId: String(deviceId),
+            fieldKey,
+            interval: SnapshotInterval.DAILY,
+            windowStart: { gte: report.periodStart, lte: report.periodEnd },
+          },
+          orderBy: { windowStart: 'asc' },
+        });
+        
+        if (snapshots.length === 0) continue;
+        
+        // Calculate summary
+        const avgValues = snapshots.filter(s => s.avgValue !== null).map(s => s.avgValue!);
+        const minValues = snapshots.filter(s => s.minValue !== null).map(s => s.minValue!);
+        const maxValues = snapshots.filter(s => s.maxValue !== null).map(s => s.maxValue!);
+        
+        const summary = {
+          avg: avgValues.length > 0 ? avgValues.reduce((a, b) => a + b, 0) / avgValues.length : null,
+          min: minValues.length > 0 ? Math.min(...minValues) : null,
+          max: maxValues.length > 0 ? Math.max(...maxValues) : null,
+          alarmCount: snapshots.reduce((sum, s) => sum + s.alarmCount, 0),
+        };
+        
+        fields.push({
+          fieldKey,
+          displayName: fieldDef.displayName,
+          unit: fieldDef.unit,
+          summary,
+          snapshots: snapshots.map(s => ({
+            windowStart: s.windowStart.toISOString(),
+            avgValue: s.avgValue,
+            minValue: s.minValue,
+            maxValue: s.maxValue,
+            alarmState: s.alarmState,
+          })),
+        });
+        
+        // Energy accumulation
+        if (fieldKey.toUpperCase() === 'KWH' && snapshots.length > 0) {
+          const totalKwh = snapshots.reduce((sum, s) => sum + (s.sumValue || 0), 0);
+          energyTotal += totalKwh;
+          
+          const groupName = device.energyGroup?.name || 'Ungrouped';
+          if (!energyByGroup.has(groupName)) {
+            energyByGroup.set(groupName, { total: 0, devices: [] });
+          }
+          const group = energyByGroup.get(groupName);
+          group.total += totalKwh;
+          group.devices.push({ name: device.name, totalKwh });
+        }
+      }
+      
+      if (fields.length > 0) {
+        devicesWithData.push({
+          id: device.id,
+          name: device.name,
+          category: device.category,
+          fields,
+        });
+      }
+      
+      // DG session accumulation
+      if (device.category === 'GENERATOR') {
+        const dgSessions = await prisma.dgSession.findMany({
+          where: {
+            deviceId,
+            stoppedAt: { not: null },
+            startedAt: { gte: report.periodStart, lte: report.periodEnd },
+          },
+        });
+        
+        for (const session of dgSessions) {
+          dgRuntimeTotal += session.runtimeMinutes || 0;
+          dgCostTotal += session.totalCost || 0;
+          dgSessionsList.push({
+            startedAt: session.startedAt.toISOString(),
+            stoppedAt: session.stoppedAt?.toISOString() || '',
+            runtimeMinutes: session.runtimeMinutes || 0,
+            generatedUnits: session.generatedUnits || 0,
+            totalCost: session.totalCost || 0,
+          });
+        }
+      }
+    }
+    
+    // Build energy summary
+    const energySummary = energyTotal > 0 ? {
+      grandTotalKwh: energyTotal,
+      byGroup: Array.from(energyByGroup.entries()).map(([name, data]: [string, any]) => ({
+        groupName: name,
+        totalKwh: data.total,
+        devices: data.devices,
+      })),
+    } : undefined;
+    
+    // Build DG summary
+    const dgSummary = dgRuntimeTotal > 0 ? {
+      totalRuntimeHours: dgRuntimeTotal / 60,
+      totalCost: dgCostTotal,
+      sessions: dgSessionsList.slice(0, 100), // Limit to last 100 sessions
+    } : undefined;
+    
+    return {
+      meta: {
+        title: report.title,
+        period: {
+          from: report.periodStart.toISOString(),
+          to: report.periodEnd.toISOString(),
+        },
+        scope: report.scope,
+        generatedAt: new Date().toISOString(),
+        deviceCount: devicesWithData.length,
+      },
+      devices: devicesWithData,
+      energySummary,
+      dgSummary,
+    };
+  }
+  
+  async getReports(
+    siteId: number,
+    page: number,
+    pageSize: number,
+    filters?: {
+      reportType?: any;
+      status?: any;
+      from?: Date;
+      to?: Date;
+    }
+  ) {
+    await siteService.findById(siteId);
+    const skip = (page - 1) * pageSize;
+    return this.repository.findAll(siteId, skip, pageSize, filters);
+  }
+  
+  async getReportById(siteId: number, reportId: number) {
+    await siteService.findById(siteId);
+    const report = await this.repository.findById(reportId, siteId);
+    if (!report) {
+      throw new NotFoundError(`Report ${reportId} not found`, 'REPORT_NOT_FOUND');
+    }
+    return report;
+  }
+  
+  async deleteReport(siteId: number, reportId: number) {
+    await this.getReportById(siteId, reportId);
+    
+    // Delete PDF file if exists
+    const pdfPath = path.join(env.REPORT_OUTPUT_DIR, `${reportId}.pdf`);
+    if (fs.existsSync(pdfPath)) {
+      fs.unlinkSync(pdfPath);
+    }
+    
+    return this.repository.delete(reportId, siteId);
+  }
+  
+  async downloadPDF(siteId: number, reportId: number): Promise<string> {
+    await this.getReportById(siteId, reportId);
+    const pdfPath = path.join(env.REPORT_OUTPUT_DIR, `${reportId}.pdf`);
+    
+    if (!fs.existsSync(pdfPath)) {
+      throw new NotFoundError('PDF file not found', 'PDF_NOT_FOUND');
+    }
+    
+    return pdfPath;
+  }
+}

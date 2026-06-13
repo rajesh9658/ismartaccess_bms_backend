@@ -1,0 +1,28 @@
+import { z } from 'zod';
+
+/**
+ * DTOs for Site module
+ * All request bodies validated with Zod
+ */
+
+// Create Site request schema
+export const createSiteSchema = z.object({
+  sochiotLocationId: z.number().int().positive('sochiotLocationId must be positive integer'),
+  name: z.string().min(1, 'Name is required').max(255),
+  address: z.string().optional().nullable(),
+  city: z.string().optional().nullable(),
+  state: z.string().optional().nullable(),
+  pincode: z.string().optional().nullable(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  timezone: z.string().default('Asia/Kolkata'),
+  isActive: z.boolean().default(true),
+});
+
+// Update Site request schema (all fields optional)
+export const updateSiteSchema = createSiteSchema.partial();
+
+// Type inference
+export type CreateSiteInput = z.infer<typeof createSiteSchema>;
+export type UpdateSiteInput = z.infer<typeof updateSiteSchema>;
+

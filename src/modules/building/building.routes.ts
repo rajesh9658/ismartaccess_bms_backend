@@ -1,0 +1,20 @@
+import { Router } from 'express';
+import { BuildingController } from './building.controller';
+import { authenticate } from '../../common/middleware/authenticate';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { catchAsync } from '../../common/utils/catchAsync';
+
+const router = Router({ mergeParams: true });
+
+// All building routes require authentication
+router.use(authenticate);
+
+// Building CRUD
+router.post('/', requirePermission('ADMIN'), catchAsync(BuildingController.create));
+router.get('/', catchAsync(BuildingController.getAll));
+router.get('/:buildingId', catchAsync(BuildingController.getOne));
+router.patch('/:buildingId', requirePermission('ADMIN'), catchAsync(BuildingController.update));
+router.delete('/:buildingId', requirePermission('ADMIN'), catchAsync(BuildingController.delete));
+
+export default router;
+

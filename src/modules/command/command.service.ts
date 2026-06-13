@@ -1,0 +1,111 @@
+
+import { CommandRepository } from './command.repository';
+import { SendCommandInput } from './command.dto';
+import { DeviceService } from '../device/device.service';
+import { ProfileService } from '../profile/profile.service';
+import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
+import logger from '../../common/utils/logger';
+import { ActionSource, CommandStatus } from '../../generated/prisma/client';
+
+import { sendDeviceCommand } from '../../common/utils/api-client';
+
+const deviceService = new DeviceService();
+const profileService = new ProfileService();
+
+/**
+ * Command service - business logic layer
+ * Always returns HTTP 200 - logs success/failure internally
+ */
+export class CommandService {
+  private repository: CommandRepository;
+
+  constructor() {
+    this.repository = new CommandRepository();
+  }
+
+async sendCommand(
+  siteId: number,
+  deviceId: number,
+  data: SendCommandInput,
+  userId?: string,
+  ipAddress?: string,
+  userAgent?: string
+) {
+  try {
+    const device = await deviceService.findById(siteId, deviceId);
+    
+    // Validate field is commandable
+    const profile = await profileService.findById(device.profileId);
+    const fieldMappings = profile.fieldMappings as Record<string, any>;
+    const fieldDef = fieldMappings[data.fieldKey];
+    
+    if (!fieldDef || !fieldDef.isCommand) {
+      throw new BadRequestError(`Field ${data.fieldKey} is not commandable`);
+    }
+    
+    // Create command record
+    const command = await this.repository.create(
+      siteId, deviceId, data.fieldKey, data.commandValue,
+      ActionSource.USER, userId, null, ipAddress, userAgent, data.metadata
+    );
+    
+    try {
+      // Send command via API Gateway
+      const response = await sendDeviceCommand(
+        device.sochiotDeviceId,
+        device.sochiotModuleId || 0,
+        data.fieldKey,
+        data.commandValue
+      );
+      
+      await this.repository.updateStatus(command.id, CommandStatus.ACKNOWLEDGED, response);
+      
+      return {
+        commandId: command.id,
+        status: 'ACKNOWLEDGED',
+        sochiotResponse: response,
+      };
+      
+    } catch (cmdError) {
+      await this.repository.updateStatus(command.id, CommandStatus.FAILED, null, String(cmdError));
+      return {
+        commandId: command.id,
+        status: 'FAILED',
+        error: String(cmdError),
+      };
+    }
+  } catch (error) {
+    logger.error('Command failed', error);
+    return {
+      commandId: null,
+      status: 'FAILED',
+      error: error instanceof Error ? error.message : 'Command failed',
+    };
+  }
+}
+
+
+  async getCommandHistory(
+    siteId: number,
+    deviceId: number,
+    page: number,
+    pageSize: number,
+    from?: Date,
+    to?: Date,
+    status?: any
+  ) {
+    await deviceService.findById(siteId, deviceId);
+    const skip = (page - 1) * pageSize;
+    return this.repository.findAllByDevice(deviceId, skip, pageSize, from, to, status);
+  }
+
+  async getCommandById(siteId: number, deviceId: number, commandId: number) {
+    await deviceService.findById(siteId, deviceId);
+    const command = await this.repository.findById(commandId, deviceId);
+    if (!command) {
+      throw new NotFoundError(`Command with id ${commandId} not found`, 'COMMAND_NOT_FOUND');
+    }
+    return command;
+  }
+}
+

@@ -1,0 +1,17 @@
+node_modules
+# Keep environment variables out of version control
+.env
+
+/src/generated/prisma
+dist
+
+clean.js
+errors.txt
+fix_controllers.js
+fix_final.js
+fix_last.js
+fix_more.js
+fix_specific.js
+fix.js
+tsc_errors.log
+tsc_errors.txt

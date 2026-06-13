@@ -1,0 +1,63 @@
+import mongoose from 'mongoose';
+import logger from '../common/utils/logger';
+import { env } from './env';
+
+/**
+ * MongoDB connection for READ ONLY access to isa_db
+ * This database belongs to the event engine - BMS never writes to it
+ * Only used for:
+ *   1. Reading device events for telemetry rollup
+ *   2. Querying historical event data
+ * 
+ * ⚠️ WARNING: Never call .save(), .create(), .insertMany() on models using this connection
+ */
+
+let isConnected = false;
+
+export async function connectMongo(): Promise<void> {
+  if (isConnected) {
+    logger.debug('MongoDB already connected');
+    return;
+  }
+
+  try {
+    await mongoose.connect(env.MONGODB_URI, {
+      // READ ONLY configuration - prevent accidental writes
+      readPreference: 'secondaryPreferred',
+      maxPoolSize: 10,
+      minPoolSize: 2,
+    });
+
+    isConnected = true;
+    logger.info('✅ MongoDB (isa_db) connected successfully - READ ONLY mode');
+  } catch (error) {
+    logger.error('❌ MongoDB connection failed:', error);
+    throw error;
+  }
+}
+
+export async function disconnectMongo(): Promise<void> {
+  if (!isConnected) return;
+
+  try {
+    await mongoose.disconnect();
+    isConnected = false;
+    logger.info('MongoDB disconnected');
+  } catch (error) {
+    logger.error('Error disconnecting MongoDB:', error);
+  }
+}
+
+// Handle connection events
+mongoose.connection.on('error', (err) => {
+  logger.error('MongoDB connection error:', err);
+});
+
+mongoose.connection.on('disconnected', () => {
+  isConnected = false;
+  logger.warn('MongoDB disconnected');
+});
+
+// Export mongoose for model creation
+export { mongoose };
+

@@ -1,0 +1,413 @@
+import { SnapshotInterval, AlarmState } from '../generated/prisma/client';
+import { prisma } from '../config/prisma';
+import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
+import { mapSochiotStatus } from '../common/utils/alarmMapper';
+import logger from '../common/utils/logger';
+
+/**
+ * Telemetry Rollup Scheduler
+ * 
+ * Reads from MongoDB isa_db (READ ONLY) and writes aggregates to PostgreSQL
+ * For each device × graphable field pair, aggregates telemetry over time windows
+ * 
+ * IMPORTANT: MongoDB is READ ONLY - BMS never writes to it
+ */
+
+interface RollupStats {
+  totalPairs: number;
+  succeeded: number;
+  failed: number;
+  durationMs: number;
+  errors: Array<{ deviceId: number; fieldKey: string; error: string }>;
+}
+
+/**
+ * Get all active devices with their profiles and graphable fields
+ */
+async function getActiveDevicesWithGraphableFields() {
+  const devices = await prisma.device.findMany({
+    where: {
+      isActive: true,
+      profile: {
+        isActive: true,
+      },
+    },
+    include: {
+      profile: true,
+      site: {
+        select: { id: true, name: true },
+      },
+    },
+  });
+
+  // Extract graphable fields per device
+  const deviceFieldPairs: Array<{
+    deviceId: number;
+    siteId: number;
+    sochiotDeviceId: number;
+    fieldKey: string;
+    fieldDef: any;
+  }> = [];
+
+  for (const device of devices) {
+    const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+    
+    for (const [fieldKey, fieldDef] of Object.entries(fieldMappings)) {
+      if (fieldDef.graphable === true) {
+        deviceFieldPairs.push({
+          deviceId: device.id,
+          siteId: device.siteId,
+          sochiotDeviceId: device.sochiotDeviceId,
+          fieldKey,
+          fieldDef,
+        });
+      }
+    }
+  }
+
+  return deviceFieldPairs;
+}
+
+/**
+ * Compute time window for rollup based on interval
+ */
+function getTimeWindow(interval: SnapshotInterval): { windowStart: Date; windowEnd: Date } {
+  const now = new Date();
+  let windowStart: Date;
+  let windowEnd: Date;
+
+  switch (interval) {
+    case SnapshotInterval.MIN_15:
+      // Round down to nearest 15 minutes
+      const minutes = now.getMinutes();
+      const roundedMinutes = Math.floor(minutes / 15) * 15;
+      windowStart = new Date(now);
+      windowStart.setMinutes(roundedMinutes, 0, 0);
+      windowEnd = new Date(windowStart.getTime() + 15 * 60 * 1000);
+      break;
+
+    case SnapshotInterval.HOURLY:
+      // Round down to nearest hour
+      windowStart = new Date(now);
+      windowStart.setMinutes(0, 0, 0);
+      windowEnd = new Date(windowStart.getTime() + 60 * 60 * 1000);
+      break;
+
+    case SnapshotInterval.DAILY:
+      // Round down to start of day (midnight)
+      windowStart = new Date(now);
+      windowStart.setHours(0, 0, 0, 0);
+      windowEnd = new Date(windowStart.getTime() + 24 * 60 * 60 * 1000);
+      break;
+
+    default:
+      throw new Error(`Unknown interval: ${interval}`);
+  }
+
+  return { windowStart, windowEnd };
+}
+
+/**
+ * Aggregate numeric values from MongoDB events for a specific device and field
+ */
+async function aggregateNumericValues(
+  sochiotDeviceId: number,
+  fieldKey: string,
+  windowStart: Date,
+  windowEnd: Date
+): Promise<{
+  numericValues: number[];
+  statusCounts: Map<string, number>;
+  eventsByTimestamp: Map<Date, { value: number; status: string }>;
+}> {
+  const events = await DeviceEventModel.find({
+    'device.fhdId': sochiotDeviceId,
+    createdAt: { $gte: windowStart, $lte: windowEnd },
+  })
+    .sort({ createdAt: 1 })
+    .lean();
+
+  const numericValues: number[] = [];
+  const statusCounts = new Map<string, number>();
+  const eventsByTimestamp = new Map<Date, { value: number; status: string }>();
+
+  for (const event of events) {
+    const status = event.status || 'NORMAL';
+    statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+
+    // Extract field value
+    const fieldValue = event.eventFields?.[fieldKey];
+    if (fieldValue !== undefined && fieldValue !== null) {
+      const numericValue = parseFloat(String(fieldValue));
+      if (!isNaN(numericValue)) {
+        numericValues.push(numericValue);
+        eventsByTimestamp.set(event.createdAt, {
+          value: numericValue,
+          status,
+        });
+      }
+    }
+  }
+
+  return { numericValues, statusCounts, eventsByTimestamp };
+}
+
+/**
+ * Compute alarm state counts from status counts
+ */
+function computeAlarmCounts(statusCounts: Map<string, number>): {
+  alarmCount: number;
+  normalCount: number;
+  maintenanceCount: number;
+  sensorFaultCount: number;
+  dominantAlarmState: AlarmState;
+} {
+  let alarmCount = 0;
+  let normalCount = 0;
+  let maintenanceCount = 0;
+  let sensorFaultCount = 0;
+  let dominantStateCount = 0;
+  let dominantAlarmState: AlarmState = AlarmState.NORMAL;
+
+  for (const [status, count] of statusCounts.entries()) {
+    const mappedState = mapSochiotStatus(status);
+    
+    switch (mappedState) {
+      case AlarmState.ALARM:
+      case AlarmState.CRITICAL:
+      case AlarmState.WARNING:
+        alarmCount += count;
+        break;
+      case AlarmState.NORMAL:
+        normalCount += count;
+        break;
+      case AlarmState.MAINTENANCE:
+        maintenanceCount += count;
+        break;
+      case AlarmState.SENSOR_FAULT:
+        sensorFaultCount += count;
+        break;
+    }
+
+    // Track dominant state (most frequent non-NORMAL state)
+    if (mappedState !== AlarmState.NORMAL && count > dominantStateCount) {
+      dominantStateCount = count;
+      dominantAlarmState = mappedState;
+    }
+  }
+
+  return {
+    alarmCount,
+    normalCount,
+    maintenanceCount,
+    sensorFaultCount,
+    dominantAlarmState,
+  };
+}
+
+/**
+ * Rollup telemetry for a single device-field pair
+ */
+async function rollupDeviceField(
+  deviceId: number,
+  siteId: number,
+  sochiotDeviceId: number,
+  fieldKey: string,
+  interval: SnapshotInterval,
+  windowStart: Date,
+  windowEnd: Date
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    // 1. Query MongoDB for events in time window
+    const { numericValues, statusCounts, eventsByTimestamp } = await aggregateNumericValues(
+      sochiotDeviceId,
+      fieldKey,
+      windowStart,
+      windowEnd
+    );
+
+    // 2. If no numeric values, skip (no upsert)
+    if (numericValues.length === 0) {
+      logger.debug(`No numeric values for rollup`, {
+        deviceId,
+        fieldKey,
+        interval,
+        windowStart,
+      });
+      return { success: true };
+    }
+
+    // 3. Compute aggregates
+    const sum = numericValues.reduce((acc, val) => acc + val, 0);
+    const count = numericValues.length;
+    const avg = sum / count;
+    const min = Math.min(...numericValues);
+    const max = Math.max(...numericValues);
+
+    // Get first and last values by timestamp
+    const sortedEntries = Array.from(eventsByTimestamp.entries()).sort((a, b) => a[0].getTime() - b[0].getTime());
+    const firstValue = sortedEntries[0]?.[1]?.value ?? null;
+    const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
+
+    // 4. Compute alarm counts
+    const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
+      computeAlarmCounts(statusCounts);
+
+    // 5. Upsert to PostgreSQL
+    await prisma.telemetrySnapshot.upsert({
+      where: {
+        sochiotDeviceId_fieldKey_interval_windowStart: {
+          sochiotDeviceId,
+          fieldKey,
+          interval,
+          windowStart,
+        },
+      },
+      update: {
+        avgValue: avg,
+        minValue: min,
+        maxValue: max,
+        firstValue,
+        lastValue,
+        sumValue: ['KWH', 'ENERGY', 'POWER'].includes(fieldKey.toUpperCase()) ? sum : null,
+        readingCount: count,
+        alarmState: dominantAlarmState,
+        alarmCount,
+        normalCount,
+        maintenanceCount,
+        sensorFaultCount,
+        updatedAt: new Date(),
+      },
+      create: {
+        siteId: String(siteId),
+        sochiotDeviceId,
+        deviceId: String(deviceId),
+        fieldKey,
+        interval,
+        windowStart,
+        windowEnd,
+        avgValue: avg,
+        minValue: min,
+        maxValue: max,
+        firstValue,
+        lastValue,
+        sumValue: ['KWH', 'ENERGY', 'POWER'].includes(fieldKey.toUpperCase()) ? sum : null,
+        readingCount: count,
+        alarmState: dominantAlarmState,
+        alarmCount,
+        normalCount,
+        maintenanceCount,
+        sensorFaultCount,
+      },
+    });
+
+    return { success: true };
+
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    logger.error(`Rollup failed for device-field pair`, {
+      deviceId,
+      fieldKey,
+      interval,
+      error: errorMessage,
+    });
+    return { success: false, error: errorMessage };
+  }
+}
+
+/**
+ * Run telemetry rollup for a specific interval
+ * Processes all active devices and their graphable fields
+ */
+export async function runTelemetryRollup(interval: SnapshotInterval): Promise<RollupStats> {
+  const startTime = Date.now();
+  const stats: RollupStats = {
+    totalPairs: 0,
+    succeeded: 0,
+    failed: 0,
+    durationMs: 0,
+    errors: [],
+  };
+
+  try {
+    logger.info(`Starting telemetry rollup for interval: ${interval}`);
+
+    // Get all device-field pairs
+    const deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+    stats.totalPairs = deviceFieldPairs.length;
+
+    if (stats.totalPairs === 0) {
+      logger.info(`No device-field pairs found for rollup`);
+      return stats;
+    }
+
+    logger.info(`Found ${stats.totalPairs} device-field pairs to process`);
+
+    // Get time window
+    const { windowStart, windowEnd } = getTimeWindow(interval);
+    logger.info(`Time window: ${windowStart.toISOString()} - ${windowEnd.toISOString()}`);
+
+    // Process each pair concurrently with Promise.allSettled
+    const results = await Promise.allSettled(
+      deviceFieldPairs.map(pair =>
+        rollupDeviceField(
+          pair.deviceId,
+          pair.siteId,
+          pair.sochiotDeviceId,
+          pair.fieldKey,
+          interval,
+          windowStart,
+          windowEnd
+        )
+      )
+    );
+
+    // Count results
+    for (let i = 0; i < results.length; i++) {
+      const result = results[i];
+      const pair = deviceFieldPairs[i];
+
+      if (result.status === 'fulfilled') {
+        if (result.value.success) {
+          stats.succeeded++;
+        } else {
+          stats.failed++;
+          stats.errors.push({
+            deviceId: pair.deviceId,
+            fieldKey: pair.fieldKey,
+            error: result.value.error || 'Unknown error',
+          });
+        }
+      } else {
+        stats.failed++;
+        stats.errors.push({
+          deviceId: pair.deviceId,
+          fieldKey: pair.fieldKey,
+          error: result.reason?.message || 'Promise rejected',
+        });
+      }
+    }
+
+    stats.durationMs = Date.now() - startTime;
+    
+    logger.info(`Telemetry rollup completed for ${interval}`, {
+      totalPairs: stats.totalPairs,
+      succeeded: stats.succeeded,
+      failed: stats.failed,
+      durationMs: stats.durationMs,
+    });
+
+    if (stats.failed > 0) {
+      logger.warn(`Rollup failures: ${stats.failed} pairs failed`, {
+        errors: stats.errors.slice(0, 10), // Log first 10 errors
+      });
+    }
+
+    return stats;
+
+  } catch (error) {
+    stats.durationMs = Date.now() - startTime;
+    logger.error(`Fatal error during telemetry rollup for ${interval}`, { error });
+    throw error;
+  }
+}
