@@ -120,20 +120,31 @@ enum TicketPriority {
   CRITICAL
 }
 
+enum FieldDataType {
+  FLOAT
+  INTEGER
+  BOOLEAN
+  STRING
+  ENUM
+}
+
 model Site {
-  id                Int   @id @default(autoincrement())
-  sochiotLocationId Int      @unique
+  id                Int     @id @default(autoincrement())
+  sochiotLocationId Int     @unique //should be same as the sochiot locationid
   name              String
-  address           String?
-  city              String?
-  state             String?
-  pincode           String?
-  latitude          Float?
-  longitude         Float?
-  timezone          String   @default("Asia/Kolkata")
-  isActive          Boolean  @default(true)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  organizationId    Int //this will be same as the sochiot organizationid
+  organizationType  String? //can be a company or a sass etc -optional
+
+  address   String?
+  city      String?
+  state     String?
+  pincode   String?
+  latitude  Float?
+  longitude Float?
+  timezone  String   @default("Asia/Kolkata")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   buildings    Building[]
   areas        Area[]
@@ -150,7 +161,7 @@ model Site {
 }
 
 model Building {
-  id           Int   @id @default(autoincrement())
+  id           Int      @id @default(autoincrement())
   siteId       Int
   site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
   name         String
@@ -171,7 +182,7 @@ model Building {
 }
 
 model Area {
-  id               Int           @id @default(autoincrement())
+  id               Int              @id @default(autoincrement())
   siteId           Int
   site             Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
   buildingId       Int?
@@ -197,7 +208,7 @@ model Area {
 }
 
 model EnergyGroup {
-  id           Int   @id @default(autoincrement())
+  id           Int      @id @default(autoincrement())
   siteId       Int
   site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
   name         String
@@ -235,34 +246,38 @@ model DeviceProfile {
 }
 
 model Device {
-  id              Int        @id @default(autoincrement())
-  siteId          Int
-  site            Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  areaId          Int?
-  area            Area?         @relation(fields: [areaId], references: [id])
-  buildingId      Int?
-  building        Building?     @relation(fields: [buildingId], references: [id])
-  profileId       String
-  profile         DeviceProfile @relation(fields: [profileId], references: [id])
-  energyGroupId   Int?
-  energyGroup     EnergyGroup?  @relation(fields: [energyGroupId], references: [id])
-  sochiotDeviceId Int           @unique
-  sochiotPanelId  Int?
-  sochiotModuleId Int?
-  sochiotMeta     Json?
-  name            String
-  description     String?
-  serialNumber    String?
-  category        DeviceCategory
-  displayOrder    Int           @default(0)
-  thresholdConfig Json?
-  liveFields      Json?
-  isActive        Boolean       @default(true)
-  installedAt     DateTime?
-  lastSeenAt      DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id         Int       @id @default(autoincrement())
+  siteId     Int
+  site       Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  areaId     Int?
+  area       Area?     @relation(fields: [areaId], references: [id])
+  buildingId Int?
+  building   Building? @relation(fields: [buildingId], references: [id])
 
+  sochiotTemplateId Int?
+  templateName      String?
+  profileId         String
+  profile           DeviceProfile  @relation(fields: [profileId], references: [id])
+  energyGroupId     Int?
+  energyGroup       EnergyGroup?   @relation(fields: [energyGroupId], references: [id])
+  sochiotDeviceId   Int            @unique
+  sochiotPanelId    Int?
+  sochiotModuleId   Int?
+  sochiotMeta       Json? //in this section we will save all the moduleids and will update in the while we update the settings
+  name              String
+  description       String?
+  serialNumber      String?
+  category          DeviceCategory
+  displayOrder      Int            @default(0)
+  thresholdConfig   Json?
+  liveFields        Json?
+  isActive          Boolean        @default(true)
+  installedAt       DateTime?
+  lastSeenAt        DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  settings    DeviceSetting[]
   commands    DeviceCommand[]
   actionLogs  ModuleActionLog[]
   dgSessions  DgSession[]
@@ -279,29 +294,77 @@ model Device {
   @@map("devices")
 }
 
+model DeviceSetting {
+  id Int @id @default(autoincrement())
+
+  // Device relation
+  deviceId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  
+  // Module grouping
+  moduleId   Int?
+  moduleName String?
+
+  // Sochiot mapping
+  sochiotFieldId   Int?
+  sochiotFieldName String
+  
+  displayName String
+  dataType    FieldDataType
+
+  unit       String?
+  enumValues String[] @default([])
+
+  defaultThresholds Json?
+
+  warningHigh  Float?
+  criticalHigh Float?
+  warningLow   Float?
+  criticalLow  Float?
+
+  isCommand    Boolean @default(false)
+  commandAlias String?
+
+  isReadable  Boolean @default(true)
+  isDisplayed Boolean @default(true)
+  graphable   Boolean @default(true)
+
+  displayOrder Int @default(0)
+
+  meta Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, sochiotFieldName])
+  @@index([deviceId])
+  @@index([deviceId, isCommand])
+  @@map("device_settings")
+}
+
 model TelemetrySnapshot {
-  id              String           @id @default(cuid())
-  siteId          String
-  sochiotDeviceId Int
-  deviceId        String
-  fieldKey        String
-  interval        SnapshotInterval
-  windowStart     DateTime
-  windowEnd       DateTime
-  avgValue        Float?
-  minValue        Float?
-  maxValue        Float?
-  firstValue      Float?
-  lastValue       Float?
-  sumValue        Float?
-  readingCount    Int              @default(0)
-  alarmState      AlarmState       @default(NORMAL)
-  alarmCount      Int              @default(0)
-  normalCount     Int              @default(0)
-  maintenanceCount Int             @default(0)
-  sensorFaultCount Int             @default(0)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id               String           @id @default(cuid())
+  siteId           String
+  sochiotDeviceId  Int
+  deviceId         String
+  fieldKey         String
+  interval         SnapshotInterval
+  windowStart      DateTime
+  windowEnd        DateTime
+  avgValue         Float?
+  minValue         Float?
+  maxValue         Float?
+  firstValue       Float?
+  lastValue        Float?
+  sumValue         Float?
+  readingCount     Int              @default(0)
+  alarmState       AlarmState       @default(NORMAL)
+  alarmCount       Int              @default(0)
+  normalCount      Int              @default(0)
+  maintenanceCount Int              @default(0)
+  sensorFaultCount Int              @default(0)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   @@unique([sochiotDeviceId, fieldKey, interval, windowStart])
   @@index([siteId, interval, windowStart])
@@ -312,7 +375,7 @@ model TelemetrySnapshot {
 }
 
 model DeviceCommand {
-  id                Int        @id @default(autoincrement())
+  id                Int           @id @default(autoincrement())
   siteId            Int
   site              Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
   deviceId          Int
@@ -340,7 +403,7 @@ model DeviceCommand {
 }
 
 model ModuleActionLog {
-  id                Int       @id @default(autoincrement())
+  id                Int          @id @default(autoincrement())
   siteId            Int
   site              Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
   deviceId          Int
@@ -365,7 +428,7 @@ model ModuleActionLog {
 }
 
 model DgSession {
-  id                 Int    @id @default(autoincrement())
+  id                 Int       @id @default(autoincrement())
   siteId             Int
   site               Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
   deviceId           Int
@@ -392,13 +455,13 @@ model DgSession {
 }
 
 model Report {
-  id                Int           @id @default(autoincrement())
+  id                Int               @id @default(autoincrement())
   siteId            Int
-  site              Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  site              Site              @relation(fields: [siteId], references: [id], onDelete: Cascade)
   title             String
   reportType        ReportType
   scope             ReportScope
-  status            ReportStatus     @default(PENDING)
+  status            ReportStatus      @default(PENDING)
   scopeEntityId     String
   functionalSystem  FunctionalSystem?
   periodStart       DateTime
@@ -408,8 +471,8 @@ model Report {
   generatedAt       DateTime?
   errorMessage      String?
   requestedByUserId String?
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   devices ReportDevice[]
 
@@ -432,7 +495,7 @@ model ReportDevice {
 }
 
 model Ticket {
-  id               Int         @id @default(autoincrement())
+  id               Int            @id @default(autoincrement())
   siteId           Int
   site             Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
   buildingId       Int?
@@ -468,7 +531,7 @@ model Ticket {
 }
 
 model TicketComment {
-  id           Int   @id @default(autoincrement())
+  id           Int      @id @default(autoincrement())
   ticketId     Int
   ticket       Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   authorUserId String
@@ -482,7 +545,7 @@ model TicketComment {
 }
 
 model TicketAttachment {
-  id               Int   @id @default(autoincrement())
+  id               Int      @id @default(autoincrement())
   ticketId         Int
   ticket           Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   uploadedByUserId String

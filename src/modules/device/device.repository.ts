@@ -1,18 +1,20 @@
 import { prisma } from '../../config/prisma';
-import { CreateDeviceInput, UpdateDeviceInput } from './device.dto';
+import { CreateDeviceInput, UpdateDeviceInput, DeviceSettingInput } from './device.dto';
 import { Prisma } from '../../generated/prisma/client';
 
 /**
- * Device repository - data access layer
+ * Device repository - data access layer with new Int IDs
  */
 export class DeviceRepository {
-  async create(siteId: number, data: CreateDeviceInput) {
-    return prisma.device.create({
+  async create(siteId: number, data: CreateDeviceInput, settings?: DeviceSettingInput[]) {
+    const device = await prisma.device.create({
       data: {
         siteId,
         sochiotDeviceId: data.sochiotDeviceId,
         sochiotPanelId: data.sochiotPanelId,
         sochiotModuleId: data.sochiotModuleId,
+        sochiotTemplateId: data.sochiotTemplateId,
+        templateName: data.templateName,
         name: data.name,
         description: data.description,
         serialNumber: data.serialNumber,
@@ -30,8 +32,71 @@ export class DeviceRepository {
         area: true,
         building: true,
         energyGroup: true,
+        settings: true,
       },
     });
+
+    // Create device settings if provided
+    if (settings && settings.length > 0) {
+      await this.createSettings(device.id, settings);
+    }
+
+    return this.findById(device.id, device.siteId);
+  }
+
+  async createSettings(deviceId: number, settings: DeviceSettingInput[]) {
+    for (const setting of settings) {
+      await prisma.deviceSetting.upsert({
+        where: {
+          deviceId_sochiotFieldName: {
+            deviceId,
+            sochiotFieldName: setting.sochiotFieldName,
+          },
+        },
+        update: {
+          sochiotFieldId: setting.fieldId,
+          moduleId: setting.moduleId,
+          displayName: setting.displayName,
+          dataType: setting.dataType,
+          unit: setting.unit,
+          enumValues: setting.enumValues,
+          warningHigh: setting.warningHigh,
+          criticalHigh: setting.criticalHigh,
+          warningLow: setting.warningLow,
+          criticalLow: setting.criticalLow,
+          isCommand: setting.isCommand,
+          commandAlias: setting.commandAlias,
+          isReadable: setting.isReadable,
+          isDisplayed: setting.isDisplayed,
+          graphable: setting.graphable,
+          displayOrder: setting.displayOrder,
+          moduleName: setting.moduleName,
+          meta: setting.meta as any,
+        },
+        create: {
+          deviceId,
+          sochiotFieldId: setting.fieldId,
+          moduleId: setting.moduleId,
+          sochiotFieldName: setting.sochiotFieldName, //this is field_name like 3,6176
+          displayName: setting.displayName,
+          dataType: setting.dataType,
+          unit: setting.unit,
+          enumValues: setting.enumValues,
+          warningHigh: setting.warningHigh,
+          criticalHigh: setting.criticalHigh,
+          warningLow: setting.warningLow,
+          criticalLow: setting.criticalLow,
+          isCommand: setting.isCommand,
+          commandAlias: setting.commandAlias,
+          isReadable: setting.isReadable,
+          isDisplayed: setting.isDisplayed,
+          graphable: setting.graphable,
+          displayOrder: setting.displayOrder,
+          moduleName: setting.moduleName,
+          meta: setting.meta as any,
+        },
+      });
+    }
   }
 
   async findAll(
@@ -45,6 +110,7 @@ export class DeviceRepository {
       functionalSystem?: string;
       isActive?: boolean;
       search?: string;
+      templateName?: string;
     }
   ) {
     const where: Prisma.DeviceWhereInput = {
@@ -53,6 +119,7 @@ export class DeviceRepository {
       ...(filters?.areaId && { areaId: filters.areaId }),
       ...(filters?.buildingId && { buildingId: filters.buildingId }),
       ...(filters?.isActive !== undefined && { isActive: filters.isActive }),
+      ...(filters?.templateName && { templateName: { contains: filters.templateName, mode: 'insensitive' } }),
       ...(filters?.functionalSystem && {
         profile: { functionalSystem: filters.functionalSystem as any }
       }),
@@ -61,6 +128,7 @@ export class DeviceRepository {
           { name: { contains: filters.search, mode: 'insensitive' } },
           { description: { contains: filters.search, mode: 'insensitive' } },
           { serialNumber: { contains: filters.search, mode: 'insensitive' } },
+          { templateName: { contains: filters.search, mode: 'insensitive' } },
         ],
       }),
     };
@@ -76,6 +144,9 @@ export class DeviceRepository {
           area: true,
           building: true,
           energyGroup: true,
+          settings: {
+            orderBy: { displayOrder: 'asc' },
+          },
         },
       }),
       prisma.device.count({ where }),
@@ -84,17 +155,21 @@ export class DeviceRepository {
     return { data, total };
   }
 
-  async findById(siteId: number, deviceId: number) {
+  async findById(deviceId: number, siteId?: number) {
+    const where: any = { id: deviceId };
+    if (siteId) where.siteId = siteId;
+    
     return prisma.device.findFirst({
-      where: {
-        id: deviceId,
-        siteId,
-      },
+      where,
       include: {
         profile: true,
         area: true,
         building: true,
         energyGroup: true,
+        settings: {
+          orderBy: { displayOrder: 'asc' },
+        },
+        site: true,
       },
     });
   }
@@ -105,6 +180,7 @@ export class DeviceRepository {
       include: {
         profile: true,
         site: true,
+        settings: true,
       },
     });
   }
@@ -115,12 +191,15 @@ export class DeviceRepository {
       updateData.installedAt = data.installedAt ? new Date(data.installedAt) : null;
     }
     
-    return prisma.device.updateMany({
-      where: {
-        id: deviceId,
-        siteId,
-      },
+    const where: any = { id: deviceId };
+    if (siteId) where.siteId = siteId;
+    
+    return prisma.device.update({
+      where,
       data: updateData,
+      include: {
+        settings: true,
+      },
     });
   }
 
@@ -143,23 +222,32 @@ export class DeviceRepository {
     });
   }
 
-  async updateSochiotMeta(deviceId: number, sochiotMeta: any, sochiotPanelId?: number, sochiotModuleId?: number) {
-    return prisma.device.update({
-      where: { id: deviceId },
-      data: {
-        sochiotMeta: sochiotMeta as any,
-        ...(sochiotPanelId !== undefined && { sochiotPanelId }),
-        ...(sochiotModuleId !== undefined && { sochiotModuleId }),
-      },
-    });
-  }
+async updateSochiotMeta(
+  deviceId: number,
+  sochiotMeta: any,
+  sochiotPanelId?: number,
+  sochiotModuleId?: number,
+  sochiotTemplateId?: number,
+  templateName?: string
+) {
+  return prisma.device.update({
+    where: { id: deviceId },
+    data: {
+      sochiotMeta: sochiotMeta as any,
+      ...(sochiotPanelId !== undefined && { sochiotPanelId }),
+      ...(sochiotModuleId !== undefined && { sochiotModuleId }),
+      ...(sochiotTemplateId !== undefined && { sochiotTemplateId }),
+      ...(templateName !== undefined && { templateName }),
+    },
+  });
+}
 
-  async softDelete(siteId: number, deviceId: number) {
-    return prisma.device.updateMany({
-      where: {
-        id: deviceId,
-        siteId,
-      },
+  async softDelete(deviceId: number, siteId?: number) {
+    const where: any = { id: deviceId };
+    if (siteId) where.siteId = siteId;
+    
+    return prisma.device.update({
+      where,
       data: { isActive: false },
     });
   }
@@ -167,16 +255,16 @@ export class DeviceRepository {
   async getSummary(siteId: number) {
     const devices = await prisma.device.findMany({
       where: { siteId, isActive: true },
-      include: { profile: true },
+      include: { profile: true, settings: true },
     });
 
     const now = new Date();
     const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
     
-    const online = devices.filter((d: { lastSeenAt: Date | null }) => d.lastSeenAt && d.lastSeenAt > fiveMinutesAgo).length;
+    const online = devices.filter(d => d.lastSeenAt && d.lastSeenAt > fiveMinutesAgo).length;
     const offline = devices.length - online;
     
-    const alarmDevices = devices.filter((device: { liveFields: unknown }) => {
+    const alarmDevices = devices.filter(device => {
       const liveFields = device.liveFields as any;
       if (!liveFields) return false;
       return Object.values(liveFields).some((field: any) => field.alarmState !== 'NORMAL');
@@ -184,11 +272,19 @@ export class DeviceRepository {
     
     const byCategory: Record<string, number> = {};
     const byFunctionalSystem: Record<string, number> = {};
-    const byAlarmState: Record<string, number> = { NORMAL: 0, WARNING: 0, ALARM: 0, CRITICAL: 0, MAINTENANCE: 0, INACTIVE: 0, SENSOR_FAULT: 0 };
+    const byTemplate: Record<string, number> = {};
+    const byAlarmState: Record<string, number> = { 
+      NORMAL: 0, WARNING: 0, ALARM: 0, CRITICAL: 0, 
+      MAINTENANCE: 0, INACTIVE: 0, SENSOR_FAULT: 0 
+    };
     
     for (const device of devices) {
       byCategory[device.category] = (byCategory[device.category] || 0) + 1;
       byFunctionalSystem[device.profile.functionalSystem] = (byFunctionalSystem[device.profile.functionalSystem] || 0) + 1;
+      
+      if (device.templateName) {
+        byTemplate[device.templateName] = (byTemplate[device.templateName] || 0) + 1;
+      }
       
       const liveFields = device.liveFields as any;
       if (liveFields) {
@@ -212,8 +308,84 @@ export class DeviceRepository {
       alarmDevices,
       byCategory,
       byFunctionalSystem,
+      byTemplate,
       byAlarmState,
     };
+  }
+
+  async getSettings(deviceId: number) {
+    return prisma.deviceSetting.findMany({
+      where: { deviceId },
+      orderBy: { displayOrder: 'asc' },
+    });
+  }
+
+  async updateSettings(deviceId: number, settings: DeviceSettingInput[]) {
+    // Delete settings not in the update list
+    const incomingFieldNames = new Set(settings.map(s => s.sochiotFieldName));
+    
+    await prisma.deviceSetting.deleteMany({
+      where: {
+        deviceId,
+        sochiotFieldName: { notIn: Array.from(incomingFieldNames) },
+      },
+    });
+    
+    // Upsert each setting
+    for (const setting of settings) {
+      await prisma.deviceSetting.upsert({
+        where: {
+          deviceId_sochiotFieldName: {
+            deviceId,
+            sochiotFieldName: setting.sochiotFieldName,
+          },
+        },
+        update: {
+          sochiotFieldId: setting.fieldId,
+          moduleId: setting.moduleId,
+          displayName: setting.displayName,
+          dataType: setting.dataType,
+          unit: setting.unit,
+          enumValues: setting.enumValues,
+          warningHigh: setting.warningHigh,
+          criticalHigh: setting.criticalHigh,
+          warningLow: setting.warningLow,
+          criticalLow: setting.criticalLow,
+          isCommand: setting.isCommand,
+          commandAlias: setting.commandAlias,
+          isReadable: setting.isReadable,
+          isDisplayed: setting.isDisplayed,
+          graphable: setting.graphable,
+          displayOrder: setting.displayOrder,
+          moduleName: setting.moduleName,
+          meta: setting.meta as any,
+        },
+        create: {
+          deviceId,
+          sochiotFieldId: setting.fieldId,
+          moduleId: setting.moduleId,
+          sochiotFieldName: setting.sochiotFieldName,
+          displayName: setting.displayName,
+          dataType: setting.dataType,
+          unit: setting.unit,
+          enumValues: setting.enumValues,
+          warningHigh: setting.warningHigh,
+          criticalHigh: setting.criticalHigh,
+          warningLow: setting.warningLow,
+          criticalLow: setting.criticalLow,
+          isCommand: setting.isCommand,
+          commandAlias: setting.commandAlias,
+          isReadable: setting.isReadable,
+          isDisplayed: setting.isDisplayed,
+          graphable: setting.graphable,
+          displayOrder: setting.displayOrder,
+          moduleName: setting.moduleName,
+          meta: setting.meta as any,
+        },
+      });
+    }
+    
+    return this.getSettings(deviceId);
   }
 
   async getAuditLogs(deviceId: number, from?: Date, to?: Date, source?: string, skip: number = 0, take: number = 20) {
@@ -235,4 +407,3 @@ export class DeviceRepository {
     return { data, total };
   }
 }
-

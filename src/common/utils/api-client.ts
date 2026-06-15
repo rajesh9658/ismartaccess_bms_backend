@@ -266,3 +266,25 @@ export function extractAccessibleLocationIds(user: BMSUser): number[] {
   
   return locationIds;
 }
+
+
+
+/**
+ * Get device details from config engine (including modules)
+ * Endpoint: GET /api/config-engine/device/{deviceId}
+ * Returns full device object with modules and templates
+ */
+export async function getDeviceDetails(deviceId: number, token?: string): Promise<any> {
+  try {
+    const response = await apiRequest(
+      'GET',
+      `/api/config-engine/device/${deviceId}`,
+      null,
+      token ? { token } : { useHardwareKey: true }
+    );
+    return response;
+  } catch (error) {
+    logger.error('Failed to get device details from config engine', { deviceId, error });
+    throw error;
+  }
+}
