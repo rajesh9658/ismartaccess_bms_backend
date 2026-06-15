@@ -8,6 +8,8 @@ import { z } from 'zod';
 // Create Site request schema
 export const createSiteSchema = z.object({
   sochiotLocationId: z.number().int().positive('sochiotLocationId must be positive integer'),
+  organizationId: z.number().int().positive('organizationId must be positive integer'),
+  organizationType: z.string().min(1, 'organizationType is required').max(255).optional().nullable(),
   name: z.string().min(1, 'Name is required').max(255),
   address: z.string().optional().nullable(),
   city: z.string().optional().nullable(),

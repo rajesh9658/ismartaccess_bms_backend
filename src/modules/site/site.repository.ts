@@ -37,6 +37,8 @@ export class SiteRepository {
     return prisma.site.create({
       data: {
         sochiotLocationId: data.sochiotLocationId,
+        organizationType: data.organizationType,
+        organizationId:data.organizationId,
         name: data.name,
         address: data.address,
         city: data.city,
