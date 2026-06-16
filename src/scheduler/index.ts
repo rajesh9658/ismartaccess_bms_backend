@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import { runTelemetryRollup } from './telemetryRollup';
+import { startRawTelemetryScheduler } from './raw-telemetry-scheduler';
 import logger from '../common/utils/logger';
 import { SnapshotInterval } from '../generated/prisma/client';
 
@@ -7,6 +8,7 @@ import { SnapshotInterval } from '../generated/prisma/client';
  * Scheduler - Manages all cron jobs for BMS
  * 
  * Jobs:
+ * - Raw telemetry: Every 15 minutes (pulls from MongoDB)
  * - 15-min rollup: Every 15 minutes
  * - Hourly rollup: At 5 minutes past each hour
  * - Daily rollup: At 10 minutes past midnight
@@ -23,7 +25,16 @@ export function startScheduler(): void {
     return;
   }
 
-  logger.info('Starting scheduler jobs...');
+  logger.info('Starting all scheduler jobs...');
+
+  // ============================================
+  // 1. Raw Telemetry Scheduler (every 15 minutes)
+  // ============================================
+  startRawTelemetryScheduler();
+
+  // ============================================
+  // 2. Aggregated Telemetry Rollup Jobs
+  // ============================================
 
   // 15-min rollup - runs at */15 * * * *
   const fifteenMinJob = cron.schedule('*/15 * * * *', async () => {
@@ -63,7 +74,7 @@ export function startScheduler(): void {
 
   // Graceful shutdown for cron jobs
   process.on('SIGTERM', () => {
-    logger.info('Stopping scheduler jobs...');
+    logger.info('Stopping all scheduler jobs...');
     fifteenMinJob.stop();
     hourlyJob.stop();
     dailyJob.stop();

@@ -374,6 +374,21 @@ model TelemetrySnapshot {
   @@map("telemetry_snapshots")
 }
 
+model RawTelemetry {
+  id        Int      @id @default(autoincrement())
+  siteId    Int
+  deviceId  Int
+  moduleId  Int
+  data      Json     // Stores the raw telemetry data from MongoDB
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([siteId])
+  @@index([deviceId])
+  @@index([moduleId])
+  @@index([createdAt])
+  @@map("raw_telemetry")
+}
 model DeviceCommand {
   id                Int           @id @default(autoincrement())
   siteId            Int

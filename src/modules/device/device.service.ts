@@ -442,7 +442,7 @@ export class DeviceService {
 
     async findById(siteId: number, deviceId: number) {
         await this.validateSite(siteId);
-        const device = await this.repository.findById(siteId, deviceId);
+        const device = await this.repository.findById(deviceId, siteId);
         if (!device) {
             throw new NotFoundError(`Device with id ${deviceId} not found in site ${siteId}`, 'DEVICE_NOT_FOUND');
         }
@@ -505,7 +505,7 @@ export class DeviceService {
 
     async delete(siteId: number, deviceId: number, userId?: string, ipAddress?: string, userAgent?: string) {
         const device = await this.findById(siteId, deviceId);
-        const result = await this.repository.softDelete(siteId, deviceId);
+        const result = await this.repository.softDelete(deviceId, siteId);
 
         // Log action
         await this.logModuleAction(
