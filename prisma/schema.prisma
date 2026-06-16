@@ -261,8 +261,7 @@ model Device {
   energyGroupId     Int?
   energyGroup       EnergyGroup?   @relation(fields: [energyGroupId], references: [id])
   sochiotDeviceId   Int            @unique
-  sochiotPanelId    Int?
-  sochiotModuleId   Int?
+
   sochiotMeta       Json? //in this section we will save all the moduleids and will update in the while we update the settings
   name              String
   description       String?
@@ -325,6 +324,7 @@ model DeviceSetting {
   isCommand    Boolean @default(false)
   commandAlias String?
 
+  lastsyncedat DateTime?
   isReadable  Boolean @default(true)
   isDisplayed Boolean @default(true)
   graphable   Boolean @default(true)

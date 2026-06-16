@@ -50,10 +50,13 @@ async sendCommand(
     );
     
     try {
+      const setting = device.settings.find(s => s.sochiotFieldName === data.fieldKey);
+      const moduleId = setting?.moduleId ?? 0;
+
       // Send command via API Gateway
       const response = await sendDeviceCommand(
         device.sochiotDeviceId,
-        device.sochiotModuleId || 0,
+        moduleId,
         data.fieldKey,
         data.commandValue
       );
