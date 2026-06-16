@@ -45,9 +45,32 @@ export const createProfileSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
+
+export const enumValuesResponseSchema = z.object({
+  deviceCategories: z.array(
+    z.object({
+      name: z.string(),
+      displayName: z.string(),
+    })
+  ),
+  functionalSystems: z.array(
+    z.object({
+      name: z.string(),
+      displayName: z.string(),
+    })
+  ),
+});
+
+//the endpoint to get the enums 
+export type EnumValuesResponse = z.infer<typeof enumValuesResponseSchema>;
 // Update DeviceProfile request schema (all fields optional)
 export const updateProfileSchema = createProfileSchema.partial();
 
 export type CreateProfileInput = z.infer<typeof createProfileSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
-
+export function getEnumDisplayName(enumValue: string): string {
+  return enumValue
+    .split('_')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+}

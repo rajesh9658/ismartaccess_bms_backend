@@ -9,6 +9,10 @@ const router = Router();
 // All profile routes require authentication
 router.use(authenticate);
 
+router.get('/enums', catchAsync(ProfileController.getEnums));
+router.get('/enums/categories', catchAsync(ProfileController.getCategories));
+router.get('/enums/systems', catchAsync(ProfileController.getSystems));
+
 // Profile CRUD - Super admin only for write operations
 router.post('/', requirePermission('ADMIN'), catchAsync(ProfileController.create));
 router.get('/', catchAsync(ProfileController.getAll));

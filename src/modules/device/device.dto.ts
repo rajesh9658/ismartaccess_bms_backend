@@ -15,11 +15,10 @@ export const deviceSettingSchema = z.object({
   displayOrder: z.number().int().default(0),
   
   // Sochiot mapping
-  fieldId: z.number().int(),
-  deviceId: z.string().optional(),
+  fieldId: z.number().int().optional().nullable(),
   moduleId: z.number().int(),
-  eventId: z.number().int(),
-  eventKey: z.string(),
+  eventId: z.number().int().optional().nullable(),
+  eventKey: z.string().optional().nullable(),
   
   // Field metadata
   sochiotFieldName: z.string(),
@@ -28,12 +27,18 @@ export const deviceSettingSchema = z.object({
   unit: z.string().optional().nullable(),
   enumValues: z.array(z.string()).default([]),
   
-  // Thresholds
+  // Thresholds - can come from defaultThresholds or direct fields
+  defaultThresholds: z.object({
+    warningHigh: z.number().optional().nullable(),
+    criticalHigh: z.number().optional().nullable(),
+    warningLow: z.number().optional().nullable(),
+    criticalLow: z.number().optional().nullable(),
+  }).optional(),
   warningHigh: z.number().optional().nullable(),
   criticalHigh: z.number().optional().nullable(),
   warningLow: z.number().optional().nullable(),
   criticalLow: z.number().optional().nullable(),
-  
+
   // Command configuration
   isCommand: z.boolean().default(false),
   commandAlias: z.string().optional().nullable(),
@@ -59,11 +64,23 @@ export const deviceDefaultValuesSchema = z.object({
 
 // Complete template payload from frontend
 export const deviceTemplateSchema = z.object({
-  company_id: z.string().uuid(),
+  // Device basic info
+  sochiotDeviceId: z.number().int().positive(),
   name: z.string().min(1),
-  type_id: z.number().int(),
-  reset_time: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/), // HH:MM format
-  manager_uuid: z.string().uuid(),
+  deviceId: z.number().int().optional().nullable(),
+  description: z.string().optional().nullable(),
+  serialNumber: z.string().optional().nullable(),
+  category: z.nativeEnum(DeviceCategory),
+  areaId: z.number().int().optional().nullable(),
+  buildingId: z.number().int().optional().nullable(),
+  energyGroupId: z.number().int().optional().nullable(),
+  sochiotTemplateId: z.number().int().optional().nullable(),
+  templateName: z.string().optional().nullable(),
+  displayOrder: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+  installedAt: z.string().datetime().optional().nullable(),
+  
+  // Settings
   template_settings: z.array(deviceSettingSchema),
   default_values: deviceDefaultValuesSchema.optional(),
 });
@@ -71,8 +88,6 @@ export const deviceTemplateSchema = z.object({
 // Create Device request schema
 export const createDeviceSchema = z.object({
   sochiotDeviceId: z.number().int().positive(),
-  sochiotPanelId: z.number().int().optional().nullable(),
-  sochiotModuleId: z.number().int().optional().nullable(),
   name: z.string().min(1).max(255),
   description: z.string().optional().nullable(),
   serialNumber: z.string().optional().nullable(),
@@ -86,8 +101,7 @@ export const createDeviceSchema = z.object({
   displayOrder: z.number().int().default(0),
   isActive: z.boolean().default(true),
   installedAt: z.string().datetime().optional().nullable(),
-  settings: z.array(deviceSettingSchema).optional(),
-  defaultValues: deviceDefaultValuesSchema.optional(),
+  settings: z.array(deviceSettingSchema).optional()
 });
 
 // Update Device request schema
@@ -128,7 +142,6 @@ export const auditLogQuerySchema = z.object({
   pageSize: z.string().optional(),
 });
 
-
 // Add this helper function to map data types
 export function mapFieldDataType(dataType: string): FieldDataType {
   const typeMap: Record<string, FieldDataType> = {
@@ -150,4 +163,3 @@ export type DeviceTemplateInput = z.infer<typeof deviceTemplateSchema>;
 export type DeviceSettingInput = z.infer<typeof deviceSettingSchema>;
 export type DeviceQueryParams = z.infer<typeof deviceQuerySchema>;
 export type AuditLogQueryParams = z.infer<typeof auditLogQuerySchema>;
-

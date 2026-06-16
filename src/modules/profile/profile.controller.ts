@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import { ProfileService } from './profile.service';
-import { createProfileSchema, updateProfileSchema } from './profile.dto';
+import { createProfileSchema, updateProfileSchema, getEnumDisplayName, EnumValuesResponse } from './profile.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
+import { DeviceCategory, FunctionalSystem } from '../../generated/prisma/client';
 
 const profileService = new ProfileService();
 
@@ -67,5 +68,55 @@ export class ProfileController {
     const profileId = req.params.profileId as string;
     const profile = await profileService.delete(profileId);
     sendSuccess(res, profile);
+  });
+
+
+  /**
+   * GET /api/v1/profiles/enums
+   * Get all enum values for device profiles
+   */
+  static getEnums = catchAsync(async (_req: Request, res: Response) => {
+    // Get all DeviceCategory enum values
+    const deviceCategories = Object.values(DeviceCategory).map((value) => ({
+      name: value,
+      displayName: getEnumDisplayName(value),
+    }));
+
+    // Get all FunctionalSystem enum values
+    const functionalSystems = Object.values(FunctionalSystem).map((value) => ({
+      name: value,
+      displayName: getEnumDisplayName(value),
+    }));
+
+    const response: EnumValuesResponse = {
+      deviceCategories,
+      functionalSystems,
+    };
+
+    sendSuccess(res, response);
+  });
+
+  /**
+   * GET /api/v1/profiles/enums/categories
+   * Get only device categories
+   */
+  static getCategories = catchAsync(async (_req: Request, res: Response) => {
+    const categories = Object.values(DeviceCategory).map((value) => ({
+      name: value,
+      displayName: getEnumDisplayName(value),
+    }));
+    sendSuccess(res, categories);
+  });
+
+  /**
+   * GET /api/v1/profiles/enums/systems
+   * Get only functional systems
+   */
+  static getSystems = catchAsync(async (_req: Request, res: Response) => {
+    const systems = Object.values(FunctionalSystem).map((value) => ({
+      name: value,
+      displayName: getEnumDisplayName(value),
+    }));
+    sendSuccess(res, systems);
   });
 }
