@@ -48,7 +48,7 @@ export class UserService {
    * Uses the admin's token to fetch users
    */
   async getSochiotUsers(
-    siteId: number,
+    siteId: number | undefined,
     token: string,
     filters?: {
       search?: string;
@@ -58,18 +58,19 @@ export class UserService {
       pageSize?: number;
     }
   ): Promise<any> {
-    const site = await siteService.findById(siteId);
-
     try {
       // Fetch users from Sochiot
       const response = await apiRequest('GET', '/api/auth-engine/user/all', null, { token });
 
       let users = response.list || [];
 
-      // Filter users by organization
-      users = users.filter((user: any) =>
-        user.organizationId === site.organizationId
-      );
+      // Filter users by organization if siteId is provided
+      if (siteId !== undefined) {
+        const site = await siteService.findById(siteId);
+        users = users.filter((user: any) =>
+          user.organizationId === site.organizationId
+        );
+      }
 
       // Apply filters
       if (filters?.search) {
@@ -209,7 +210,7 @@ export class UserService {
    * Get all BMS users for a site
    */
   async getUsers(
-    siteId: number,
+    siteId: number | undefined,
     page: number,
     pageSize: number,
     filters?: {
@@ -218,7 +219,9 @@ export class UserService {
       enabled?: boolean;
     }
   ) {
-    await siteService.findById(siteId);
+    if (siteId !== undefined) {
+      await siteService.findById(siteId);
+    }
     const skip = (page - 1) * pageSize;
     return this.repository.findAll(siteId, skip, pageSize, filters);
   }
