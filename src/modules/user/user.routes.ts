@@ -55,6 +55,14 @@ router.get(
   '/',
   catchAsync(UserController.getAll)
 );
+/**
+ * GET /api/v1/users/site/:siteId
+ * Get all BMS users for the current site
+ */
+router.get(
+  '/site/:siteId',
+  catchAsync(UserController.getAllUsersOfSite)
+);
 
 /**
  * GET /api/v1/users/:userId

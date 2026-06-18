@@ -219,4 +219,39 @@ export class UserController {
 
     sendSuccess(res, user);
   });
+
+  /**
+   * GET /api/v1/users/site/:siteId
+   * Get all BMS users for a site
+   */
+  static getAllUsersOfSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    
+    // Authorization check
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    if (!isSuperAdmin && req.siteId !== siteId) {
+      res.status(403).json({ 
+        success: false, 
+        error: { message: 'Access denied: You can only view users for your own site', code: 'ACCESS_DENIED' } 
+      });
+      return;
+    }
+
+    const { page, pageSize } = parsePagination(req.query);
+    const { search, roleId, enabled } = userQuerySchema.parse(req.query);
+    
+    const { data, total } = await userService.getUsers(
+      siteId,
+      page,
+      pageSize,
+      {
+        search,
+        roleId: roleId ? Number(roleId) : undefined,
+        enabled,
+      }
+    );
+
+    const meta = buildMeta(total, page, pageSize);
+    sendSuccess(res, data, meta);
+  });
 }
