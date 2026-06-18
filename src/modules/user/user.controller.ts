@@ -32,7 +32,9 @@ export class UserController {
    * Uses the admin's token to fetch users from Sochiot
    */
   static getAllSochiotUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    const siteId = isSuperAdmin && !req.query.siteId ? undefined : (Number(req.query.siteId) || req.siteId!);
+    
     const { search, roleId, enabled, page, pageSize } = req.query;
     
     const users = await userService.getSochiotUsers(
@@ -81,7 +83,9 @@ export class UserController {
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
     const { search, roleId, enabled, siteId: querySiteId } = userQuerySchema.parse(req.query);
-    const siteId = querySiteId || req.siteId!;
+    
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId!);
 
     const { data, total } = await userService.getUsers(
       siteId,
