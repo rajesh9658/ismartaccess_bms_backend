@@ -17,11 +17,11 @@ import logger from '../utils/logger';
  * @param requiredPermission - Permission required (e.g., 'PERM_INST_MANAGE_DEVICE')
  */
 export function requirePermission(requiredPermission: string) {
-  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  return (req: Request, _res: Response, next: NextFunction): void => {
     const authenticatedReq = req as AuthenticatedRequest;
 
     if (!authenticatedReq.user) {
-      throw new ForbiddenError('Authentication required before permission check', 'AUTH_REQUIRED');
+      return next(new ForbiddenError('Authentication required before permission check', 'AUTH_REQUIRED'));
     }
 
     if (hasPermission(authenticatedReq.user, requiredPermission)) {
@@ -32,10 +32,10 @@ export function requirePermission(requiredPermission: string) {
       return next();
     }
 
-    throw new ForbiddenError(
+    return next(new ForbiddenError(
       `Insufficient permissions. Required: ${requiredPermission}`,
       'INSUFFICIENT_PERMISSIONS'
-    );
+    ));
   };
 }
 
@@ -46,11 +46,11 @@ export function requirePermission(requiredPermission: string) {
  * @param requiredPermissions - Array of permissions (e.g., ['PERM_INST_MANAGE_DEVICE', 'PERM_SUPER_ADMIN'])
  */
 export function requireAnyPermission(requiredPermissions: string[]) {
-  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  return (req: Request, _res: Response, next: NextFunction): void => {
     const authenticatedReq = req as AuthenticatedRequest;
 
     if (!authenticatedReq.user) {
-      throw new ForbiddenError('Authentication required before permission check', 'AUTH_REQUIRED');
+      return next(new ForbiddenError('Authentication required before permission check', 'AUTH_REQUIRED'));
     }
 
     if (hasAnyPermission(authenticatedReq.user, requiredPermissions)) {
@@ -60,10 +60,10 @@ export function requireAnyPermission(requiredPermissions: string[]) {
       return next();
     }
 
-    throw new ForbiddenError(
+    return next(new ForbiddenError(
       `Insufficient permissions. Required one of: ${requiredPermissions.join(', ')}`,
       'INSUFFICIENT_PERMISSIONS'
-    );
+    ));
   };
 }
 
@@ -73,12 +73,12 @@ export function requireAnyPermission(requiredPermissions: string[]) {
  * For non-admin users, we would need to check their location hierarchy
  */
 export function requireSiteAccess() {
-  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  return (req: Request, _res: Response, next: NextFunction): void => {
     const authenticatedReq = req as AuthenticatedRequest;
     const siteId = req.params.siteId || req.query.siteId as string;
 
     if (!authenticatedReq.user) {
-      throw new ForbiddenError('Authentication required', 'AUTH_REQUIRED');
+      return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
     }
 
     // Super admin has access to all sites

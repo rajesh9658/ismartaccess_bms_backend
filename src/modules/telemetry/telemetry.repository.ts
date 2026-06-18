@@ -100,5 +100,8 @@ export class TelemetryRepository {
     
     return { energyGroups, snapshots };
   }
+
+
+  
 }
 

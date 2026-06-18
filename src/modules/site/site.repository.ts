@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { CreateSiteInput, UpdateSiteInput } from './site.dto';
+import { Prisma } from '../../generated/prisma/client';
 import type { Area, Building, Device } from '../../generated/prisma/client';
 
 type HierarchyDevice = Device;
@@ -38,11 +39,13 @@ export class SiteRepository {
       data: {
         sochiotLocationId: data.sochiotLocationId,
         organizationType: data.organizationType,
-        organizationId:data.organizationId,
+        organizationId: data.organizationId,
         name: data.name,
         address: data.address,
         city: data.city,
         state: data.state,
+        contacts: data.contacts === null ? Prisma.DbNull : (data.contacts as Prisma.InputJsonValue),
+        feature_permissions: data.featurePermissions === null ? Prisma.DbNull : (data.featurePermissions as Prisma.InputJsonValue),
         pincode: data.pincode,
         latitude: data.latitude,
         longitude: data.longitude,
@@ -107,9 +110,32 @@ export class SiteRepository {
    * Update site by ID
    */
   async update(id: number, data: UpdateSiteInput) {
+    const updateData: Prisma.SiteUpdateInput = {
+      sochiotLocationId: data.sochiotLocationId,
+      name: data.name,
+      organizationId: data.organizationId,
+      organizationType: data.organizationType,
+      address: data.address,
+      city: data.city,
+      state: data.state,
+      pincode: data.pincode,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      timezone: data.timezone,
+      isActive: data.isActive,
+    };
+
+    if (data.contacts !== undefined) {
+      updateData.contacts = data.contacts === null ? Prisma.DbNull : (data.contacts as Prisma.InputJsonValue);
+    }
+
+    if (data.featurePermissions !== undefined) {
+      updateData.feature_permissions = data.featurePermissions === null ? Prisma.DbNull : (data.featurePermissions as Prisma.InputJsonValue);
+    }
+
     return prisma.site.update({
       where: { id },
-      data,
+      data: updateData,
     });
   }
 

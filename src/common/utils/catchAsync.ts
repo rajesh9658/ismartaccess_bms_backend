@@ -12,11 +12,10 @@ import { Request, Response, NextFunction } from 'express';
  * 
  * @note Always wrap all async route handlers with this function
  */
-export const catchAsync = <T extends Request = Request>(
-  fn: (req: T, res: Response, next: NextFunction) => Promise<any> | void
+export const catchAsync = (
+  fn: (req: any, res: any, next: any) => any
 ): any => {
   return (req: Request, res: Response, next: NextFunction): void => {
-    Promise.resolve(fn(req as T, res, next)).catch(next);
+    Promise.resolve(fn(req, res, next)).catch(next);
   };
 };
-

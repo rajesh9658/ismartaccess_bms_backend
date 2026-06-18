@@ -111,7 +111,8 @@ function getTimeWindow(interval: SnapshotInterval): { windowStart: Date; windowE
  * Aggregate numeric values from MongoDB events for a specific device and field
  */
 async function aggregateNumericValues(
-  sochiotDeviceId: number,
+  deviceId: number,
+  _sochiotDeviceId: number,
   fieldKey: string,
   windowStart: Date,
   windowEnd: Date
@@ -120,10 +121,30 @@ async function aggregateNumericValues(
   statusCounts: Map<string, number>;
   eventsByTimestamp: Map<Date, { value: number; status: string }>;
 }> {
+  // Find the setting mapping for this field
+  const settings = await prisma.deviceSetting.findMany({
+    where: { deviceId }
+  });
+  
+  const clean = (str: string) => str.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const setting = settings.find(s => {
+    if (!s.graphable) return false;
+    const sName = clean(s.displayName);
+    const fKey = clean(fieldKey);
+    const sNameNormal = sName.replace('tarif', 'tariff');
+    const fKeyNormal = fKey.replace('tarif', 'tariff');
+    return sNameNormal === fKeyNormal || s.sochiotFieldName === fieldKey;
+  });
+
+  if (!setting || !setting.moduleId) {
+    return { numericValues: [], statusCounts: new Map(), eventsByTimestamp: new Map() };
+  }
+
+  // Query MongoDB using module_id (top-level) and createdAt
   const events = await DeviceEventModel.find({
-    'device.fhdId': sochiotDeviceId,
+    module_id: setting.moduleId,
     createdAt: { $gte: windowStart, $lte: windowEnd },
-  })
+  } as any)
     .sort({ createdAt: 1 })
     .lean();
 
@@ -132,16 +153,17 @@ async function aggregateNumericValues(
   const eventsByTimestamp = new Map<Date, { value: number; status: string }>();
 
   for (const event of events) {
-    const status = event.status || 'NORMAL';
+    const eventAny = event as any;
+    const status = eventAny._status || eventAny.status || 'NORMAL';
     statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
 
-    // Extract field value
-    const fieldValue = event.eventFields?.[fieldKey];
+    // Extract field value using raw parameter code from top level of MongoDB document
+    const fieldValue = eventAny[setting.sochiotFieldName];
     if (fieldValue !== undefined && fieldValue !== null) {
       const numericValue = parseFloat(String(fieldValue));
       if (!isNaN(numericValue)) {
         numericValues.push(numericValue);
-        eventsByTimestamp.set(event.createdAt, {
+        eventsByTimestamp.set(eventAny.createdAt, {
           value: numericValue,
           status,
         });
@@ -220,6 +242,7 @@ async function rollupDeviceField(
   try {
     // 1. Query MongoDB for events in time window
     const { numericValues, statusCounts, eventsByTimestamp } = await aggregateNumericValues(
+      deviceId,
       sochiotDeviceId,
       fieldKey,
       windowStart,
