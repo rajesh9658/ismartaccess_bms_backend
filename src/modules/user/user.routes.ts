@@ -14,7 +14,7 @@ router.use(authenticate);
  * Get available roles from Sochiot
  */
 router.get(
-  '/users/roles',
+  '/roles',
   catchAsync(UserController.getRoles)
 );
 
@@ -23,7 +23,7 @@ router.get(
  * Get current user profile
  */
 router.get(
-  '/users/me',
+  '/me',
   catchAsync(UserController.getMe)
 );
 
@@ -32,7 +32,7 @@ router.get(
  * Get all users from Sochiot (for admin)
  */
 router.get(
-  '/users/all',
+  '/all',
   requirePermission('PERM_MANAGE_ADMINISTRATORS'),
   catchAsync(UserController.getAllSochiotUsers)
 );
@@ -42,7 +42,7 @@ router.get(
  * Create a new user (BMS + Sochiot)
  */
 router.post(
-  '/users',
+  '/',
   requirePermission('PERM_MANAGE_ADMINISTRATORS'),
   catchAsync(UserController.create)
 );
@@ -52,7 +52,7 @@ router.post(
  * Get all BMS users for the current site
  */
 router.get(
-  '/users',
+  '/',
   catchAsync(UserController.getAll)
 );
 
@@ -61,7 +61,7 @@ router.get(
  * Get user by ID
  */
 router.get(
-  '/users/:userId',
+  '/:userId',
   catchAsync(UserController.getOne)
 );
 
@@ -70,7 +70,7 @@ router.get(
  * Update user
  */
 router.patch(
-  '/users/:userId',
+  '/:userId',
   requirePermission('PERM_MANAGE_ADMINISTRATORS'),
   catchAsync(UserController.update)
 );
@@ -80,7 +80,7 @@ router.patch(
  * Delete user (soft delete)
  */
 router.delete(
-  '/users/:userId',
+  '/:userId',
   requirePermission('PERM_MANAGE_ADMINISTRATORS'),
   catchAsync(UserController.delete)
 );
@@ -90,7 +90,7 @@ router.delete(
  * Sync user from Sochiot
  */
 router.post(
-  '/users/:userId/sync',
+  '/:userId/sync',
   requirePermission('PERM_MANAGE_ADMINISTRATORS'),
   catchAsync(UserController.sync)
 );
@@ -100,7 +100,7 @@ router.post(
  * Update user's feature permissions
  */
 router.patch(
-  '/users/:userId/permissions',
+  '/:userId/permissions',
   requirePermission('PERM_MANAGE_ADMINISTRATORS'),
   catchAsync(UserController.updatePermissions)
 );

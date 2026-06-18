@@ -329,8 +329,9 @@ export async function getAllRoles(token: string): Promise<{ list: SochiotRole[];
  */
 export async function getRoleById(roleId: number, token: string): Promise<SochiotRole | null> {
   try {
-    const response = await apiRequest<SochiotRole>('GET', `/api/auth-engine/role/${roleId}`, null, { token });
-    return response;
+    const { list } = await getAllRoles(token);
+    const role = list.find((r) => r.id === roleId);
+    return role || null;
   } catch (error) {
     logger.error('Failed to get role from auth engine', { roleId, error });
     return null;
@@ -352,9 +353,9 @@ export async function createUserInSochiot(
     zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
   },
   token: string
-): Promise<SochiotUser> {
+): Promise<number> {
   try {
-    const response = await apiRequest<SochiotUser>(
+    const response = await apiRequest<number>(
       'POST',
       '/api/auth-engine/user/SYSTEM',
       data,

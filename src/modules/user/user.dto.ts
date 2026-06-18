@@ -16,6 +16,7 @@ export const createUserSchema = z.object({
   email: z.string().email(),
   roleId: z.number().int().positive('Role ID is required'),
   enabled: z.boolean().default(true),
+  siteId: z.number().int().positive().optional(),
   zoneLocations: z.array(zoneLocationSchema).optional().default([]),
   featurePermissions: z.record(z.string(), z.boolean()).optional().default({}),
 });
@@ -25,6 +26,7 @@ export const updateUserSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   email: z.string().email().optional(),
   roleId: z.number().int().positive().optional(),
+  siteId: z.number().int().positive().optional(),
   enabled: z.boolean().optional(),
   zoneLocations: z.array(zoneLocationSchema).optional(),
   featurePermissions: z.record(z.string(), z.boolean()).optional(),
@@ -34,6 +36,7 @@ export const updateUserSchema = z.object({
 export const userQuerySchema = z.object({
   search: z.string().optional(),
   roleId: z.number().int().optional(),
+  siteId: z.number().int().optional(),
   enabled: z.boolean().optional(),
   page: z.string().optional(),
   pageSize: z.string().optional(),

@@ -31,15 +31,14 @@ export class UserService {
   /**
    * Get available roles from Sochiot for a site's organization
    */
-  async getAvailableRoles(siteId: number, token: string): Promise<SochiotRole[]> {
-    const site = await siteService.findById(siteId);
+  async getAvailableRoles(token: string): Promise<SochiotRole[]> {
+    // const site = await siteService.findById(siteId);
 
     try {
       const { list: roles } = await getAllRoles(token);
-      // Filter roles by the site's organization
-      return roles.filter((role) => role.organizationId === site.organizationId);
+      return roles
     } catch (error) {
-      logger.error('Failed to fetch roles from Sochiot', { error, siteId });
+      logger.error('Failed to fetch roles from Sochiot', { error });
       throw new BadRequestError('Failed to fetch available roles', 'ROLE_FETCH_FAILED');
     }
   }
@@ -128,6 +127,7 @@ export class UserService {
     token: string,
     createdByUserId?: string
   ) {
+    console.log(siteId)
     const site = await siteService.findById(siteId);
 
     // Check if user already exists in BMS
@@ -146,9 +146,9 @@ export class UserService {
     }
 
     // Create user in Sochiot auth engine
-    let sochiotUser;
+    let sochiotUserId: number;
     try {
-      sochiotUser = await createUserInSochiot(
+      sochiotUserId = await createUserInSochiot(
         {
           name: data.name,
           email: data.email,
@@ -162,7 +162,7 @@ export class UserService {
       );
 
       logger.info('User created in Sochiot', {
-        sochiotUserId: sochiotUser.id,
+        sochiotUserId,
         email: data.email,
         siteId,
       });
@@ -181,7 +181,7 @@ export class UserService {
     // Create user in BMS database
     const bmsUser = await this.repository.create({
       siteId,
-      sochiotUserId: sochiotUser.id,
+      sochiotUserId,
       name: data.name,
       email: data.email,
       roleId: data.roleId,
@@ -194,14 +194,14 @@ export class UserService {
 
     logger.info('User created in BMS', {
       userId: bmsUser.id,
-      sochiotUserId: sochiotUser.id,
+      sochiotUserId,
       siteId,
       createdBy: createdByUserId,
     });
 
     return {
       ...bmsUser,
-      sochiotUser,
+      sochiotUserId,
     };
   }
 

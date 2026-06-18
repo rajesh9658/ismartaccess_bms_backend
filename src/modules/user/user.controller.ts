@@ -21,8 +21,8 @@ export class UserController {
    * Get available roles from Sochiot
    */
   static getRoles = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
-    const roles = await userService.getAvailableRoles(siteId, req.token);
+    // const siteId = req.siteId!;
+    const roles = await userService.getAvailableRoles( req.token);
     sendSuccess(res, roles);
   });
 
@@ -55,8 +55,14 @@ export class UserController {
    * Create a new user (BMS + Sochiot)
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
     const validated = createUserSchema.parse(req.body);
+    const siteId = validated.siteId || req.siteId;
+    
+    if(!siteId){
+        res.status(400).json({error:"Provide siteId in request body"});
+        return;
+    }
+    console.log(siteId,"from user controller")
 
     const user = await userService.createUser(
       siteId,
@@ -73,9 +79,9 @@ export class UserController {
    * Get all BMS users for the current site
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
     const { page, pageSize } = parsePagination(req.query);
-    const { search, roleId, enabled } = userQuerySchema.parse(req.query);
+    const { search, roleId, enabled, siteId: querySiteId } = userQuerySchema.parse(req.query);
+    const siteId = querySiteId || req.siteId!;
 
     const { data, total } = await userService.getUsers(
       siteId,
@@ -98,8 +104,43 @@ export class UserController {
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const userId = Number(req.user.id);
-    const user = await userService.getUserById(req.siteId!, userId);
-    sendSuccess(res, user);
+    
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    let featurePermissions: Record<string, boolean> = {};
+
+    if (isSuperAdmin) {
+      featurePermissions = {
+        canManageDevices: true,
+        canViewReports: true,
+        canManageUsers: true,
+        canManageTickets: true,
+        canManageEnergy: true,
+      };
+    } else if (req.siteId) {
+      try {
+        const localUser = await userService.getUserById(req.siteId, userId);
+        featurePermissions = localUser.featurePermissions as Record<string, boolean>;
+      } catch (error) {
+        // Not locally found
+      }
+    }
+
+    // Rename permissions back to 'authorities' to match Sochiot
+    const { permissions, ...restUser } = req.user;
+    const authorities = [...permissions];
+    
+    // Add BMS superadmin permission
+    if (isSuperAdmin && !authorities.includes('PERM_MANAGE_ALL')) {
+      authorities.push('PERM_MANAGE_ALL');
+    }
+
+    const responseUser = {
+      ...restUser,
+      authorities,
+      featurePermissions,
+    };
+
+    sendSuccess(res, responseUser);
   });
 
   /**
@@ -107,7 +148,7 @@ export class UserController {
    * Get user by ID
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
+    const siteId = (req.query.siteId ? Number(req.query.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
     const user = await userService.getUserById(siteId, userId);
     sendSuccess(res, user);
@@ -118,9 +159,9 @@ export class UserController {
    * Update user
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
     const userId = Number(req.params.userId);
     const validated = updateUserSchema.parse(req.body);
+    const siteId = validated.siteId || req.siteId!;
 
     const user = await userService.updateUser(
       siteId,
@@ -138,7 +179,7 @@ export class UserController {
    * Delete user (soft delete)
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
+    const siteId = (req.query.siteId ? Number(req.query.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
 
     const user = await userService.deleteUser(siteId, userId, req.user.id);
@@ -161,7 +202,7 @@ export class UserController {
    * Update user's feature permissions
    */
   static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
+    const siteId = (req.body.siteId ? Number(req.body.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
     const { permissions } = req.body;
 
