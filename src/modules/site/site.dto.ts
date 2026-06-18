@@ -17,6 +17,19 @@ export const createSiteSchema = z.object({
   pincode: z.string().optional().nullable(),
   latitude: z.number().min(-90).max(90).optional().nullable(),
   longitude: z.number().min(-180).max(180).optional().nullable(),
+  contacts: z.array(
+    z.object({
+      name: z.string().min(1, 'Name is required').max(255),
+      phone: z.string().min(1, 'Phone is required').max(255),
+      email: z.string().email('Invalid email').optional().nullable(),
+    })
+  ).optional().nullable(),
+  featurePermissions: z.array(
+    z.object({
+      name: z.string().min(1, 'Name is required').max(255),
+      value: z.boolean().default(true),
+    })
+  ).optional().nullable(),
   timezone: z.string().default('Asia/Kolkata'),
   isActive: z.boolean().default(true),
 });

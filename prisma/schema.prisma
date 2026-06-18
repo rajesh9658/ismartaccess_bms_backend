@@ -138,6 +138,8 @@ model Site {
   address   String?
   city      String?
   state     String?
+  contacts  Json?
+  feature_permissions Json?
   pincode   String?
   latitude  Float?
   longitude Float?
@@ -146,6 +148,7 @@ model Site {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  users        User[]
   buildings    Building[]
   areas        Area[]
   energyGroups EnergyGroup[]
@@ -158,6 +161,31 @@ model Site {
 
   @@index([sochiotLocationId])
   @@map("sites")
+}
+
+model User {
+  id                 Int      @id 
+  siteId             Int
+  site               Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  sochiotUserId      Int      @unique // User ID from Sochiot auth engine
+  name               String
+  email              String   @unique
+  roleId             Int      // Role ID from Sochiot auth engine
+  roleName           String   // Role name from Sochiot auth engine
+  organizationId     Int      // Organization ID from Sochiot
+  organizationType   String?  // SAAS, COMPANY, CLIENT
+  featurePermissions Json?    // BMS specific feature permissions
+  enabled            Boolean  @default(true)
+  lastLoginAt        DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+
+
+  @@index([siteId])
+  @@index([sochiotUserId])
+  @@index([email])
+  @@map("users")
 }
 
 model Building {
@@ -374,6 +402,21 @@ model TelemetrySnapshot {
   @@map("telemetry_snapshots")
 }
 
+model RawTelemetry {
+  id        Int      @id @default(autoincrement())
+  siteId    Int
+  deviceId  Int
+  moduleId  Int
+  data      Json     // Stores the raw telemetry data from MongoDB
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([siteId])
+  @@index([deviceId])
+  @@index([moduleId])
+  @@index([createdAt])
+  @@map("raw_telemetry")
+}
 model DeviceCommand {
   id                Int           @id @default(autoincrement())
   siteId            Int
@@ -394,7 +437,7 @@ model DeviceCommand {
   ipAddress         String?
   userAgent         String?
   metadata          Json?
-
+  
   @@index([deviceId])
   @@index([siteId])
   @@index([deviceId, sentAt])

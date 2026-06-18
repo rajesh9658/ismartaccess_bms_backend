@@ -22,6 +22,8 @@ import telemetryRoutes from './modules/telemetry/telemetry.routes';
 import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from './modules/dg/dg.routes';
 import reportRoutes from './modules/report/report.routes';
 import ticketRoutes from './modules/ticket/ticket.routes';
+import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
+import userRoutes from './modules/user/user.routes';
 
 /**
  * Express application factory
@@ -57,6 +59,7 @@ export function createApp() {
   
   // API routes
   const apiRouter = express.Router();
+  apiRouter.use('/users', userRoutes);
   apiRouter.use('/sites', siteRoutes);
   apiRouter.use('/sites/:siteId/buildings', buildingRoutes);
   apiRouter.use('/sites/:siteId/areas', areaRoutes);
@@ -65,6 +68,7 @@ export function createApp() {
   apiRouter.use('/sites/:siteId/devices', deviceRoutes);
   apiRouter.use('/sites/:siteId/devices/:deviceId', commandRoutes);
   apiRouter.use('/sites/:siteId', telemetryRoutes);
+  apiRouter.use('/sites/:siteId', rawTelemetryRoutes);
   apiRouter.use('/sites/:siteId', dgRoutes);
   apiRouter.use('/dg', dgCrossSiteRouter);
   apiRouter.use('/sites/:siteId/reports', reportRoutes);

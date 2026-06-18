@@ -10,6 +10,7 @@ import logger from '../utils/logger';
 export interface AuthenticatedRequest extends Request {
   user: BMSUser;
   token: string;
+  siteId?: number; // Extracted from user's zone locations (may be absent for root users)
 }
 
 /**
@@ -21,6 +22,7 @@ export interface AuthenticatedRequest extends Request {
  * 3. If not cached, call auth engine /api/auth-engine/user/me
  * 4. Cache user info for 5 minutes
  * 5. Attach user to request object
+ * 6. Extract siteId from user's zone locations
  */
 export async function authenticate(
   req: Request,
@@ -55,6 +57,13 @@ export async function authenticate(
       const user = JSON.parse(cached) as BMSUser;
       (req as AuthenticatedRequest).user = user;
       (req as AuthenticatedRequest).token = token;
+      
+      // Extract siteId from user's zone locations
+      const siteId = extractSiteIdFromUser(user);
+      if (siteId) {
+        (req as AuthenticatedRequest).siteId = siteId;
+      }
+      
       logger.debug(`User authenticated from cache: ${user.email}`);
       return next();
     }
@@ -70,6 +79,12 @@ export async function authenticate(
     (req as AuthenticatedRequest).user = user;
     (req as AuthenticatedRequest).token = token;
 
+    // Extract siteId from user's zone locations
+    const siteId = extractSiteIdFromUser(user);
+    if (siteId) {
+      (req as AuthenticatedRequest).siteId = siteId;
+    }
+
     // Cache for 5 minutes (300 seconds)
     await redis.set(cacheKey, JSON.stringify(user), 'EX', 300);
 
@@ -77,6 +92,7 @@ export async function authenticate(
       role: user.roles[0],
       permissionCount: user.permissions.length,
       isRootUser: user.isRootUser,
+      siteId: siteId || 'none',
     });
 
     next();
@@ -87,4 +103,24 @@ export async function authenticate(
       next(error);
     }
   }
+}
+
+/**
+ * Extract siteId from user's zone locations
+ * Finds the first location ID from user's zone hierarchy
+ */
+function extractSiteIdFromUser(user: BMSUser): number | null {
+  // Check if user has zone locations
+  if (!user.zoneList || user.zoneList.length === 0) {
+    return null;
+  }
+
+  // Find the first location from zones
+  for (const zone of user.zoneList) {
+    if (zone.locations && zone.locations.length > 0) {
+      return zone.locations[0].id;
+    }
+  }
+
+  return null;
 }
