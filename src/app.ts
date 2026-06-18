@@ -23,6 +23,7 @@ import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from './modules/dg/dg.
 import reportRoutes from './modules/report/report.routes';
 import ticketRoutes from './modules/ticket/ticket.routes';
 import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
+import userRoutes from './modules/user/user.routes';
 
 /**
  * Express application factory
@@ -58,6 +59,7 @@ export function createApp() {
   
   // API routes
   const apiRouter = express.Router();
+  apiRouter.use('/users', userRoutes);
   apiRouter.use('/sites', siteRoutes);
   apiRouter.use('/sites/:siteId/buildings', buildingRoutes);
   apiRouter.use('/sites/:siteId/areas', areaRoutes);

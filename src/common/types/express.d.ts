@@ -19,7 +19,7 @@ declare global {
        * Site ID for multi-tenant isolation
        * Can be set by middleware or available from params
        */
-      siteId?: string;
+      siteId?: number;
     }
   }
 }

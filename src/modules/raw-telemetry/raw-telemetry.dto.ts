@@ -1,3 +1,5 @@
+//src/modules/raw-telemetry/raw-telemetry.dto.ts
+
 import { z } from 'zod';
 
 /**

@@ -1,0 +1,177 @@
+import { Response } from 'express';
+import { UserService } from './user.service';
+import {
+  createUserSchema,
+  updateUserSchema,
+  userQuerySchema,
+} from './user.dto';
+import { catchAsync } from '../../common/utils/catchAsync';
+import { sendSuccess } from '../../common/utils/response';
+import { parsePagination, buildMeta } from '../../common/utils/pagination';
+import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+
+const userService = new UserService();
+
+/**
+ * User Controller - HTTP request handlers
+ */
+export class UserController {
+  /**
+   * GET /api/v1/users/roles
+   * Get available roles from Sochiot
+   */
+  static getRoles = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const roles = await userService.getAvailableRoles(siteId, req.token);
+    sendSuccess(res, roles);
+  });
+
+  /**
+   * GET /api/v1/users/all
+   * Get all users from Sochiot (for admin)
+   * Uses the admin's token to fetch users from Sochiot
+   */
+  static getAllSochiotUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const { search, roleId, enabled, page, pageSize } = req.query;
+    
+    const users = await userService.getSochiotUsers(
+      siteId,
+      req.token,
+      {
+        search: search as string,
+        roleId: roleId ? Number(roleId) : undefined,
+        enabled: enabled === 'true' ? true : enabled === 'false' ? false : undefined,
+        page: page ? Number(page) : 1,
+        pageSize: pageSize ? Number(pageSize) : 20,
+      }
+    );
+    
+    sendSuccess(res, users);
+  });
+
+  /**
+   * POST /api/v1/users
+   * Create a new user (BMS + Sochiot)
+   */
+  static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const validated = createUserSchema.parse(req.body);
+
+    const user = await userService.createUser(
+      siteId,
+      validated,
+      req.token,
+      req.user.id
+    );
+
+    sendSuccess(res, user);
+  });
+
+  /**
+   * GET /api/v1/users
+   * Get all BMS users for the current site
+   */
+  static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const { page, pageSize } = parsePagination(req.query);
+    const { search, roleId, enabled } = userQuerySchema.parse(req.query);
+
+    const { data, total } = await userService.getUsers(
+      siteId,
+      page,
+      pageSize,
+      {
+        search,
+        roleId: roleId ? Number(roleId) : undefined,
+        enabled,
+      }
+    );
+
+    const meta = buildMeta(total, page, pageSize);
+    sendSuccess(res, data, meta);
+  });
+
+  /**
+   * GET /api/v1/users/me
+   * Get current user profile
+   */
+  static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = Number(req.user.id);
+    const user = await userService.getUserById(req.siteId!, userId);
+    sendSuccess(res, user);
+  });
+
+  /**
+   * GET /api/v1/users/:userId
+   * Get user by ID
+   */
+  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const userId = Number(req.params.userId);
+    const user = await userService.getUserById(siteId, userId);
+    sendSuccess(res, user);
+  });
+
+  /**
+   * PATCH /api/v1/users/:userId
+   * Update user
+   */
+  static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const userId = Number(req.params.userId);
+    const validated = updateUserSchema.parse(req.body);
+
+    const user = await userService.updateUser(
+      siteId,
+      userId,
+      validated,
+      req.token,
+      req.user.id
+    );
+
+    sendSuccess(res, user);
+  });
+
+  /**
+   * DELETE /api/v1/users/:userId
+   * Delete user (soft delete)
+   */
+  static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const userId = Number(req.params.userId);
+
+    const user = await userService.deleteUser(siteId, userId, req.user.id);
+    sendSuccess(res, user);
+  });
+
+  /**
+   * POST /api/v1/users/:userId/sync
+   * Sync user from Sochiot
+   */
+  static sync = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = Number(req.params.userId);
+
+    const user = await userService.syncUserFromSochiot(userId, req.token);
+    sendSuccess(res, user);
+  });
+
+  /**
+   * PATCH /api/v1/users/:userId/permissions
+   * Update user's feature permissions
+   */
+  static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = req.siteId!;
+    const userId = Number(req.params.userId);
+    const { permissions } = req.body;
+
+    const user = await userService.updateFeaturePermissions(
+      siteId,
+      userId,
+      permissions,
+      req.user.id
+    );
+
+    sendSuccess(res, user);
+  });
+}

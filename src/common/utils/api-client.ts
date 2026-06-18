@@ -27,39 +27,123 @@ export interface AuthUserResponse {
     name: string;
     roleType: string;
     organizationId: number;
+    organizationType?: string;
+    description?: string;
+    predefined?: boolean;
   };
-  authorities: string[];  // Permissions like "PERM_SUPER_ADMIN", "PERM_INST_MANAGE_DEVICE"
+  authorities: string[];
   userZoneLocationVO: {
-    companyList: Array<any>;
+    companyList: Array<{
+      id: number;
+      name: string;
+      consumers?: Array<{
+        id: number;
+        name: string;
+        zoneVOS?: Array<{
+          id: number;
+          name: string;
+          subZones?: any[];
+          parentId?: number | null;
+          locations?: Array<{
+            id: number;
+            name: string;
+            locationType: { name: string; displayName: string };
+          }>;
+        }>;
+      }>;
+    }>;
+    clientList?: any[];
+    zoneList?: Array<{
+      id: number;
+      name: string;
+      subZones: any[];
+      parentId: number | null;
+      locations: Array<{
+        id: number;
+        name: string;
+        locationType: { name: string; displayName: string };
+      }>;
+    }>;
+    locationList?: any[];
     organizationName: string;
     organizationType: string;
     rootUser: boolean;
   };
-  preferredZoneNodeId: number;
-  preferredZoneNodeType: string;
+  preferredZoneNodeId: number | null;
+  preferredZoneNodeType: string | null;
   organizationId: number;
   organizationName: string;
   timeZoneIdVO: {
     name: string;
     displayName: string;
-  };
+  } | null;
+  preferredLocationParentHierarchy?: any;
 }
 
 /**
  * Flattened user info for BMS internal use
  */
 export interface BMSUser {
-  id: string;  // Converted from number to string
+  id: string;
   name: string;
   email: string;
-  roles: string[];  // From role.name
-  permissions: string[];  // From authorities
+  roles: string[];
+  permissions: string[];
   isRootUser: boolean;
   organizationId: number;
   organizationName: string;
-  preferredZoneId: number;
-  preferredZoneType: string;
+  organizationType: string;
+  preferredZoneId: number | null;
+  preferredZoneType: string | null;
   timezone: string;
+  zoneList?: Array<{
+    id: number;
+    name: string;
+    subZones: any[];
+    parentId: number | null;
+    locations: Array<{
+      id: number;
+      name: string;
+      locationType: { name: string; displayName: string };
+    }>;
+  }>;
+}
+
+/**
+ * Sochiot Role Response Structure
+ */
+export interface SochiotRole {
+  id: number;
+  version: number;
+  name: string;
+  description: string | null;
+  roleType: string;
+  organizationId: number;
+  organizationType: string;
+  predefined: boolean;
+}
+
+/**
+ * Sochiot User Response Structure
+ */
+export interface SochiotUser {
+  id: number;
+  version: number;
+  name: string;
+  email: string;
+  enabled: boolean;
+  role: {
+    id: number;
+    name: string;
+    roleType: string;
+    organizationId: number;
+    organizationType?: string;
+  };
+  authorities: string[];
+  organizationId: number;
+  organizationName: string;
+  organizationType: string;
+  userZoneLocationVO?: any;
 }
 
 /**
@@ -129,19 +213,47 @@ export async function getUserMeDetails(token: string): Promise<BMSUser | null> {
       return null;
     }
 
+    // Extract zone list from userZoneLocationVO
+    let zoneList: BMSUser['zoneList'] = [];
+    
+    // Check if user has zoneList directly
+    if (response.userZoneLocationVO?.zoneList) {
+      zoneList = response.userZoneLocationVO.zoneList;
+    } else {
+      // Or extract from companyList -> consumers -> zoneVOS
+      const companyList = response.userZoneLocationVO?.companyList || [];
+      for (const company of companyList) {
+        const consumers = company.consumers || [];
+        for (const consumer of consumers) {
+          const zones = consumer.zoneVOS || [];
+          for (const zone of zones) {
+            zoneList.push({
+              id: zone.id,
+              name: zone.name,
+              subZones: zone.subZones || [],
+              parentId: zone.parentId || null,
+              locations: zone.locations || [],
+            });
+          }
+        }
+      }
+    }
+
     // Transform to BMS user format
     const bmsUser: BMSUser = {
       id: String(response.id),
       name: response.name,
       email: response.email,
-      roles: [response.role?.name || 'USER'],  // Role name like "Super Admin Role"
+      roles: [response.role?.name || 'USER'],
       permissions: response.authorities || [],
       isRootUser: response.userZoneLocationVO?.rootUser || false,
       organizationId: response.organizationId,
       organizationName: response.organizationName,
+      organizationType: response.userZoneLocationVO?.organizationType || 'SAAS',
       preferredZoneId: response.preferredZoneNodeId,
       preferredZoneType: response.preferredZoneNodeType,
       timezone: response.timeZoneIdVO?.name || 'Asia/Kolkata',
+      zoneList: zoneList,
     };
 
     logger.debug(`User authenticated: ${bmsUser.email}`, {
@@ -149,11 +261,164 @@ export async function getUserMeDetails(token: string): Promise<BMSUser | null> {
       role: bmsUser.roles[0],
       permissionCount: bmsUser.permissions.length,
       isRootUser: bmsUser.isRootUser,
+      zoneCount: zoneList.length,
     });
 
     return bmsUser;
   } catch (error) {
     logger.error('Failed to get user details from auth engine', { error });
+    return null;
+  }
+}
+
+/**
+ * Get all users from auth engine
+ * Endpoint: /api/auth-engine/user/all
+ * Returns list of all users in the organization
+ */
+export async function getAllUsers(token: string): Promise<{ list: SochiotUser[]; count: number }> {
+  try {
+    const response = await apiRequest<{
+      list: SochiotUser[];
+      count: number;
+      max?: number;
+      offset?: number;
+      totalPages?: number;
+      pageNumber?: number;
+    }>('GET', '/api/auth-engine/user/all', null, { token });
+    
+    return {
+      list: response.list || [],
+      count: response.count || 0,
+    };
+  } catch (error) {
+    logger.error('Failed to get all users from auth engine', { error });
+    throw error;
+  }
+}
+
+/**
+ * Get all roles from auth engine
+ * Endpoint: /api/auth-engine/role/all
+ * Returns list of all roles in the organization
+ */
+export async function getAllRoles(token: string): Promise<{ list: SochiotRole[]; count: number }> {
+  try {
+    const response = await apiRequest<{
+      list: SochiotRole[];
+      count: number;
+      max?: number;
+      offset?: number;
+      totalPages?: number;
+      pageNumber?: number;
+    }>('GET', '/api/auth-engine/role/all', null, { token });
+    
+    return {
+      list: response.list || [],
+      count: response.count || 0,
+    };
+  } catch (error) {
+    logger.error('Failed to get all roles from auth engine', { error });
+    throw error;
+  }
+}
+
+/**
+ * Get role by ID from auth engine
+ * Endpoint: /api/auth-engine/role/{roleId}
+ */
+export async function getRoleById(roleId: number, token: string): Promise<SochiotRole | null> {
+  try {
+    const response = await apiRequest<SochiotRole>('GET', `/api/auth-engine/role/${roleId}`, null, { token });
+    return response;
+  } catch (error) {
+    logger.error('Failed to get role from auth engine', { roleId, error });
+    return null;
+  }
+}
+
+/**
+ * Create user in auth engine
+ * Endpoint: /api/auth-engine/user/SYSTEM
+ */
+export async function createUserInSochiot(
+  data: {
+    name: string;
+    email: string;
+    organizationId: number;
+    user_type: string;
+    roleId: number;
+    enabled: boolean;
+    zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
+  },
+  token: string
+): Promise<SochiotUser> {
+  try {
+    const response = await apiRequest<SochiotUser>(
+      'POST',
+      '/api/auth-engine/user/SYSTEM',
+      data,
+      { token }
+    );
+    return response;
+  } catch (error) {
+    logger.error('Failed to create user in auth engine', { error, email: data.email });
+    throw error;
+  }
+}
+
+/**
+ * Update user in auth engine
+ * Endpoint: /api/auth-engine/user/{userId}
+ */
+export async function updateUserInSochiot(
+  userId: number,
+  data: {
+    name?: string;
+    email?: string;
+    roleId?: number;
+    enabled?: boolean;
+    zoneLocations?: Array<{ zoneNodeType: string; zoneNodeId: string }>;
+  },
+  token: string
+): Promise<SochiotUser> {
+  try {
+    const response = await apiRequest<SochiotUser>(
+      'PUT',
+      `/api/auth-engine/user/${userId}`,
+      data,
+      { token }
+    );
+    return response;
+  } catch (error) {
+    logger.error('Failed to update user in auth engine', { error, userId });
+    throw error;
+  }
+}
+
+/**
+ * Delete user from auth engine
+ * Endpoint: /api/auth-engine/user/{userId}
+ */
+export async function deleteUserFromSochiot(userId: number, token: string): Promise<void> {
+  try {
+    await apiRequest('DELETE', `/api/auth-engine/user/${userId}`, null, { token });
+  } catch (error) {
+    logger.error('Failed to delete user from auth engine', { error, userId });
+    throw error;
+  }
+}
+
+/**
+ * Get user by ID from auth engine
+ * Endpoint: /api/auth-engine/user/{userId}
+ */
+export async function getUserFromSochiot(userId: number, token: string): Promise<SochiotUser | null> {
+  try {
+    const response = await apiRequest<SochiotUser>('GET', `/api/auth-engine/user/${userId}`, null, { token });
+    return response;
+  } catch (error) {
+    logger.error('Failed to get user from auth engine', { userId, error });
     return null;
   }
 }
@@ -196,6 +461,25 @@ export async function getDeviceById(deviceId: number): Promise<any> {
     return response;
   } catch (error) {
     logger.error('Failed to get device from config engine', { deviceId, error });
+    throw error;
+  }
+}
+
+/**
+ * Get full device details from config engine
+ * This returns the complete device object including modules
+ */
+export async function getDeviceDetails(deviceId: number): Promise<any> {
+  try {
+    const response = await apiRequest(
+      'GET',
+      `/api/config-engine/device/${deviceId}`,
+      null,
+      { useHardwareKey: true }
+    );
+    return response;
+  } catch (error) {
+    logger.error('Failed to get device details from config engine', { deviceId, error });
     throw error;
   }
 }
@@ -255,35 +539,36 @@ export function extractAccessibleLocationIds(user: BMSUser): number[] {
   const locationIds: number[] = [];
   
   // For root users, they have access to all locations
-  // In that case, we don't filter by location (return empty array means no filter)
   if (user.isRootUser) {
-    return []; // Empty array means all locations accessible
+    return [];
   }
   
-  // Parse the userZoneLocationVO to extract location IDs
-  // This would require traversing the complex nested structure
-  // For now, we'll rely on the siteId from request params and validate via auth engine
+  // Extract location IDs from zoneList
+  if (user.zoneList) {
+    for (const zone of user.zoneList) {
+      for (const location of zone.locations) {
+        locationIds.push(location.id);
+      }
+    }
+  }
   
   return locationIds;
 }
 
-
-
 /**
- * Get full device details from config engine
- * This returns the complete device object including modules
+ * Extract the first location ID from user's zone list
+ * Used to determine the user's primary site
  */
-export async function getDeviceDetails(deviceId: number): Promise<any> {
-  try {
-    const response = await apiRequest(
-      'GET',
-      `/api/config-engine/device/${deviceId}`,
-      null,
-      { useHardwareKey: true }
-    );
-    return response;
-  } catch (error) {
-    logger.error('Failed to get device details from config engine', { deviceId, error });
-    throw error;
+export function extractPrimarySiteId(user: BMSUser): number | null {
+  if (!user.zoneList || user.zoneList.length === 0) {
+    return null;
   }
+
+  for (const zone of user.zoneList) {
+    if (zone.locations && zone.locations.length > 0) {
+      return zone.locations[0].id;
+    }
+  }
+
+  return null;
 }

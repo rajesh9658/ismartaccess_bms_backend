@@ -1,3 +1,4 @@
+//src/modules/raw-telemetry/raw-telemetry.service.ts
 import { RawTelemetryRepository } from './raw-telemetry.repository';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
 import { SiteService } from '../site/site.service';
@@ -62,29 +63,40 @@ export class RawTelemetryService {
     for (const dm of deviceModules) {
       try {
         const exists = await this.repository.rawTelemetryExists(
-          dm.deviceId,
           dm.moduleId,
           start,
           end
         );
 
         if (exists) {
+          console.log(`[Resync Device Debug] Skipped module ${dm.moduleId} (${dm.moduleName}) because raw telemetry already exists in database for this interval [${start.toISOString()} - ${end.toISOString()}].`);
           skipped++;
           continue;
         }
 
+        console.log(`[Resync Device Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
         const events = await DeviceEventModel.find({
-          'device.fhdId': dm.sochiotDeviceId,
-          moduleId: dm.moduleId,
+          module_id: dm.moduleId,
           createdAt: { $gte: start, $lte: end },
-        })
+        } as any)
           .sort({ createdAt: 1 })
           .lean();
 
+        console.log(`[Resync Device Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
+
         if (events.length === 0) {
+          // Check if there are any events for this module at all in MongoDB
+          const totalEventsCount = await DeviceEventModel.countDocuments({ module_id: dm.moduleId } as any);
+          if (totalEventsCount > 0) {
+            console.log(`[Resync Device Debug] Info: Found ${totalEventsCount} total events in MongoDB for module_id ${dm.moduleId}, but 0 in the requested range [${start.toISOString()} - ${end.toISOString()}]`);
+          } else {
+            console.log(`[Resync Device Debug] Info: Found 0 total events in MongoDB for module_id ${dm.moduleId}`);
+          }
           skipped++;
           continue;
         }
+
+        console.log(`[Resync Device Debug] Sample event data from MongoDB for module_id ${dm.moduleId}:`, JSON.stringify(events[0]).substring(0, 300));
 
         const transformedEvents = events.map((event: any) => {
           const fieldKeys = Object.keys(event).filter(key => 
@@ -110,14 +122,14 @@ export class RawTelemetryService {
 
         batchData.push({
           siteId: dm.siteId,
-          deviceId: dm.deviceId,
+          deviceId: dm.deviceId||null,
           moduleId: dm.moduleId,
           data: {
             moduleId: dm.moduleId,
             moduleName: dm.moduleName,
             moduleNumber: dm.moduleNumber,
             deviceId: dm.deviceId,
-            sochiotDeviceId: dm.sochiotDeviceId,
+            sochiotDeviceId: dm.sochiotDeviceId ||null,
             eventCount: events.length,
             windowStart: start.toISOString(),
             windowEnd: end.toISOString(),
@@ -194,29 +206,40 @@ export class RawTelemetryService {
     for (const dm of deviceModules) {
       try {
         const exists = await this.repository.rawTelemetryExists(
-          dm.deviceId,
           dm.moduleId,
           start,
           end
         );
 
         if (exists) {
+          console.log(`[Resync Site Debug] Skipped module ${dm.moduleId} (${dm.moduleName}) because raw telemetry already exists in database for this interval [${start.toISOString()} - ${end.toISOString()}].`);
           skipped++;
           continue;
         }
 
+        console.log(`[Resync Site Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
         const events = await DeviceEventModel.find({
-          'device.fhdId': dm.sochiotDeviceId,
-          moduleId: dm.moduleId,
+          module_id: dm.moduleId,
           createdAt: { $gte: start, $lte: end },
-        })
+        } as any)
           .sort({ createdAt: 1 })
           .lean();
 
+        console.log(`[Resync Site Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
+
         if (events.length === 0) {
+          // Check if there are any events for this module at all in MongoDB
+          const totalEventsCount = await DeviceEventModel.countDocuments({ module_id: dm.moduleId } as any);
+          if (totalEventsCount > 0) {
+            console.log(`[Resync Site Debug] Info: Found ${totalEventsCount} total events in MongoDB for module_id ${dm.moduleId}, but 0 in the requested range [${start.toISOString()} - ${end.toISOString()}]`);
+          } else {
+            console.log(`[Resync Site Debug] Info: Found 0 total events in MongoDB for module_id ${dm.moduleId}`);
+          }
           skipped++;
           continue;
         }
+
+        console.log(`[Resync Site Debug] Sample event data from MongoDB for module_id ${dm.moduleId}:`, JSON.stringify(events[0]).substring(0, 300));
 
         const transformedEvents = events.map((event: any) => {
           const fieldKeys = Object.keys(event).filter(key => 
@@ -249,7 +272,7 @@ export class RawTelemetryService {
             moduleName: dm.moduleName,
             moduleNumber: dm.moduleNumber,
             deviceId: dm.deviceId,
-            sochiotDeviceId: dm.sochiotDeviceId,
+            sochiotDeviceId: dm.sochiotDeviceId ||null,
             eventCount: events.length,
             windowStart: start.toISOString(),
             windowEnd: end.toISOString(),
@@ -326,6 +349,7 @@ export class RawTelemetryService {
       daysDiff: Math.round(daysDiff * 10) / 10,
       userId,
     });
+    console.log(`[Resync Site Debug] Starting resync for site ${siteId}. range: [${fromDate.toISOString()} - ${toDate.toISOString()}]`);
 
     let deviceModules = await this.repository.getDevicesWithModules(siteId);
 
@@ -429,6 +453,7 @@ export class RawTelemetryService {
       daysDiff: Math.round(daysDiff * 10) / 10,
       userId,
     });
+    console.log(`[Resync Device Debug] Starting resync for device ${deviceId}. range: [${fromDate.toISOString()} - ${toDate.toISOString()}]`);
 
     // STEP 1: Delete existing raw telemetry for this device in the date range
     const deleted = await this.repository.deleteDeviceRawTelemetry(

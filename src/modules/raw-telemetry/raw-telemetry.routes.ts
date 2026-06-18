@@ -1,3 +1,4 @@
+//src/modules/raw-telemetry/raw-telemetry.routes.ts
 import { Router } from 'express';
 import { RawTelemetryController } from './raw-telemetry.controller';
 import { authenticate } from '../../common/middleware/authenticate';

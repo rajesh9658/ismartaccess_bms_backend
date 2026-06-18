@@ -1,3 +1,4 @@
+//src/modules/raw-telemetry/raw-telemetry.repository.ts
 import { prisma } from '../../config/prisma';
 import { Prisma } from '../../generated/prisma/client';
 import { EXCLUDED_MODULE_TYPES } from './raw-telemetry.dto';
@@ -94,17 +95,15 @@ export class RawTelemetryRepository {
    * Check if raw telemetry already exists for a time window
    */
   async rawTelemetryExists(
-    deviceId: number,
     moduleId: number,
     windowStart: Date,
     windowEnd: Date
   ): Promise<boolean> {
     const count = await prisma.rawTelemetry.count({
       where: {
-        deviceId,
         moduleId,
         createdAt: {
-          gte: windowStart,
+          gt: windowStart,
           lte: windowEnd,
         },
       },
