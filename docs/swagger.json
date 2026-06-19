@@ -1,0 +1,383 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "BMS Telemetry Aggregation and Reporting API",
+    "description": "API documentation for the Building Management System (BMS) telemetry aggregation and reports module.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "v1 Base URL"
+    }
+  ],
+  "paths": {
+    "/reports/energy": {
+      "get": {
+        "summary": "Get Energy Report",
+        "description": "Retrieve voltage averages, current averages, power factor averages, and total energy consumed for an energy meter device over a specified date range and interval granularity.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "query",
+            "required": true,
+            "description": "The ID of the energy meter device",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "startDate",
+            "in": "query",
+            "required": true,
+            "description": "Start date for reporting range (ISO 8601 Datetime string)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "endDate",
+            "in": "query",
+            "required": true,
+            "description": "End date for reporting range (ISO 8601 Datetime string)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "description": "Aggregation window granularity",
+            "schema": {
+              "type": "string",
+              "enum": ["MIN_15", "HOURLY", "DAILY", "MONTHLY"],
+              "default": "HOURLY"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful retrieval of the energy report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyReportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters"
+          },
+          "401": {
+            "description": "Unauthorized access"
+          },
+          "404": {
+            "description": "Device not found"
+          }
+        }
+      }
+    },
+    "/reports/dg": {
+      "get": {
+        "summary": "Get Diesel Generator (DG) Report",
+        "description": "Retrieve runtime minutes, fuel consumption, load profile, coolant temperature, and oil pressure details for a generator over a specified range and interval.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "query",
+            "required": true,
+            "description": "The ID of the generator device",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "startDate",
+            "in": "query",
+            "required": true,
+            "description": "Start date for reporting range (ISO 8601 Datetime string)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "endDate",
+            "in": "query",
+            "required": true,
+            "description": "End date for reporting range (ISO 8601 Datetime string)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "description": "Aggregation window granularity",
+            "schema": {
+              "type": "string",
+              "enum": ["MIN_15", "HOURLY", "DAILY", "MONTHLY"],
+              "default": "HOURLY"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful retrieval of the generator report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DgReportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Device not found"
+          }
+        }
+      }
+    },
+    "/reports/temperature-humidity": {
+      "get": {
+        "summary": "Get Temperature & Humidity Report",
+        "description": "Retrieve average, maximum, and minimum temperature along with average humidity metrics from sensor aggregates.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "query",
+            "required": true,
+            "description": "The ID of the sensor device",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "startDate",
+            "in": "query",
+            "required": true,
+            "description": "Start date (ISO 8601 Datetime)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "endDate",
+            "in": "query",
+            "required": true,
+            "description": "End date (ISO 8601 Datetime)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "description": "Aggregation window granularity",
+            "schema": {
+              "type": "string",
+              "enum": ["MIN_15", "HOURLY", "DAILY", "MONTHLY"],
+              "default": "HOURLY"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful retrieval of sensor stats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TempHumidityReportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Device not found"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "EnergyReportResponse": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "integer"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "voltageAvg": { "type": "number", "nullable": true },
+              "voltageMin": { "type": "number", "nullable": true },
+              "voltageMax": { "type": "number", "nullable": true },
+              "currentAvg": { "type": "number", "nullable": true },
+              "pfAvg": { "type": "number", "nullable": true },
+              "totalEnergyConsumed": { "type": "number" }
+            }
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "windowStart": { "type": "string", "format": "date-time" },
+                "windowEnd": { "type": "string", "format": "date-time" },
+                "voltageAvg": { "type": "number", "nullable": true },
+                "voltageMin": { "type": "number", "nullable": true },
+                "voltageMax": { "type": "number", "nullable": true },
+                "currentAvg": { "type": "number", "nullable": true },
+                "pfAvg": { "type": "number", "nullable": true },
+                "energyReading": { "type": "number", "nullable": true }
+              }
+            }
+          }
+        }
+      },
+      "DgReportResponse": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "integer"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "runtimeMinutes": { "type": "number" },
+              "fuelConsumption": { "type": "number" },
+              "avgLoad": { "type": "number", "nullable": true },
+              "peakLoad": { "type": "number", "nullable": true },
+              "oilPressureAvg": { "type": "number", "nullable": true },
+              "coolantTempAvg": { "type": "number", "nullable": true }
+            }
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "windowStart": { "type": "string", "format": "date-time" },
+                "windowEnd": { "type": "string", "format": "date-time" },
+                "runHours": { "type": "number", "nullable": true },
+                "fuelLevel": { "type": "number", "nullable": true },
+                "loadAvg": { "type": "number", "nullable": true },
+                "loadMax": { "type": "number", "nullable": true },
+                "oilPressureAvg": { "type": "number", "nullable": true },
+                "coolantTempAvg": { "type": "number", "nullable": true }
+              }
+            }
+          }
+        }
+      },
+      "TempHumidityReportResponse": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "integer"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "avgTemperature": { "type": "number", "nullable": true },
+              "maxTemperature": { "type": "number", "nullable": true },
+              "minTemperature": { "type": "number", "nullable": true },
+              "avgHumidity": { "type": "number", "nullable": true }
+            }
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "windowStart": { "type": "string", "format": "date-time" },
+                "windowEnd": { "type": "string", "format": "date-time" },
+                "temperatureAvg": { "type": "number", "nullable": true },
+                "temperatureMax": { "type": "number", "nullable": true },
+                "temperatureMin": { "type": "number", "nullable": true },
+                "humidityAvg": { "type": "number", "nullable": true }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

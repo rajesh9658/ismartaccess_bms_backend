@@ -16,22 +16,13 @@ import { env } from '../../config/env';
 // Schema definition matching isa_db.deviceEvents structure
 const deviceEventSchema = new mongoose.Schema(
   {
-    device: {
-      cdiId: { type: Number, required: true },
-      fhdId: { type: Number, required: true },
-      moduleId: { type: Number, required: true },
-    },
-    eventFields: { type: mongoose.Schema.Types.Mixed, required: true },
-    eventType: { type: String, required: true },
-    moduleType: { type: String, required: true },
-    status: { type: String, required: true },
-    eventTemplate: {
-      id: { type: String },
-      name: { type: String },
-      module_sub_type: { type: String },
-      template_type: { type: String },
-      eventTemplateFields: { type: String },
-    },
+    module_id: { type: Number, required: true },
+    device_id: { type: String, required: true },
+    location_id: { type: Number, required: true },
+    event_type: { type: String },
+    module_type: { type: String },
+    _status: { type: String },
+    generated_at: { type: Number },
     createdAt: { type: Date, default: Date.now },
   },
   {
@@ -40,11 +31,14 @@ const deviceEventSchema = new mongoose.Schema(
     // Ensure we don't accidentally write
     autoCreate: false,
     autoIndex: true,
+    // Disable strict query checks to allow querying dynamic/unmapped fields
+    strict: false,
+    strictQuery: false,
   }
 );
 
 // Indexes for efficient querying (must match isa_db indexes)
-deviceEventSchema.index({ 'device.fhdId': 1, createdAt: -1 });
+deviceEventSchema.index({ module_id: 1, createdAt: -1 });
 deviceEventSchema.index({ createdAt: -1 });
 
 // READ ONLY warning in model name
@@ -57,4 +51,5 @@ writeMethods.forEach(method => {
     throw new Error(`CRITICAL: Write operation attempted on READ ONLY model DeviceEventModel. Method: ${method}`);
   };
 });
+
 

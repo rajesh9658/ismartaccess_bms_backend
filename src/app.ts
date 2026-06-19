@@ -21,6 +21,7 @@ import commandRoutes from './modules/command/command.routes';
 import telemetryRoutes from './modules/telemetry/telemetry.routes';
 import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from './modules/dg/dg.routes';
 import reportRoutes from './modules/report/report.routes';
+import reportsRoutes from './modules/reports/reports.routes';
 import ticketRoutes from './modules/ticket/ticket.routes';
 import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from './modules/user/user.routes';
@@ -72,6 +73,7 @@ export function createApp() {
   apiRouter.use('/sites/:siteId', dgRoutes);
   apiRouter.use('/dg', dgCrossSiteRouter);
   apiRouter.use('/sites/:siteId/reports', reportRoutes);
+  apiRouter.use('/reports', reportsRoutes);
   apiRouter.use('/sites/:siteId/tickets', ticketRoutes);
 
   app.use('/api/v1', apiRouter);
