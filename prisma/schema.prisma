@@ -94,6 +94,7 @@ enum SnapshotInterval {
   MIN_15
   HOURLY
   DAILY
+  MONTHLY
 }
 
 enum AlarmState {
@@ -400,6 +401,39 @@ model TelemetrySnapshot {
   @@index([deviceId, interval, windowStart])
   @@index([deviceId, fieldKey, interval, windowStart])
   @@map("telemetry_snapshots")
+}
+
+model TelemetryAggregate {
+  id Int @id @default(autoincrement())
+
+  siteId Int
+  deviceId Int
+
+  fieldKey String
+
+  interval SnapshotInterval
+
+  windowStart DateTime
+  windowEnd DateTime
+
+  avgValue Float?
+  minValue Float?
+  maxValue Float?
+
+  firstValue Float?
+  lastValue Float?
+
+  sumValue Float?
+
+  readingCount Int
+
+  createdAt DateTime @default(now())
+
+  @@unique([deviceId, fieldKey, interval, windowStart])
+
+  @@index([deviceId])
+  @@index([windowStart])
+  @@map("telemetry_aggregates")
 }
 
 model RawTelemetry {

@@ -7,6 +7,8 @@ import { startScheduler } from './scheduler';
 import logger from './common/utils/logger';
 import { createApp, createSocketIO } from './app';
 import http from 'http';
+import { startConsumer } from './consumer/rabbitmq.consumer';
+import { startTelemetryAggregateWorker } from './workers/telemetry-aggregate.worker';
 
 /**
  * Bootstraps the BMS application
@@ -50,6 +52,11 @@ async function bootstrap() {
     // 5. Connect to RabbitMQ (event consumer)
     await connectRabbitMQ();
     logger.info('✅ RabbitMQ connected');
+
+    // Start RabbitMQ consumers and aggregation workers
+    await startConsumer();
+    await startTelemetryAggregateWorker();
+    logger.info('✅ RabbitMQ consumers and workers started');
 
     // 6. Start cron scheduler (telemetry rollups, raw telemetry sync)
     startScheduler();
