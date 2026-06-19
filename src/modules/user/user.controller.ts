@@ -122,7 +122,7 @@ export class UserController {
       };
     } else if (req.siteId) {
       try {
-        const localUser = await userService.getUserById(req.siteId, userId);
+        const localUser = await userService.getUserById(userId, req.user, req.siteId);
         featurePermissions = localUser.featurePermissions as Record<string, boolean>;
       } catch (error) {
         // Not locally found
@@ -152,9 +152,8 @@ export class UserController {
    * Get user by ID
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = (req.query.siteId ? Number(req.query.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
-    const user = await userService.getUserById(siteId, userId);
+    const user = await userService.getUserById(userId, req.user, req.siteId);
     sendSuccess(res, user);
   });
 
@@ -165,14 +164,13 @@ export class UserController {
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const userId = Number(req.params.userId);
     const validated = updateUserSchema.parse(req.body);
-    const siteId = validated.siteId || req.siteId!;
 
     const user = await userService.updateUser(
-      siteId,
       userId,
       validated,
       req.token,
-      req.user.id
+      req.user,
+      req.siteId
     );
 
     sendSuccess(res, user);
@@ -183,10 +181,9 @@ export class UserController {
    * Delete user (soft delete)
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = (req.query.siteId ? Number(req.query.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
 
-    const user = await userService.deleteUser(siteId, userId, req.user.id);
+    const user = await userService.deleteUser(userId, req.user, req.siteId);
     sendSuccess(res, user);
   });
 
@@ -206,15 +203,14 @@ export class UserController {
    * Update user's feature permissions
    */
   static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = (req.body.siteId ? Number(req.body.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
     const { permissions } = req.body;
 
     const user = await userService.updateFeaturePermissions(
-      siteId,
       userId,
       permissions,
-      req.user.id
+      req.user,
+      req.siteId
     );
 
     sendSuccess(res, user);

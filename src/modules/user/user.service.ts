@@ -5,6 +5,7 @@ import {
   NotFoundError,
   ConflictError,
   BadRequestError,
+  ForbiddenError,
 } from '../../common/errors/HttpErrors';
 import {
   apiRequest,
@@ -12,7 +13,10 @@ import {
   getRoleById,
   createUserInSochiot,
   getUserFromSochiot,
+  updateUserInSochiot,
+  extractZoneLocations,
   SochiotRole,
+  BMSUser,
 } from '../../common/utils/api-client';
 import logger from '../../common/utils/logger';
 
@@ -227,28 +231,85 @@ export class UserService {
   }
 
   /**
-   * Get user by ID
+   * Get user by ID (globally with site boundary checks)
    */
-  async getUserById(siteId: number, userId: number) {
-    await siteService.findById(siteId);
-    const user = await this.repository.findById(userId, siteId);
+  async getUserById(userId: number, executor: BMSUser, executorSiteId?: number) {
+    const user = await this.repository.findById(userId);
     if (!user) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
+
+    const isExecutorSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
+    
+    // Non-superadmins can only view users within their own site
+    if (!isExecutorSuperAdmin && executorSiteId !== user.siteId) {
+      throw new ForbiddenError(
+        `Access denied: You can only view users within your own site`,
+        'ACCESS_DENIED'
+      );
+    }
+
     return user;
+  }
+
+  /**
+   * Helper to validate user management operations (deletes, updates, permission changes)
+   */
+  private checkUserManagementAccess(
+    executor: BMSUser,
+    executorSiteId: number | undefined,
+    targetUser: { siteId: number; roleName: string; id: number },
+    operation: string
+  ): void {
+    const isExecutorSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
+
+    // 1. Superadmin can manage anyone in any site
+    if (isExecutorSuperAdmin) {
+      return;
+    }
+
+    // 2. Non-superadmins (site admins) must belong to the same site
+    if (executorSiteId !== targetUser.siteId) {
+      throw new ForbiddenError(
+        `Access denied: You can only manage users within your own site`,
+        'ACCESS_DENIED'
+      );
+    }
+
+    // 3. Site admins cannot delete or modify other admins or superadmins
+    const isTargetAdminOrSuper = /admin/i.test(targetUser.roleName || '');
+    if (isTargetAdminOrSuper) {
+      throw new ForbiddenError(
+        `Access denied: You cannot ${operation} an admin or superadmin`,
+        'ACCESS_DENIED'
+      );
+    }
+
+    // 4. Cannot modify or delete self
+    if (Number(executor.id) === targetUser.id) {
+      throw new BadRequestError(
+        `Access denied: You cannot ${operation} your own user account`,
+        'SELF_MANAGEMENT_DENIED'
+      );
+    }
   }
 
   /**
    * Update user
    */
   async updateUser(
-    siteId: number,
     userId: number,
     data: UpdateUserInput,
     token: string,
-    updatedByUserId?: string
+    executor: BMSUser,
+    executorSiteId?: number
   ) {
-    await this.getUserById(siteId, userId);
+    const targetUser = await this.repository.findById(userId);
+    if (!targetUser) {
+      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
+    }
+
+    this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
 
     const updatePayload: {
       name?: string;
@@ -274,12 +335,59 @@ export class UserService {
       updatePayload.roleName = role.name;
     }
 
+    // Fetch user from Sochiot to get version, organizationId, user_type, and current zoneLocations
+    const sochiotUser = await getUserFromSochiot(targetUser.sochiotUserId, token);
+    if (!sochiotUser) {
+      throw new NotFoundError(
+        `User with Sochiot ID ${targetUser.sochiotUserId} not found in Sochiot`,
+        'SOCHIOT_USER_NOT_FOUND'
+      );
+    }
+
+    const updatedName = data.name !== undefined ? data.name : sochiotUser.name;
+    const updatedEmail = data.email !== undefined ? data.email : sochiotUser.email;
+    const updatedRoleId = data.roleId !== undefined ? data.roleId : sochiotUser.role?.id;
+    const updatedEnabled = data.enabled !== undefined ? data.enabled : sochiotUser.enabled;
+    const updatedZoneLocations = data.zoneLocations !== undefined ? data.zoneLocations : extractZoneLocations(sochiotUser);
+
+    // Update user in Sochiot auth engine
+    try {
+      await updateUserInSochiot(
+        targetUser.sochiotUserId,
+        {
+          name: updatedName,
+          email: updatedEmail,
+          organizationId: sochiotUser.organizationId,
+          user_type: sochiotUser.role?.roleType || 'SYSTEM',
+          roleId: updatedRoleId,
+          enabled: updatedEnabled,
+          version: sochiotUser.version,
+          zoneLocations: updatedZoneLocations,
+        },
+        token
+      );
+      logger.info('User updated in Sochiot', {
+        sochiotUserId: targetUser.sochiotUserId,
+        userId,
+      });
+    } catch (error: any) {
+      logger.error('Failed to update user in Sochiot', {
+        error: error.message,
+        userId,
+        sochiotUserId: targetUser.sochiotUserId,
+      });
+      throw new BadRequestError(
+        `Failed to update user in Sochiot: ${error.message}`,
+        'SOCHIOT_USER_UPDATE_FAILED'
+      );
+    }
+
     const updatedUser = await this.repository.update(userId, updatePayload);
 
     logger.info('User updated in BMS', {
       userId,
-      siteId,
-      updatedBy: updatedByUserId,
+      siteId: targetUser.siteId,
+      updatedBy: executor.id,
       changes: Object.keys(data),
     });
 
@@ -287,17 +395,22 @@ export class UserService {
   }
 
   /**
-   * Delete user (soft delete)
+   * Delete user (hard delete from database)
    */
-  async deleteUser(siteId: number, userId: number, deletedByUserId?: string) {
-    await this.getUserById(siteId, userId);
+  async deleteUser(userId: number, executor: BMSUser, executorSiteId?: number) {
+    const targetUser = await this.repository.findById(userId);
+    if (!targetUser) {
+      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
+    }
 
-    const deleted = await this.repository.softDelete(userId, siteId);
+    this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
 
-    logger.info('User soft deleted', {
+    const deleted = await this.repository.hardDelete(userId, targetUser.siteId);
+
+    logger.info('User hard deleted from database', {
       userId,
-      siteId,
-      deletedBy: deletedByUserId,
+      siteId: targetUser.siteId,
+      deletedBy: executor.id,
     });
 
     return deleted;
@@ -339,12 +452,17 @@ export class UserService {
    * Update user's feature permissions
    */
   async updateFeaturePermissions(
-    siteId: number,
     userId: number,
     permissions: Record<string, boolean>,
-    updatedByUserId?: string
+    executor: BMSUser,
+    executorSiteId?: number
   ) {
-    await this.getUserById(siteId, userId);
+    const targetUser = await this.repository.findById(userId);
+    if (!targetUser) {
+      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
+    }
+
+    this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'change permissions on');
 
     const updatedUser = await this.repository.update(userId, {
       featurePermissions: permissions,
@@ -352,8 +470,8 @@ export class UserService {
 
     logger.info('User feature permissions updated', {
       userId,
-      siteId,
-      updatedBy: updatedByUserId,
+      siteId: targetUser.siteId,
+      updatedBy: executor.id,
       permissions,
     });
 

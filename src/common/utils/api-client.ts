@@ -368,25 +368,66 @@ export async function createUserInSochiot(
   }
 }
 
+export function extractZoneLocations(user: SochiotUser): Array<{ zoneNodeType: string; zoneNodeId: string }> {
+  const result: Array<{ zoneNodeType: string; zoneNodeId: string }> = [];
+  const vo = user.userZoneLocationVO;
+  if (!vo) return result;
+
+  if (Array.isArray(vo.zoneList)) {
+    for (const zone of vo.zoneList) {
+      if (zone && zone.id) {
+        result.push({ zoneNodeType: 'ZONE', zoneNodeId: String(zone.id) });
+      }
+    }
+  }
+
+  if (Array.isArray(vo.locationList)) {
+    for (const loc of vo.locationList) {
+      if (loc && loc.id) {
+        result.push({ zoneNodeType: 'LOCATION', zoneNodeId: String(loc.id) });
+      }
+    }
+  }
+
+  if (Array.isArray(vo.companyList)) {
+    for (const company of vo.companyList) {
+      const consumers = company.consumers || [];
+      for (const consumer of consumers) {
+        const zones = consumer.zoneVOS || [];
+        for (const zone of zones) {
+          if (zone && zone.id) {
+            result.push({ zoneNodeType: 'ZONE', zoneNodeId: String(zone.id) });
+          }
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
 /**
  * Update user in auth engine
- * Endpoint: /api/auth-engine/user/{userId}
+ * Endpoint: /api/auth-engine/user/SYSTEM/{userId}
  */
 export async function updateUserInSochiot(
   userId: number,
   data: {
-    name?: string;
-    email?: string;
-    roleId?: number;
-    enabled?: boolean;
-    zoneLocations?: Array<{ zoneNodeType: string; zoneNodeId: string }>;
+    name: string;
+    email: string;
+    organizationId: number;
+    user_type: string;
+    roleId: number;
+    enabled: boolean;
+    version: number;
+    zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
   },
   token: string
 ): Promise<SochiotUser> {
   try {
     const response = await apiRequest<SochiotUser>(
       'PUT',
-      `/api/auth-engine/user/${userId}`,
+      `/api/auth-engine/user/SYSTEM/${userId}`,
       data,
       { token }
     );
@@ -412,11 +453,11 @@ export async function deleteUserFromSochiot(userId: number, token: string): Prom
 
 /**
  * Get user by ID from auth engine
- * Endpoint: /api/auth-engine/user/{userId}
+ * Endpoint: /api/auth-engine/user/SYSTEM/{userId}
  */
 export async function getUserFromSochiot(userId: number, token: string): Promise<SochiotUser | null> {
   try {
-    const response = await apiRequest<SochiotUser>('GET', `/api/auth-engine/user/${userId}`, null, { token });
+    const response = await apiRequest<SochiotUser>('GET', `/api/auth-engine/user/SYSTEM/${userId}`, null, { token });
     return response;
   } catch (error) {
     logger.error('Failed to get user from auth engine', { userId, error });
