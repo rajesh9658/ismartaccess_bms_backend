@@ -440,11 +440,11 @@ export async function updateUserInSochiot(
 
 /**
  * Delete user from auth engine
- * Endpoint: /api/auth-engine/user/{userId}
+ * Endpoint: /api/auth-engine/user/SYSTEM/{userId}
  */
 export async function deleteUserFromSochiot(userId: number, token: string): Promise<void> {
   try {
-    await apiRequest('DELETE', `/api/auth-engine/user/${userId}`, null, { token });
+    await apiRequest('DELETE', `/api/auth-engine/user/SYSTEM/${userId}`, null, { token });
   } catch (error) {
     logger.error('Failed to delete user from auth engine', { error, userId });
     throw error;

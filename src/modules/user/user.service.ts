@@ -14,6 +14,7 @@ import {
   createUserInSochiot,
   getUserFromSochiot,
   updateUserInSochiot,
+  deleteUserFromSochiot,
   extractZoneLocations,
   SochiotRole,
   BMSUser,
@@ -397,13 +398,32 @@ export class UserService {
   /**
    * Delete user (hard delete from database)
    */
-  async deleteUser(userId: number, executor: BMSUser, executorSiteId?: number) {
+  async deleteUser(userId: number, token: string, executor: BMSUser, executorSiteId?: number) {
     const targetUser = await this.repository.findById(userId);
     if (!targetUser) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
     this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
+
+    // First delete user from Sochiot
+    try {
+      await deleteUserFromSochiot(targetUser.sochiotUserId, token);
+      logger.info('User deleted from Sochiot', {
+        sochiotUserId: targetUser.sochiotUserId,
+        userId,
+      });
+    } catch (error: any) {
+      logger.error('Failed to delete user from Sochiot', {
+        error: error.message,
+        userId,
+        sochiotUserId: targetUser.sochiotUserId,
+      });
+      throw new BadRequestError(
+        `Failed to delete user from Sochiot: ${error.message}`,
+        'SOCHIOT_USER_DELETE_FAILED'
+      );
+    }
 
     const deleted = await this.repository.hardDelete(userId, targetUser.siteId);
 
