@@ -95,6 +95,8 @@ export const createDeviceSchema = z.object({
   profileId: z.string().min(1),
   areaId: z.number().int().optional().nullable(),
   buildingId: z.number().int().optional().nullable(),
+  roomNo: z.number().int().optional().nullable(),
+  floorNo: z.number().int().optional().nullable(),
   energyGroupId: z.number().int().optional().nullable(),
   sochiotTemplateId: z.number().int().optional().nullable(),
   templateName: z.string().optional().nullable(),

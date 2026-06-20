@@ -59,6 +59,8 @@ export class DeviceRepository {
         profileId: data.profileId,
         areaId: data.areaId,
         buildingId: data.buildingId,
+        roomNo: data.roomNo,
+        floorNo: data.floorNo,
         energyGroupId: data.energyGroupId,
         displayOrder: data.displayOrder,
         isActive: data.isActive,

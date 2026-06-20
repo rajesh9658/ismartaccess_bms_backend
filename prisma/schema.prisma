@@ -196,6 +196,7 @@ model Building {
   name         String
   code         String?
   totalFloors  Int?
+  rooms        Int?
   description  String?
   isActive     Boolean  @default(true)
   displayOrder Int      @default(0)
@@ -282,6 +283,10 @@ model Device {
   area       Area?     @relation(fields: [areaId], references: [id])
   buildingId Int?
   building   Building? @relation(fields: [buildingId], references: [id])
+  floorNo    Int?
+  // floor      Floor?    @relation(fields: [floorId], references: [id])
+  roomNo     Int?
+  
 
   sochiotTemplateId Int?
   templateName      String?
