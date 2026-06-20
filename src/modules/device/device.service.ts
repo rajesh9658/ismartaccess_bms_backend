@@ -18,7 +18,7 @@ import { ActionSource } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
-import { getDeviceById, getDeviceDetails } from '../../common/utils/api-client';
+import { getDeviceById, getDeviceDetails, extractAccessibleLocationIds, BMSUser } from '../../common/utils/api-client';
 
 const siteService = new SiteService();
 const profileService = new ProfileService();
@@ -908,5 +908,31 @@ export class DeviceService {
             await redis.set(cacheKey, JSON.stringify(device), 'EX', 60);
         }
         return device;
+    }
+
+    async findAllCrossSite(page: number, pageSize: number, filters?: any, user?: BMSUser) {
+        const skip = (page - 1) * pageSize;
+        
+        let permittedSiteIds: number[] | undefined = undefined;
+        
+        if (user) {
+            const isSuperAdmin = user.permissions.includes('PERM_SUPER_ADMIN') || user.isRootUser;
+            if (!isSuperAdmin) {
+                // Get permitted Sochiot location IDs
+                const locationIds = extractAccessibleLocationIds(user);
+                
+                // Query database Site table to map Sochiot location IDs to database Site IDs
+                const sites = await prisma.site.findMany({
+                    where: {
+                        sochiotLocationId: { in: locationIds }
+                    },
+                    select: { id: true }
+                });
+                
+                permittedSiteIds = sites.map(s => s.id);
+            }
+        }
+        
+        return this.repository.findAllCrossSite(skip, pageSize, filters, permittedSiteIds);
     }
 }

@@ -159,3 +159,8 @@ router.get(
 );
 
 export default router;
+
+// Cross-site devices route
+export const crossSiteDeviceRouter = Router();
+crossSiteDeviceRouter.use(authenticate);
+crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));

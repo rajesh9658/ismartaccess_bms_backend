@@ -183,8 +183,8 @@ export class UserController {
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const userId = Number(req.params.userId);
 
-    const user = await userService.deleteUser(userId, req.token, req.user, req.siteId);
-    sendSuccess(res, user);
+    await userService.deleteUser(userId, req.token, req.user, req.siteId);
+    sendSuccess(res, { message: 'User deleted successfully' });
   });
 
   /**
