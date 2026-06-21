@@ -129,6 +129,24 @@ enum FieldDataType {
   ENUM
 }
 
+enum UserType {
+  SYSTEM
+  ORGANIZATION
+  INSTALLATION
+}
+
+enum UserRoleType {
+  SUPER_ADMIN
+  ORG_ADMIN
+  ZONE_MANAGER
+  AREA_MANAGER
+  LOCATION_MANAGER
+  UNIT_MANAGER
+  OPERATOR
+  INSTALLER
+  VIEWER
+}
+
 model Site {
   id                Int     @id @default(autoincrement())
   sochiotLocationId Int     @unique //should be same as the sochiot locationid
@@ -189,6 +207,7 @@ model User {
   @@index([email])
   @@map("users")
 }
+
 
 model Building {
   id           Int      @id @default(autoincrement())

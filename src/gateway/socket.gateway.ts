@@ -107,8 +107,8 @@ export class SocketGateway {
       logger.info(`Socket connected: ${socket.id}`, { userId: socket.data.userId });
 
       // Subscribe to room
-      socket.on('subscribe', async ({ room }: { room: string }) => {
-        await this.handleSubscribe(socket, room);
+      socket.on('subscribe', async (payload: any) => {
+        await this.handleSubscribe(socket, payload);
       });
 
       // Unsubscribe from room
@@ -132,9 +132,17 @@ export class SocketGateway {
    * Handle subscription to a room
    * Validates user access before joining
    */
-  private async handleSubscribe(socket: Socket, room: string): Promise<void> {
+  private async handleSubscribe(socket: Socket, payload: any): Promise<void> {
     try {
-      logger.debug(`Subscribe request: ${socket.id} -> ${room}`);
+      // Support both { room: 'site:Name' } object and plain 'site:Name' string
+      const room = typeof payload === 'string' ? payload : payload?.room;
+      
+      logger.info(`Subscribe request: ${socket.id} -> ${room}`);
+
+      if (!room || typeof room !== 'string') {
+        socket.emit('error', { message: 'Invalid subscription payload. Expected { room: "..." } or "roomName"' });
+        return;
+      }
 
       // Parse room type and ID
       const match = room.match(/^(site|area|device):(.+)$/);

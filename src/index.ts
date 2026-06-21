@@ -5,8 +5,9 @@ import { redis } from './config/redis';
 import { connectRabbitMQ, closeRabbitMQ } from './config/rabbitmq';
 import { startScheduler } from './scheduler';
 import logger from './common/utils/logger';
-import { createApp, createSocketIO } from './app';
+import { createApp } from './app';
 import http from 'http';
+import { initSocketGateway } from './gateway/socket.gateway';
 import { startConsumer } from './consumer/rabbitmq.consumer';
 import { startTelemetryAggregateWorker } from './workers/telemetry-aggregate.worker';
 
@@ -14,7 +15,7 @@ import { startTelemetryAggregateWorker } from './workers/telemetry-aggregate.wor
  * Bootstraps the BMS application
  *
  * Single-process architecture:
- *  - Express HTTP server + Socket.IO
+ *  - Express HTTP server + Socket.IO (via SocketGateway)
  *  - RabbitMQ consumer (event processing)
  *  - node-cron scheduler (telemetry rollups)
  *
@@ -39,9 +40,20 @@ async function bootstrap() {
     // 3. Create Express app and HTTP server
     const app = createApp();
     const server = http.createServer(app);
-    createSocketIO(server);
 
-    // 4. Start HTTP server
+    // 4. Initialize Socket.IO gateway — MUST happen before startConsumer()
+    //    so getSocketGateway() is ready when the first MQTT messages arrive
+    const gateway = initSocketGateway(server);
+    
+    // Set up Redis adapter for Socket.IO
+    const pubClient = redis;
+    const subClient = redis.duplicate();
+    const { createAdapter } = require('@socket.io/redis-adapter');
+    gateway.setRedisAdapter(createAdapter(pubClient, subClient));
+    
+    logger.info('✅ Socket.IO gateway initialized with Redis adapter');
+
+    // 5. Start HTTP server
     const port = parseInt(env.PORT, 10);
     server.listen(port, () => {
       logger.info(`✅ HTTP server listening on port ${port}`);
@@ -49,7 +61,7 @@ async function bootstrap() {
       logger.info(`✅ API available at http://localhost:${port}/api/v1`);
     });
 
-    // 5. Connect to RabbitMQ (event consumer)
+    // 6. Connect to RabbitMQ (event consumer)
     await connectRabbitMQ();
     logger.info('✅ RabbitMQ connected');
 
@@ -58,11 +70,11 @@ async function bootstrap() {
     await startTelemetryAggregateWorker();
     logger.info('✅ RabbitMQ consumers and workers started');
 
-    // 6. Start cron scheduler (telemetry rollups, raw telemetry sync)
+    // 7. Start cron scheduler (telemetry rollups, raw telemetry sync)
     startScheduler();
     logger.info('✅ Scheduler started');
 
-    // 7. Graceful shutdown
+    // 8. Graceful shutdown
     const shutdown = async (signal: string) => {
       logger.info(`Received ${signal}. Starting graceful shutdown...`);
 

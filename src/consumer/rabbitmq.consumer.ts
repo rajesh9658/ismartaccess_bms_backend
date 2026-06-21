@@ -3,12 +3,24 @@ import { getChannel, isConnected, connectRabbitMQ } from '../config/rabbitmq';
 import { processDeviceEvent } from './event.processor';
 import logger from '../common/utils/logger';
 
-
-
 let isConsuming = false;
+let activeConsumerTag: string | null = null;
 
 /**
- * Start consuming messages from RabbitMQ queue
+ * Safely ack a message — never let ack throw uncaught
+ */
+function safeAck(channel: ReturnType<typeof getChannel>, msg: Message): void {
+  try {
+    channel.ack(msg);
+  } catch (ackErr) {
+    logger.error('Failed to ack message (channel likely closed)', {
+      error: ackErr instanceof Error ? ackErr.message : String(ackErr),
+    });
+  }
+}
+
+/**
+ * Start consuming messages from RabbitMQ
  */
 export async function startConsumer(): Promise<void> {
   try {
@@ -16,78 +28,64 @@ export async function startConsumer(): Promise<void> {
     if (!isConnected()) {
       await connectRabbitMQ();
     }
-    
+
     const channel = getChannel();
     const exchange = 'amq.topic';
     const routingKey = 'event.logging';
-    
+
+    // --- Channel health listeners ---
+    channel.on('error', (err) => {
+      logger.error('RabbitMQ channel error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      isConsuming = false;
+      activeConsumerTag = null;
+    });
+
+    channel.on('close', () => {
+      logger.warn('RabbitMQ channel closed');
+      isConsuming = false;
+      activeConsumerTag = null;
+    });
+
+    // --- Prefetch ---
+    await channel.prefetch(20);
+
     // Assert an exclusive temporary queue
     const q = await channel.assertQueue('', {
       exclusive: true,
       autoDelete: true,
     });
-    
+
     // Bind queue to the topic exchange
     await channel.bindQueue(q.queue, exchange, routingKey);
-    
+
     // Start consuming
-    await channel.consume(q.queue, async (msg: Message | null) => {
-      if (!msg) {
-        logger.warn('Received null message from queue');
-        return;
-      }
-      
-      try {
-        // Parse message content
-        const content = msg.content.toString();
-        let payload: any;
-        
+    const { consumerTag } = await channel.consume(
+      q.queue,
+      (msg: Message | null) => {
+        if (!msg) return;
+
         try {
-          payload = JSON.parse(content);
-        } catch (parseError) {
-          logger.error(`Failed to parse message JSON`, { content: content.substring(0, 200), error: parseError });
-          // Still ack to avoid poison messages blocking the queue
-          channel.ack(msg);
-          return;
+          const content = JSON.parse(msg.content.toString());
+          processDeviceEvent(content);
+          console.log('📩 MSG:', JSON.stringify(content, null, 2));
+        } catch {
+          console.log('📩 RAW:', msg.content.toString().substring(0, 500));
         }
-        
-        // Validate required fields
-        if (!payload.moduleId) {
-          logger.warn(`Invalid message: missing moduleId`, { payload: JSON.stringify(payload).substring(0, 200) });
-          channel.ack(msg);
-          return;
-        }
-        
-        // Process the event
-        await processDeviceEvent(payload);
-        
-        // Always ack on success
-        channel.ack(msg);
-        
-      } catch (error) {
-        // Log error but still ack the message - we never leave messages unacked
-        logger.error(`Unhandled error in consumer`, {
-          error: error instanceof Error ? error.message : String(error),
-          moduleId: (() => {
-            try {
-              const parsed = JSON.parse(msg.content.toString());
-              return parsed.moduleId;
-            } catch {
-              return 'unknown';
-            }
-          })(),
-        });
-        
-        // ALWAYS ACK - even on errors
-        channel.ack(msg);
-      }
-    });
-    
+
+        safeAck(channel, msg);
+      },
+    );
+
+    // Capture real consumer tag for clean shutdown
+    activeConsumerTag = consumerTag;
     isConsuming = true;
-    logger.info(`RabbitMQ consumer started on exchange: ${exchange}, routingKey: ${routingKey}`);
-    
+    logger.info(
+      `RabbitMQ consumer started on exchange: ${exchange}, routingKey: ${routingKey}, tag: ${consumerTag}`,
+    );
   } catch (error) {
-    logger.error(`Failed to start RabbitMQ consumer`, { error });
+    logger.error('Failed to start RabbitMQ consumer', { error });
     throw error;
   }
 }
@@ -96,12 +94,13 @@ export async function startConsumer(): Promise<void> {
  * Stop consuming messages
  */
 export async function stopConsumer(): Promise<void> {
-  if (!isConsuming) return;
-  
+  if (!isConsuming || !activeConsumerTag) return;
+
   try {
     const channel = getChannel();
-    await channel.cancel('bms-consumer');
+    await channel.cancel(activeConsumerTag);
     isConsuming = false;
+    activeConsumerTag = null;
     logger.info('RabbitMQ consumer stopped');
   } catch (error) {
     logger.error('Error stopping consumer', { error });
@@ -114,4 +113,3 @@ export async function stopConsumer(): Promise<void> {
 export function isConsumerActive(): boolean {
   return isConsuming;
 }
-
