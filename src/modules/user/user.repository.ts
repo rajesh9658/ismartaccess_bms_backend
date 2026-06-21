@@ -17,6 +17,7 @@ export class UserRepository {
     roleName: string;
     organizationId: number;
     organizationType?: string;
+    userType?: string;
     featurePermissions?: any;
     enabled?: boolean;
   }) {
@@ -31,6 +32,7 @@ export class UserRepository {
         roleName: data.roleName,
         organizationId: data.organizationId,
         organizationType: data.organizationType,
+        userType: data.userType || 'SYSTEM',
         featurePermissions: data.featurePermissions || {},
         enabled: data.enabled !== undefined ? data.enabled : true,
       },

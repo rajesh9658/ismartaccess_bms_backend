@@ -152,6 +152,9 @@ export class UserService {
     }
 
     // Create user in Sochiot auth engine
+    // Determine roleType for Sochiot API endpoint: /api/auth-engine/user/{roleType}
+    const roleType = data.user_type || role.roleType || 'SYSTEM';
+
     let sochiotUserId: number;
     try {
       sochiotUserId = await createUserInSochiot(
@@ -159,12 +162,13 @@ export class UserService {
           name: data.name,
           email: data.email,
           organizationId: site.organizationId,
-          user_type: role.roleType || 'SYSTEM',
+          user_type: roleType,
           roleId: data.roleId,
           enabled: data.enabled,
           zoneLocations: data.zoneLocations || [],
         },
-        token
+        token,
+        roleType
       );
 
       logger.info('User created in Sochiot', {
@@ -196,6 +200,7 @@ export class UserService {
       organizationType: site.organizationType ?? undefined,
       featurePermissions: data.featurePermissions || {},
       enabled: data.enabled,
+      userType: roleType,
     });
 
     logger.info('User created in BMS', {
@@ -336,8 +341,11 @@ export class UserService {
       updatePayload.roleName = role.name;
     }
 
+    // Determine roleType: use from request body, fall back to stored userType, then default to SYSTEM
+    const roleType = data.user_type || targetUser.userType || 'SYSTEM';
+
     // Fetch user from Sochiot to get version, organizationId, user_type, and current zoneLocations
-    const sochiotUser = await getUserFromSochiot(targetUser.sochiotUserId, token);
+    const sochiotUser = await getUserFromSochiot(targetUser.sochiotUserId, token, roleType);
     if (!sochiotUser) {
       throw new NotFoundError(
         `User with Sochiot ID ${targetUser.sochiotUserId} not found in Sochiot`,
@@ -359,13 +367,14 @@ export class UserService {
           name: updatedName,
           email: updatedEmail,
           organizationId: sochiotUser.organizationId,
-          user_type: sochiotUser.role?.roleType || 'SYSTEM',
+          user_type: roleType,
           roleId: updatedRoleId,
           enabled: updatedEnabled,
           version: sochiotUser.version,
           zoneLocations: updatedZoneLocations,
         },
-        token
+        token,
+        roleType
       );
       logger.info('User updated in Sochiot', {
         sochiotUserId: targetUser.sochiotUserId,
@@ -408,7 +417,9 @@ export class UserService {
 
     // First delete user from Sochiot
     try {
-      await deleteUserFromSochiot(targetUser.sochiotUserId, token);
+      // Use stored userType to determine which Sochiot endpoint to call
+      const roleType = targetUser.userType || 'SYSTEM';
+      await deleteUserFromSochiot(targetUser.sochiotUserId, token, roleType);
       logger.info('User deleted from Sochiot', {
         sochiotUserId: targetUser.sochiotUserId,
         userId,

@@ -340,7 +340,8 @@ export async function getRoleById(roleId: number, token: string): Promise<Sochio
 
 /**
  * Create user in auth engine
- * Endpoint: /api/auth-engine/user/SYSTEM
+ * Endpoint: /api/auth-engine/user/{roleType}
+ * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
  */
 export async function createUserInSochiot(
   data: {
@@ -352,18 +353,19 @@ export async function createUserInSochiot(
     enabled: boolean;
     zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
   },
-  token: string
+  token: string,
+  roleType: string = 'SYSTEM'
 ): Promise<number> {
   try {
     const response = await apiRequest<number>(
       'POST',
-      '/api/auth-engine/user/SYSTEM',
+      `/api/auth-engine/user/${roleType}`,
       data,
       { token }
     );
     return response;
   } catch (error) {
-    logger.error('Failed to create user in auth engine', { error, email: data.email });
+    logger.error('Failed to create user in auth engine', { error, email: data.email, roleType });
     throw error;
   }
 }
@@ -408,7 +410,8 @@ export function extractZoneLocations(user: SochiotUser): Array<{ zoneNodeType: s
 
 /**
  * Update user in auth engine
- * Endpoint: /api/auth-engine/user/SYSTEM/{userId}
+ * Endpoint: /api/auth-engine/user/{roleType}/{userId}
+ * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
  */
 export async function updateUserInSochiot(
   userId: number,
@@ -422,45 +425,48 @@ export async function updateUserInSochiot(
     version: number;
     zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
   },
-  token: string
+  token: string,
+  roleType: string = 'SYSTEM'
 ): Promise<SochiotUser> {
   try {
     const response = await apiRequest<SochiotUser>(
       'PUT',
-      `/api/auth-engine/user/SYSTEM/${userId}`,
+      `/api/auth-engine/user/${roleType}/${userId}`,
       data,
       { token }
     );
     return response;
   } catch (error) {
-    logger.error('Failed to update user in auth engine', { error, userId });
+    logger.error('Failed to update user in auth engine', { error, userId, roleType });
     throw error;
   }
 }
 
 /**
  * Delete user from auth engine
- * Endpoint: /api/auth-engine/user/SYSTEM/{userId}
+ * Endpoint: /api/auth-engine/user/{roleType}/{userId}
+ * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
  */
-export async function deleteUserFromSochiot(userId: number, token: string): Promise<void> {
+export async function deleteUserFromSochiot(userId: number, token: string, roleType: string = 'SYSTEM'): Promise<void> {
   try {
-    await apiRequest('DELETE', `/api/auth-engine/user/SYSTEM/${userId}`, null, { token });
+    await apiRequest('DELETE', `/api/auth-engine/user/${roleType}/${userId}`, null, { token });
   } catch (error) {
-    logger.error('Failed to delete user from auth engine', { error, userId });
+    logger.error('Failed to delete user from auth engine', { error, userId, roleType });
     throw error;
   }
 }
 
 /**
  * Get user by ID from auth engine
- * Endpoint: /api/auth-engine/user/SYSTEM/{userId}
+ * Endpoint: /api/auth-engine/user/{roleType}/{userId}
+ * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
  */
-export async function getUserFromSochiot(userId: number, token: string): Promise<SochiotUser | null> {
+export async function getUserFromSochiot(userId: number, token: string, roleType: string = 'SYSTEM'): Promise<SochiotUser | null> {
   try {
-    const response = await apiRequest<SochiotUser>('GET', `/api/auth-engine/user/SYSTEM/${userId}`, null, { token });
+    const response = await apiRequest<SochiotUser>('GET', `/api/auth-engine/user/${roleType}/${userId}`, null, { token });
     return response;
   } catch (error) {
-    logger.error('Failed to get user from auth engine', { userId, error });
+    logger.error('Failed to get user from auth engine', { userId, roleType, error });
     return null;
   }
 }

@@ -175,6 +175,7 @@ model User {
   roleName           String   // Role name from Sochiot auth engine
   organizationId     Int      // Organization ID from Sochiot
   organizationType   String?  // SAAS, COMPANY, CLIENT
+  userType           String   @default("SYSTEM") // Sochiot roleType: SYSTEM, ORGANIZATION, INSTALLATION
   featurePermissions Json?    // BMS specific feature permissions
   enabled            Boolean  @default(true)
   lastLoginAt        DateTime?
@@ -285,7 +286,7 @@ model Device {
   building   Building? @relation(fields: [buildingId], references: [id])
   floorNo    Int?
   // floor      Floor?    @relation(fields: [floorId], references: [id])
-  roomNo     Int?
+  roomNo     Int?  @default(0)
   
 
   sochiotTemplateId Int?
