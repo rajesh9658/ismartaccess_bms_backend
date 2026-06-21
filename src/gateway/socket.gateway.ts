@@ -137,9 +137,9 @@ export class SocketGateway {
       logger.debug(`Subscribe request: ${socket.id} -> ${room}`);
 
       // Parse room type and ID
-      const match = room.match(/^(area|device):(.+)$/);
+      const match = room.match(/^(site|area|device):(.+)$/);
       if (!match) {
-        socket.emit('error', { message: 'Invalid room format. Use "area:{id}" or "device:{id}"' });
+        socket.emit('error', { message: 'Invalid room format. Use "site:{name}", "area:{id}" or "device:{id}"' });
         return;
       }
 
@@ -149,7 +149,21 @@ export class SocketGateway {
       // Validate access based on room type
       let hasAccess = false;
 
-      if (type === 'area') {
+      if (type === 'site') {
+        // Load site by name and check access
+        const site = await prisma.site.findFirst({
+          where: { name: id },
+          select: { id: true, name: true },
+        });
+        
+        if (site) {
+          hasAccess = await this.validateUserSiteAccess(userId, site.id);
+        } else {
+          socket.emit('error', { message: `Site ${id} not found` });
+          return;
+        }
+        
+      } else if (type === 'area') {
         // Load area and check site access
         const area = await prisma.area.findUnique({
           where: { id: Number(id) },
@@ -189,7 +203,7 @@ export class SocketGateway {
       socket.emit('subscribed', { room, timestamp: new Date().toISOString() });
 
       // Send snapshot immediately
-      const snapshot = await this.getSnapshot(type, Number(id));
+      const snapshot = await this.getSnapshot(type, id);
       socket.emit('snapshot', { room, data: snapshot });
 
       logger.info(`Subscribed: ${userId} -> ${room}`);
@@ -241,12 +255,67 @@ export class SocketGateway {
   }
 
   /**
-   * Get snapshot for area or device
+   * Get snapshot for site, area, or device
    */
-  private async getSnapshot(type: string, id: number): Promise<any> {
-    if (type === 'area') {
+  private async getSnapshot(type: string, id: string | number): Promise<any> {
+    if (type === 'site') {
+      const site = await prisma.site.findFirst({
+        where: { name: String(id) },
+        include: {
+          devices: {
+            where: { isActive: true },
+            include: {
+              profile: {
+                select: { fieldMappings: true },
+              },
+            },
+          },
+        },
+      });
+
+      if (!site) return null;
+
+      const now = new Date();
+      const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
+
+      const devices = site.devices.map((device: { id: number; name: string; category: string; lastSeenAt: Date | null; liveFields: unknown; profile: { fieldMappings: unknown } }) => {
+        const liveFields = device.liveFields as Record<string, any> || {};
+        const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+        
+        // Get primary field for display
+        const primaryFieldKey = Object.keys(fieldMappings)[0];
+        const primaryField = liveFields[primaryFieldKey];
+        
+        return {
+          deviceId: device.id,
+          name: device.name,
+          category: device.category,
+          isOnline: device.lastSeenAt ? device.lastSeenAt > fiveMinutesAgo : false,
+          lastSeenAt: device.lastSeenAt,
+          primaryValue: primaryField?.numericValue ?? primaryField?.stringValue ?? null,
+          alarmState: primaryField?.alarmState || 'NORMAL',
+          fields: Object.entries(fieldMappings).map(([key, mapping]: [string, any]) => ({
+            fieldKey: key,
+            displayName: mapping.displayName,
+            unit: mapping.unit,
+            value: liveFields[key]?.numericValue ?? liveFields[key]?.stringValue ?? null,
+            alarmState: liveFields[key]?.alarmState || 'NORMAL',
+            receivedAt: liveFields[key]?.receivedAt,
+          })),
+        };
+      });
+
+      return {
+        siteId: site.id,
+        siteName: site.name,
+        deviceCount: devices.length,
+        alarmCount: devices.filter((d: { alarmState: string }) => d.alarmState !== 'NORMAL').length,
+        devices,
+      };
+      
+    } else if (type === 'area') {
       const area = await prisma.area.findUnique({
-        where: { id },
+        where: { id: Number(id) },
         include: {
           devices: {
             where: { isActive: true },
@@ -303,7 +372,7 @@ export class SocketGateway {
       
     } else if (type === 'device') {
       const device = await prisma.device.findUnique({
-        where: { id },
+        where: { id: Number(id) },
         include: {
           profile: {
             select: { fieldMappings: true, defaultThresholds: true },
@@ -343,7 +412,7 @@ export class SocketGateway {
   /**
    * Emit telemetry event to rooms
    */
-  emitTelemetry(deviceId: number, areaId: string | null, data: {
+  emitTelemetry(deviceId: number, areaId: string | null, siteName: string | null, data: {
     fieldKey: string;
     numericValue: number | null;
     rawValue: string;
@@ -363,12 +432,17 @@ export class SocketGateway {
     if (areaId) {
       this.io.to(`area:${areaId}`).emit('device:telemetry', payload);
     }
+    
+    // Emit to site room if site exists
+    if (siteName) {
+      this.io.to(`site:${siteName}`).emit('device:telemetry', payload);
+    }
   }
 
   /**
    * Emit alarm event to rooms
    */
-  emitAlarm(deviceId: number, areaId: string | null, deviceName: string, data: {
+  emitAlarm(deviceId: number, areaId: string | null, siteName: string | null, deviceName: string, data: {
     fieldKey: string;
     alarmState: string;
     severity: 'WARNING' | 'CRITICAL';
@@ -388,6 +462,11 @@ export class SocketGateway {
     // Emit to area room if area exists
     if (areaId) {
       this.io.to(`area:${areaId}`).emit('device:alarm', payload);
+    }
+    
+    // Emit to site room if site exists
+    if (siteName) {
+      this.io.to(`site:${siteName}`).emit('device:alarm', payload);
     }
   }
 

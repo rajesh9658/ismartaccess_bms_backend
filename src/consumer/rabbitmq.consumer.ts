@@ -1,17 +1,9 @@
 import { Message } from 'amqplib';
 import { getChannel, isConnected, connectRabbitMQ } from '../config/rabbitmq';
-import { env } from '../config/env';
 import { processDeviceEvent } from './event.processor';
 import logger from '../common/utils/logger';
-import { DeviceEventPayload } from '../common/types/common';
 
-/**
- * RabbitMQ Consumer - Subscribes to device events queue
- * 
- * Queue: rule-engine.events.bms
- * Prefetch: 1 message at a time for fair distribution
- * Always acks messages - never leave unacked even on errors
- */
+
 
 let isConsuming = false;
 
@@ -26,16 +18,20 @@ export async function startConsumer(): Promise<void> {
     }
     
     const channel = getChannel();
-    const queue = env.RABBITMQ_DEVICE_QUEUE;
+    const exchange = 'amq.topic';
+    const routingKey = 'event.logging';
     
-    // Assert queue exists (should already exist from event engine)
-    await channel.assertQueue(queue, {
-      durable: true,
-      autoDelete: false,
+    // Assert an exclusive temporary queue
+    const q = await channel.assertQueue('', {
+      exclusive: true,
+      autoDelete: true,
     });
     
+    // Bind queue to the topic exchange
+    await channel.bindQueue(q.queue, exchange, routingKey);
+    
     // Start consuming
-    await channel.consume(queue, async (msg: Message | null) => {
+    await channel.consume(q.queue, async (msg: Message | null) => {
       if (!msg) {
         logger.warn('Received null message from queue');
         return;
@@ -44,7 +40,7 @@ export async function startConsumer(): Promise<void> {
       try {
         // Parse message content
         const content = msg.content.toString();
-        let payload: DeviceEventPayload;
+        let payload: any;
         
         try {
           payload = JSON.parse(content);
@@ -56,8 +52,8 @@ export async function startConsumer(): Promise<void> {
         }
         
         // Validate required fields
-        if (!payload.device?.fhdId) {
-          logger.warn(`Invalid message: missing device.fhdId`, { payload: JSON.stringify(payload).substring(0, 200) });
+        if (!payload.moduleId) {
+          logger.warn(`Invalid message: missing moduleId`, { payload: JSON.stringify(payload).substring(0, 200) });
           channel.ack(msg);
           return;
         }
@@ -72,10 +68,10 @@ export async function startConsumer(): Promise<void> {
         // Log error but still ack the message - we never leave messages unacked
         logger.error(`Unhandled error in consumer`, {
           error: error instanceof Error ? error.message : String(error),
-          fhdId: (() => {
+          moduleId: (() => {
             try {
               const parsed = JSON.parse(msg.content.toString());
-              return parsed.device?.fhdId;
+              return parsed.moduleId;
             } catch {
               return 'unknown';
             }
@@ -88,7 +84,7 @@ export async function startConsumer(): Promise<void> {
     });
     
     isConsuming = true;
-    logger.info(`RabbitMQ consumer started on queue: ${queue}`);
+    logger.info(`RabbitMQ consumer started on exchange: ${exchange}, routingKey: ${routingKey}`);
     
   } catch (error) {
     logger.error(`Failed to start RabbitMQ consumer`, { error });

@@ -4,7 +4,7 @@ import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import { resolveThreshold, ThresholdResult } from '../common/utils/thresholdResolver';
 import { getSocketGateway } from '../gateway/socket.gateway';
 import logger from '../common/utils/logger';
-import { DeviceEventPayload, LiveFields } from '../common/types/common';
+import { LiveFields } from '../common/types/common';
 import { AlarmState } from '../generated/prisma/client';
 
 /**
@@ -65,9 +65,10 @@ async function emitToRooms(
   try {
     const gateway = getSocketGateway();
     const areaId = device.areaId;
+    const siteName = device.site?.name || null;
     
     // Always emit telemetry
-    gateway.emitTelemetry(device.id, areaId, {
+    gateway.emitTelemetry(device.id, areaId, siteName, {
       fieldKey,
       numericValue,
       rawValue,
@@ -78,7 +79,7 @@ async function emitToRooms(
     // Emit alarm if state is not NORMAL
     if (alarmState !== AlarmState.NORMAL) {
       const severity = alarmState === AlarmState.CRITICAL ? 'CRITICAL' : 'WARNING';
-      gateway.emitAlarm(device.id, areaId, device.name, {
+      gateway.emitAlarm(device.id, areaId, siteName, device.name, {
         fieldKey,
         alarmState,
         severity,
@@ -92,57 +93,89 @@ async function emitToRooms(
   }
 }
 
+export interface RawMqttEventPayload {
+  msgType: string;
+  hwType?: string;
+  parentUuid?: string;
+  deviceId?: string;
+  moduleId: number;
+  locationId?: number;
+  generatedAt?: number;
+  persist?: number;
+  eventSync?: number;
+  STATUS?: number;
+  COUNTER?: number;
+  IDLE_TIME?: number;
+  ON_TIME?: number;
+  OFF_TIME?: number;
+  OPEN_TIME?: number;
+  CLOSE_TIME?: number;
+  // Dynamic fields
+  [key: string]: any;
+}
+
 /**
  * Process a single device event from RabbitMQ
  * Always resolves - never throws (errors are logged, event is acked)
  */
-export async function processDeviceEvent(payload: DeviceEventPayload): Promise<void> {
+export async function processDeviceEvent(payload: RawMqttEventPayload): Promise<void> {
   const startTime = Date.now();
-  const fhdId = payload.device.fhdId;
+  const moduleId = payload.moduleId;
+  let fhdId: string | number = 'unknown';
   
   try {
-    logger.debug(`Processing device event`, { fhdId, eventType: payload.eventType });
+    logger.debug(`Processing device event`, { moduleId, msgType: payload.msgType });
     
     // 1. Device lookup with Redis cache
-    const cacheKey = redisKey('dev', String(fhdId));
+    const cacheKey = redisKey('dev_mod', String(moduleId));
     let device: any = null;
     
     const cached = await redis.get(cacheKey);
     if (cached) {
       device = JSON.parse(cached);
-      logger.debug(`Device cache hit`, { fhdId });
+      logger.debug(`Device cache hit`, { moduleId });
     } else {
-      device = await prisma.device.findUnique({
-        where: { sochiotDeviceId: fhdId },
-        include: {
-          profile: true,
-          site: { select: { id: true, name: true } },
-        },
-      });
+      // Find device where sochiotMeta->'modules' contains an object with id = moduleId
+      const devices: any[] = await prisma.$queryRaw`
+        SELECT id FROM "devices" 
+        WHERE "sochiotMeta"->'modules' @> ${JSON.stringify([{ id: moduleId }])}::jsonb
+        LIMIT 1
+      `;
+      
+      if (devices.length > 0) {
+        device = await prisma.device.findUnique({
+          where: { id: devices[0].id },
+          include: {
+            profile: true,
+            site: { select: { id: true, name: true } },
+          },
+        });
+      }
       
       if (device) {
         await redis.set(cacheKey, JSON.stringify(device), 'EX', 60);
-        logger.debug(`Device cache miss - loaded from DB`, { fhdId });
+        logger.debug(`Device cache miss - loaded from DB`, { moduleId });
       }
     }
     
     // Device not found - log warning and return (do not throw)
     if (!device) {
-      logger.warn(`Device not found for sochiotDeviceId: ${fhdId}`, { fhdId, eventType: payload.eventType });
+      logger.warn(`Device not found for moduleId: ${moduleId}`, { moduleId, eventType: payload.msgType });
       return;
     }
     
-    // 2. Parse eventTemplateFields (it's a JSON string inside JSON)
-    try {
-      if (payload.eventTemplate?.eventTemplateFields) {
-        JSON.parse(payload.eventTemplate.eventTemplateFields);
-      }
-    } catch (parseError) {
-      logger.warn(`Failed to parse eventTemplateFields`, { fhdId, error: parseError });
-    }
+    fhdId = device.sochiotDeviceId;
     
-    // 3. Map event status to AlarmState
-    const eventAlarmState = mapSochiotStatus(payload.status);
+    // 2. Separate metadata from actual telemetry fields
+    const {
+      msgType, hwType, parentUuid, deviceId: payloadDeviceId, 
+      moduleId: _, locationId, generatedAt, persist, eventSync, 
+      STATUS, COUNTER, IDLE_TIME, ON_TIME, OFF_TIME, OPEN_TIME, CLOSE_TIME,
+      ...eventFields
+    } = payload;
+    
+    // 3. Map event status to AlarmState (fallback to NORMAL)
+    const eventAlarmState = STATUS !== undefined ? mapSochiotStatus(String(STATUS)) : AlarmState.NORMAL;
     
     // 4. Build new liveFields object (clone existing, update changed fields)
     const currentLiveFields: LiveFields = (device.liveFields as LiveFields) ?? {};
@@ -154,7 +187,7 @@ export async function processDeviceEvent(payload: DeviceEventPayload): Promise<v
     let alarmTriggered = false;
     
     // 5. Process each event field
-    for (const [fieldKey, rawValue] of Object.entries(payload.eventFields)) {
+    for (const [fieldKey, rawValue] of Object.entries(eventFields)) {
       // a. Check fieldKey exists in profile.fieldMappings
       const fieldMappings = device.profile.fieldMappings as Record<string, any>;
       const fieldDef = fieldMappings[fieldKey];
@@ -243,7 +276,7 @@ export async function processDeviceEvent(payload: DeviceEventPayload): Promise<v
     logger.info(`Device event processed`, {
       fhdId,
       deviceId: device.id,
-      fieldsUpdated: Object.keys(payload.eventFields).length,
+      fieldsUpdated: Object.keys(eventFields).length,
       alarmTriggered,
       durationMs: duration,
     });

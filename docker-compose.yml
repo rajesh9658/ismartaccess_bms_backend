@@ -1,4 +1,4 @@
-version: "3.9"
+
 
 services:
   postgres:
@@ -13,15 +13,25 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bms_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  mongodb:
-    image: mongo:8
-    container_name: bms-mongodb
-    restart: unless-stopped
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongodb_data:/data/db
+  # mongodb:
+  #   image: mongo:8
+  #   container_name: bms-mongodb
+  #   restart: unless-stopped
+  #   ports:
+  #     - "27017:27017"
+  #   volumes:
+  #     - mongodb_data:/data/db
+  #   healthcheck:
+  #     test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 10
 
   redis:
     image: redis:7-alpine
@@ -31,6 +41,11 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   rabbitmq:
     image: rabbitmq:3-management
@@ -44,9 +59,55 @@ services:
       - "15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # backend:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   container_name: bms-backend
+  #   restart: unless-stopped
+  #   ports:
+  #     - "3001:3001"
+  #   environment:
+  #     PORT: 3001
+  #     NODE_ENV: production
+  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/bms_db?sslmode=disable
+  #     MONGODB_URI: mongodb://isaqaadmin:password@44.240.110.54:27017/isa_qa
+  #     MONGODB_EVENTS_COLLECTION: device_events
+  #     ISA_API_GATEWAY_URL: https://app.sochiot.com
+  #     HARDWARE_API_KEY: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIzIiwiYWN0aW9uIjoiYXBpLWtleSIsImFwaS1rZXktdHlwZSI6IkhBUkRXQVJFIiwiaWF0IjoxNjcyNjc3MzcwfQ.xg1tdwlS9wy04MPoQDUhP5AwwU8co4jSyYHZLqLrBRA
+  #     REDIS_HOST: redis
+  #     REDIS_PORT: 6379
+  #     REDIS_PASSWORD: ""
+  #     # Connected to LIVE RabbitMQ server
+  #     RABBITMQ_URL: amqp://isab-qa-admin:I0t3ch@app.sochiot.com:5672/isab-qa
+  #     RABBITMQ_DEVICE_QUEUE: rule-engine.events.bms
+  #     JWT_SECRET: SWrbQD6dSuLt
+  #     CONFIG_ENGINE_COMMAND_PATH: /api/config-engine/device/command/push/remote
+  #     CONFIG_ENGINE_DEVICE_PATH: /api/config-engine/device
+  #     REPORT_OUTPUT_DIR: ./reports
+  #     WORKER_CONCURRENCY: 2
+  #     WORKER_POLL_INTERVAL: 1000
+  #     WORKER_JOB_TIMEOUT: 300000
+  #     CLUSTER_MODE: "true"
+  #     WORKERS_COUNT: auto
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     # mongodb:
+  #     #   condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #     rabbitmq:
+  #       condition: service_healthy
 
 volumes:
   postgres_data:
-  mongodb_data:
+  # mongodb_data:
   redis_data:
   rabbitmq_data:
