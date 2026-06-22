@@ -49,5 +49,5 @@ RUN mkdir -p ./reports
 # Expose the application port
 EXPOSE 3001
 
-# Run migrations, then start the server using tsx for ESM compatibility
-CMD ["sh", "-c", "npx prisma migrate deploy && node --import tsx dist/index.js"]
+# Run migrations, then start the server
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]
