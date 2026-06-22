@@ -162,7 +162,6 @@ export class SocketGateway {
 
       // Validate access
       let hasAccess = false;
-      let siteId: number | null = null;
 
       if (type === 'site') {
         const site = await prisma.site.findFirst({
@@ -170,7 +169,6 @@ export class SocketGateway {
           select: { id: true, name: true },
         });
         if (site) {
-          siteId = site.id;
           hasAccess = await this.validateUserSiteAccess(userId, site.id);
         } else {
           socket.emit('error', { message: `Site "${identifier}" not found` });
@@ -182,7 +180,6 @@ export class SocketGateway {
           select: { siteId: true, name: true },
         });
         if (area) {
-          siteId = area.siteId;
           hasAccess = await this.validateUserSiteAccess(userId, area.siteId);
         } else {
           socket.emit('error', { message: `Area ${identifier} not found` });
@@ -194,7 +191,6 @@ export class SocketGateway {
           select: { siteId: true, name: true, sochiotDeviceId: true },
         });
         if (device) {
-          siteId = device.siteId;
           hasAccess = await this.validateUserSiteAccess(userId, device.siteId);
         } else {
           socket.emit('error', { message: `Device ${identifier} not found` });

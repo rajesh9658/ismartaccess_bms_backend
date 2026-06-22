@@ -41,6 +41,9 @@ services:
       - "3001:3001"
     env_file:
       - .env.production
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bms_db?sslmode=disable
+      - REDIS_HOST=redis
     depends_on:
       postgres:
         condition: service_healthy
