@@ -1,0 +1,11 @@
+-- CreateEnum
+CREATE TYPE "UserType" AS ENUM ('SYSTEM', 'ORGANIZATION', 'INSTALLATION');
+
+-- CreateEnum
+CREATE TYPE "UserRoleType" AS ENUM ('SUPER_ADMIN', 'ORG_ADMIN', 'ZONE_MANAGER', 'AREA_MANAGER', 'LOCATION_MANAGER', 'UNIT_MANAGER', 'OPERATOR', 'INSTALLER', 'VIEWER');
+
+-- DropForeignKey
+ALTER TABLE "devices" DROP CONSTRAINT "devices_profileId_fkey";
+
+-- AlterTable
+ALTER TABLE "devices" ALTER COLUMN "profileId" DROP NOT NULL;
