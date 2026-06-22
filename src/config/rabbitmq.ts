@@ -10,64 +10,76 @@ import { env } from './env';
 
 let connection: ChannelModel | null = null;
 let channel: Channel | null = null;
-let reconnectAttempts = 0;
 const MAX_RECONNECT_ATTEMPTS = 10;
 const RECONNECT_DELAY_MS = 5000;
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Connect to RabbitMQ with retry logic.
+ * This function will keep retrying until connected or max attempts are exhausted.
+ * It properly awaits each retry so callers can trust the connection is ready on resolve.
+ */
 export async function connectRabbitMQ(): Promise<void> {
   if (channel && connection) {
     logger.debug('RabbitMQ already connected');
     return;
   }
 
-  try {
-    connection = await amqp.connect(env.RABBITMQ_URL);
-    channel = await connection.createChannel();
-    
-    // Prefetch 1 message at a time for fair distribution
-    await channel.prefetch(1);
-    
-    // Assert queue exists (created by event engine, but ensure it's there)
-    await channel.assertQueue(env.RABBITMQ_DEVICE_QUEUE, {
-      durable: true,
-      autoDelete: false,
-    });
+  for (let attempt = 1; attempt <= MAX_RECONNECT_ATTEMPTS; attempt++) {
+    try {
+      logger.info(`Connecting to RabbitMQ (attempt ${attempt}/${MAX_RECONNECT_ATTEMPTS})...`);
+      
+      connection = await amqp.connect(env.RABBITMQ_URL);
+      channel = await connection.createChannel();
 
-    reconnectAttempts = 0;
-    logger.info('✅ RabbitMQ connected successfully');
+      // Prefetch 1 message at a time for fair distribution
+      await channel.prefetch(1);
 
-    // Handle connection close
-    connection.on('close', () => {
-      logger.warn('RabbitMQ connection closed');
+      // Assert queue exists (created by event engine, but ensure it's there)
+      await channel.assertQueue(env.RABBITMQ_DEVICE_QUEUE, {
+        durable: true,
+        autoDelete: false,
+      });
+
+      logger.info('✅ RabbitMQ connected successfully');
+
+      // Handle connection close — schedule background reconnect
+      connection.on('close', () => {
+        logger.warn('RabbitMQ connection closed unexpectedly');
+        channel = null;
+        connection = null;
+        // Background reconnect for runtime disconnections (not awaited)
+        connectRabbitMQ().catch((err) => {
+          logger.error('Background RabbitMQ reconnect failed:', err);
+        });
+      });
+
+      connection.on('error', (err: Error) => {
+        logger.error('RabbitMQ connection error:', err);
+      });
+
+      // Successfully connected — exit the retry loop
+      return;
+
+    } catch (error) {
+      logger.error(`Failed to connect to RabbitMQ (attempt ${attempt}/${MAX_RECONNECT_ATTEMPTS}):`, error);
+      
+      // Clean up any partial connection state
       channel = null;
       connection = null;
-      attemptReconnect();
-    });
 
-    connection.on('error', (err: Error) => {
-      logger.error('RabbitMQ connection error:', err);
-    });
-
-  } catch (error) {
-    logger.error('Failed to connect to RabbitMQ:', error);
-    attemptReconnect();
-  }
-}
-
-function attemptReconnect(): void {
-  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-    logger.error(`Max reconnect attempts (${MAX_RECONNECT_ATTEMPTS}) reached. Giving up.`);
-    return;
+      if (attempt < MAX_RECONNECT_ATTEMPTS) {
+        logger.info(`Retrying RabbitMQ connection in ${RECONNECT_DELAY_MS}ms...`);
+        await delay(RECONNECT_DELAY_MS);
+      }
+    }
   }
 
-  reconnectAttempts++;
-  logger.info(`Attempting to reconnect to RabbitMQ in ${RECONNECT_DELAY_MS}ms (attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
-  
-  setTimeout(() => {
-    connectRabbitMQ().catch((err) => {
-      logger.error('Reconnect attempt failed:', err);
-    });
-  }, RECONNECT_DELAY_MS);
+  // All attempts exhausted
+  throw new Error(`Failed to connect to RabbitMQ after ${MAX_RECONNECT_ATTEMPTS} attempts`);
 }
 
 export function getChannel(): Channel {

@@ -263,4 +263,23 @@ export class DeviceController {
     
     sendSuccess(res, data, meta);
   });
+
+  /**
+ * GET /api/v1/sites/:siteId/recent_events
+ * Get recent events for all devices in a site
+ */
+
+  static getRecentEvents = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const { page, pageSize } = parsePagination(req.query);
+    
+    const { data, total } = await deviceService.getRecentEvents(
+      siteId,
+    );
+    const meta = buildMeta(total, page, pageSize);
+    
+    sendSuccess(res, data, meta);
+  });
+
+
 }

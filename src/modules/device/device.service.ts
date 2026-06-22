@@ -19,6 +19,7 @@ import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
 import { getDeviceById, getDeviceDetails, extractAccessibleLocationIds, BMSUser } from '../../common/utils/api-client';
+import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
 
 const siteService = new SiteService();
 const profileService = new ProfileService();
@@ -934,5 +935,77 @@ export class DeviceService {
         }
         
         return this.repository.findAllCrossSite(skip, pageSize, filters, permittedSiteIds);
+    }
+
+    /**
+     * Get recent events for all devices in a site.
+     * 1. Collect all moduleIds from device settings (DeviceSetting.moduleId)
+     * 2. Collect all moduleIds from device sochiotMeta (sochiotMeta.modules[].id)
+     * 3. Deduplicate the combined list
+     * 4. Query MongoDB deviceEvents for recent events matching those moduleIds
+     */
+    async getRecentEvents(siteId: number) {
+        await this.validateSite(siteId);
+
+        // Step 1: Get all devices for this site with their settings and sochiotMeta
+        const devices = await prisma.device.findMany({
+            where: { siteId, isActive: true },
+            select: {
+                id: true,
+                name: true,
+                sochiotDeviceId: true,
+                sochiotMeta: true,
+                settings: {
+                    select: { moduleId: true },
+                },
+            },
+        });
+
+        // Step 2: Collect moduleIds from device settings
+        const moduleIdSet = new Set<number>();
+
+        for (const device of devices) {
+            // From device settings
+            for (const setting of device.settings) {
+                if (setting.moduleId != null) {
+                    moduleIdSet.add(setting.moduleId);
+                }
+            }
+
+            // From sochiotMeta.modules[].id
+            const meta = device.sochiotMeta as Record<string, any> | null;
+            if (meta?.modules && Array.isArray(meta.modules)) {
+                for (const mod of meta.modules) {
+                    if (mod?.id != null) {
+                        moduleIdSet.add(Number(mod.id));
+                    }
+                }
+            }
+        }
+
+        const allModuleIds = Array.from(moduleIdSet);
+
+        if (allModuleIds.length === 0) {
+            logger.info(`No moduleIds found for site ${siteId}`);
+            return { data: [], total: 0 };
+        }
+
+        logger.info(`Fetching recent events for site ${siteId}`, {
+            moduleIdCount: allModuleIds.length,
+            deviceCount: devices.length,
+        });
+
+        // Step 3: Query MongoDB for recent events matching these moduleIds
+
+        const [data, total] = await Promise.all([
+            DeviceEventModel.find({ module_id: { $in: allModuleIds } })
+                .sort({ createdAt: -1 })
+                .limit(100)
+                .lean()
+                .exec(),
+            DeviceEventModel.countDocuments({ module_id: { $in: allModuleIds } }),
+        ]);
+
+        return { data, total };
     }
 }

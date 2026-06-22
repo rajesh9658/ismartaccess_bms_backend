@@ -61,9 +61,8 @@ async function bootstrap() {
       logger.info(`✅ API available at http://localhost:${port}/api/v1`);
     });
 
-    // 6. Connect to RabbitMQ (event consumer)
+    // 6. Connect to RabbitMQ (event consumer) — retries internally until connected
     await connectRabbitMQ();
-    logger.info('✅ RabbitMQ connected');
 
     // Start RabbitMQ consumers and aggregation workers
     await startConsumer();
