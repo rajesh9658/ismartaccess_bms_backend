@@ -21,6 +21,10 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
+# prisma-client-js generates plain .js files into src/generated/prisma.
+# tsc does NOT copy .js source files to dist, so we must do it manually.
+RUN cp -r ./src/generated/prisma ./dist/generated/prisma
+
 # ──────────────────────────────────────────────
 # Stage 2: Production
 # ──────────────────────────────────────────────
@@ -32,15 +36,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-# tsx is needed at runtime for Prisma ESM/CJS interop
-RUN npm install tsx
-
-# Copy Prisma assets & regenerate client for the production image
+# Copy Prisma schema (needed for migrate deploy at startup)
 COPY prisma ./prisma
 COPY prisma.config.ts ./
-RUN npx prisma generate
 
-# Copy compiled JS from builder
+# Copy the fully-built dist (includes compiled JS + generated prisma client)
 COPY --from=builder /app/dist ./dist
 
 # Create directory for reports (used by pdfkit/xlsx exports)
