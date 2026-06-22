@@ -289,7 +289,7 @@ model DeviceProfile {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
-  // devices Device[]
+  devices Device[]
 
   @@unique([category])
   @@index([category])
@@ -312,8 +312,8 @@ model Device {
 
   sochiotTemplateId Int?
   templateName      String?
-  profileId         String?
-  // profile           DeviceProfile  @relation(fields: [profileId], references: [id])
+  profileId         String
+  profile           DeviceProfile  @relation(fields: [profileId], references: [id])
   energyGroupId     Int?
   energyGroup       EnergyGroup?   @relation(fields: [energyGroupId], references: [id])
   sochiotDeviceId   Int            @unique
