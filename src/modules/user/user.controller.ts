@@ -32,7 +32,9 @@ export class UserController {
    * Uses the admin's token to fetch users from Sochiot
    */
   static getAllSochiotUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = req.siteId!;
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    const siteId = isSuperAdmin && !req.query.siteId ? undefined : (Number(req.query.siteId) || req.siteId!);
+    
     const { search, roleId, enabled, page, pageSize } = req.query;
     
     const users = await userService.getSochiotUsers(
@@ -81,7 +83,9 @@ export class UserController {
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
     const { search, roleId, enabled, siteId: querySiteId } = userQuerySchema.parse(req.query);
-    const siteId = querySiteId || req.siteId!;
+    
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId!);
 
     const { data, total } = await userService.getUsers(
       siteId,
@@ -118,7 +122,7 @@ export class UserController {
       };
     } else if (req.siteId) {
       try {
-        const localUser = await userService.getUserById(req.siteId, userId);
+        const localUser = await userService.getUserById(userId, req.user, req.siteId);
         featurePermissions = localUser.featurePermissions as Record<string, boolean>;
       } catch (error) {
         // Not locally found
@@ -148,9 +152,8 @@ export class UserController {
    * Get user by ID
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = (req.query.siteId ? Number(req.query.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
-    const user = await userService.getUserById(siteId, userId);
+    const user = await userService.getUserById(userId, req.user, req.siteId);
     sendSuccess(res, user);
   });
 
@@ -161,14 +164,13 @@ export class UserController {
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const userId = Number(req.params.userId);
     const validated = updateUserSchema.parse(req.body);
-    const siteId = validated.siteId || req.siteId!;
 
     const user = await userService.updateUser(
-      siteId,
       userId,
       validated,
       req.token,
-      req.user.id
+      req.user,
+      req.siteId
     );
 
     sendSuccess(res, user);
@@ -179,11 +181,10 @@ export class UserController {
    * Delete user (soft delete)
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = (req.query.siteId ? Number(req.query.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
 
-    const user = await userService.deleteUser(siteId, userId, req.user.id);
-    sendSuccess(res, user);
+    await userService.deleteUser(userId, req.token, req.user, req.siteId);
+    sendSuccess(res, { message: 'User deleted successfully' });
   });
 
   /**
@@ -202,17 +203,51 @@ export class UserController {
    * Update user's feature permissions
    */
   static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = (req.body.siteId ? Number(req.body.siteId) : undefined) || req.siteId!;
     const userId = Number(req.params.userId);
     const { permissions } = req.body;
 
     const user = await userService.updateFeaturePermissions(
-      siteId,
       userId,
       permissions,
-      req.user.id
+      req.user,
+      req.siteId
     );
 
     sendSuccess(res, user);
+  });
+
+  /**
+   * GET /api/v1/users/site/:siteId
+   * Get all BMS users for a site
+   */
+  static getAllUsersOfSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    
+    // Authorization check
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    if (!isSuperAdmin && req.siteId !== siteId) {
+      res.status(403).json({ 
+        success: false, 
+        error: { message: 'Access denied: You can only view users for your own site', code: 'ACCESS_DENIED' } 
+      });
+      return;
+    }
+
+    const { page, pageSize } = parsePagination(req.query);
+    const { search, roleId, enabled } = userQuerySchema.parse(req.query);
+    
+    const { data, total } = await userService.getUsers(
+      siteId,
+      page,
+      pageSize,
+      {
+        search,
+        roleId: roleId ? Number(roleId) : undefined,
+        enabled,
+      }
+    );
+
+    const meta = buildMeta(total, page, pageSize);
+    sendSuccess(res, data, meta);
   });
 }

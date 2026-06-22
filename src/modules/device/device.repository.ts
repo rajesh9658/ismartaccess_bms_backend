@@ -59,6 +59,8 @@ export class DeviceRepository {
         profileId: data.profileId,
         areaId: data.areaId,
         buildingId: data.buildingId,
+        roomNo: data.roomNo,
+        floorNo: data.floorNo,
         energyGroupId: data.energyGroupId,
         displayOrder: data.displayOrder,
         isActive: data.isActive,
@@ -474,6 +476,91 @@ export class DeviceRepository {
     }
 
     return this.getSettings(deviceId);
+  }
+
+  async findAllCrossSite(
+    skip: number,
+    take: number,
+    filters?: {
+      category?: any;
+      areaId?: number;
+      buildingId?: number;
+      functionalSystem?: string;
+      isActive?: boolean;
+      search?: string;
+      templateName?: string;
+      siteId?: number;
+    },
+    permittedSiteIds?: number[]
+  ) {
+    let siteCondition: any = undefined;
+
+    if (permittedSiteIds !== undefined) {
+      if (filters?.siteId) {
+        if (permittedSiteIds.includes(filters.siteId)) {
+          siteCondition = filters.siteId;
+        } else {
+          siteCondition = -1;
+        }
+      } else {
+        siteCondition = { in: permittedSiteIds };
+      }
+    } else if (filters?.siteId) {
+      siteCondition = filters.siteId;
+    }
+
+    const where: Prisma.DeviceWhereInput = {
+      ...(siteCondition !== undefined && { siteId: siteCondition }),
+      ...(filters?.category && { category: filters.category }),
+      ...(filters?.areaId && { areaId: filters.areaId }),
+      ...(filters?.buildingId && { buildingId: filters.buildingId }),
+      ...(filters?.isActive !== undefined && { isActive: filters.isActive }),
+      ...(filters?.templateName && { templateName: { contains: filters.templateName, mode: 'insensitive' } }),
+      ...(filters?.functionalSystem && {
+        profile: { functionalSystem: filters.functionalSystem as any }
+      }),
+      ...(filters?.search && {
+        OR: [
+          { name: { contains: filters.search, mode: 'insensitive' } },
+          { description: { contains: filters.search, mode: 'insensitive' } },
+          { serialNumber: { contains: filters.search, mode: 'insensitive' } },
+          { templateName: { contains: filters.search, mode: 'insensitive' } },
+        ],
+      }),
+    };
+
+    const [data, total] = await Promise.all([
+      prisma.device.findMany({
+        where,
+        skip,
+        take,
+        orderBy: { displayOrder: 'asc' },
+        select: {
+          id: true,
+          siteId: true,
+          areaId: true,
+          buildingId: true,
+          sochiotTemplateId: true,
+          templateName: true,
+          profileId: true,
+          energyGroupId: true,
+          sochiotDeviceId: true,
+          name: true,
+          description: true,
+          serialNumber: true,
+          category: true,
+          displayOrder: true,
+          isActive: true,
+          installedAt: true,
+          lastSeenAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      prisma.device.count({ where }),
+    ]);
+
+    return { data, total };
   }
 
   async getAuditLogs(deviceId: number, from?: Date, to?: Date, source?: string, skip: number = 0, take: number = 20) {

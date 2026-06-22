@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   postgres:
     image: postgres:16
@@ -13,15 +11,11 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-
-  mongodb:
-    image: mongo:8
-    container_name: bms-mongodb
-    restart: unless-stopped
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bms_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
@@ -31,22 +25,31 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  rabbitmq:
-    image: rabbitmq:3-management
-    container_name: bms-rabbitmq
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bms-backend
     restart: unless-stopped
-    environment:
-      RABBITMQ_DEFAULT_USER: admin
-      RABBITMQ_DEFAULT_PASS: admin
     ports:
-      - "5672:5672"
-      - "15672:15672"
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+      - "3001:3001"
+    env_file:
+      - .env.production
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bms_db?sslmode=disable
+      - REDIS_HOST=redis
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres_data:
-  mongodb_data:
   redis_data:
-  rabbitmq_data:

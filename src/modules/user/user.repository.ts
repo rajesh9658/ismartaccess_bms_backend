@@ -17,6 +17,7 @@ export class UserRepository {
     roleName: string;
     organizationId: number;
     organizationType?: string;
+    userType?: string;
     featurePermissions?: any;
     enabled?: boolean;
   }) {
@@ -31,6 +32,7 @@ export class UserRepository {
         roleName: data.roleName,
         organizationId: data.organizationId,
         organizationType: data.organizationType,
+        userType: data.userType || 'SYSTEM',
         featurePermissions: data.featurePermissions || {},
         enabled: data.enabled !== undefined ? data.enabled : true,
       },
@@ -41,7 +43,7 @@ export class UserRepository {
    * Get all users for a site with pagination
    */
   async findAll(
-    siteId: number,
+    siteId: number | undefined,
     skip: number,
     take: number,
     filters?: {
@@ -51,7 +53,7 @@ export class UserRepository {
     }
   ) {
     const where: Prisma.UserWhereInput = {
-      siteId,
+      ...(siteId !== undefined && { siteId }),
       ...(filters?.roleId && { roleId: filters.roleId }),
       ...(filters?.enabled !== undefined && { enabled: filters.enabled }),
       ...(filters?.search && {

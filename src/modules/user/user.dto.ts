@@ -5,9 +5,13 @@ import { z } from 'zod';
  */
 
 // Zone location schema for Sochiot user creation
+// Valid Sochiot roleType values for the /api/auth-engine/user/{roleType} endpoint
+export const VALID_ROLE_TYPES = ['SYSTEM', 'ORGANIZATION', 'INSTALLATION'] as const;
+export type RoleType = typeof VALID_ROLE_TYPES[number];
+
 export const zoneLocationSchema = z.object({
-  zoneNodeType: z.enum(['ZONE', 'LOCATION']).default('ZONE'),
-  zoneNodeId: z.string(),
+  zoneNodeType: z.enum(['ROOT', 'CLIENT', 'COMPANY', 'CONSUMER', 'ZONE', 'LOCATION']),
+  zoneNodeId: z.union([z.string(), z.number()]).transform(val => String(val)),
 });
 
 // Create user schema (BMS + Sochiot)
@@ -17,6 +21,8 @@ export const createUserSchema = z.object({
   roleId: z.number().int().positive('Role ID is required'),
   enabled: z.boolean().default(true),
   siteId: z.number().int().positive().optional(),
+  // Dynamic roleType - determines which Sochiot endpoint to call: /api/auth-engine/user/{roleType}
+  user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM'),
   zoneLocations: z.array(zoneLocationSchema).optional().default([]),
   featurePermissions: z.record(z.string(), z.boolean()).optional().default({}),
 });
@@ -28,6 +34,8 @@ export const updateUserSchema = z.object({
   roleId: z.number().int().positive().optional(),
   siteId: z.number().int().positive().optional(),
   enabled: z.boolean().optional(),
+  // Dynamic roleType - determines which Sochiot endpoint to call
+  user_type: z.enum(VALID_ROLE_TYPES).optional(),
   zoneLocations: z.array(zoneLocationSchema).optional(),
   featurePermissions: z.record(z.string(), z.boolean()).optional(),
 });

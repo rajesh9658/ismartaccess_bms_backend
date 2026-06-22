@@ -16,11 +16,12 @@ import buildingRoutes from './modules/building/building.routes';
 import areaRoutes from './modules/area/area.routes';
 import energyGroupRoutes from './modules/energy-group/energy-group.routes';
 import profileRoutes from './modules/profile/profile.routes';
-import deviceRoutes from './modules/device/device.routes';
+import deviceRoutes, { crossSiteDeviceRouter } from './modules/device/device.routes';
 import commandRoutes from './modules/command/command.routes';
 import telemetryRoutes from './modules/telemetry/telemetry.routes';
 import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from './modules/dg/dg.routes';
 import reportRoutes from './modules/report/report.routes';
+import reportsRoutes from './modules/reports/reports.routes';
 import ticketRoutes from './modules/ticket/ticket.routes';
 import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from './modules/user/user.routes';
@@ -35,9 +36,10 @@ export function createApp() {
   // Security middleware
   app.use(helmet());
   
-  // CORS - configure as needed for your frontend
+  // CORS - configuration will be changed as per the requirements
+  //in future to only allow the required domains
   app.use(cors({
-    origin: '*', // Configure appropriately for production
+    origin: '*', 
     credentials: true,
   }));
   
@@ -71,7 +73,9 @@ export function createApp() {
   apiRouter.use('/sites/:siteId', rawTelemetryRoutes);
   apiRouter.use('/sites/:siteId', dgRoutes);
   apiRouter.use('/dg', dgCrossSiteRouter);
+  apiRouter.use('/devices', crossSiteDeviceRouter);
   apiRouter.use('/sites/:siteId/reports', reportRoutes);
+  apiRouter.use('/reports', reportsRoutes);
   apiRouter.use('/sites/:siteId/tickets', ticketRoutes);
 
   app.use('/api/v1', apiRouter);

@@ -95,6 +95,8 @@ export const createDeviceSchema = z.object({
   profileId: z.string().min(1),
   areaId: z.number().int().optional().nullable(),
   buildingId: z.number().int().optional().nullable(),
+  roomNo: z.number().int().optional().nullable(),
+  floorNo: z.number().int().optional().nullable(),
   energyGroupId: z.number().int().optional().nullable(),
   sochiotTemplateId: z.number().int().optional().nullable(),
   templateName: z.string().optional().nullable(),
@@ -133,6 +135,21 @@ export const deviceQuerySchema = z.object({
   templateName: z.string().optional(),
 });
 
+// Query params for superadmin device list (cross-site)
+export const superAdminDeviceQuerySchema = z.object({
+  category: z.nativeEnum(DeviceCategory).optional(),
+  areaId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+  buildingId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+  functionalSystem: z.string().optional(),
+  isActive: z.preprocess(
+    (val) => val === 'true' || val === true ? true : val === 'false' || val === false ? false : undefined,
+    z.boolean().optional()
+  ),
+  search: z.string().optional(),
+  templateName: z.string().optional(),
+  siteId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+});
+
 // Audit log query params
 export const auditLogQuerySchema = z.object({
   from: z.string().datetime().optional(),
@@ -162,4 +179,5 @@ export type UpdateDeviceSettingsInput = z.infer<typeof updateDeviceSettingsSchem
 export type DeviceTemplateInput = z.infer<typeof deviceTemplateSchema>;
 export type DeviceSettingInput = z.infer<typeof deviceSettingSchema>;
 export type DeviceQueryParams = z.infer<typeof deviceQuerySchema>;
+export type SuperAdminDeviceQueryParams = z.infer<typeof superAdminDeviceQuerySchema>;
 export type AuditLogQueryParams = z.infer<typeof auditLogQuerySchema>;

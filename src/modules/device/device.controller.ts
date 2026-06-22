@@ -7,7 +7,8 @@ import {
   deviceQuerySchema, 
   auditLogQuerySchema,
   deviceTemplateSchema,
-  updateDeviceSettingsSchema 
+  updateDeviceSettingsSchema,
+  superAdminDeviceQuerySchema
 } from './device.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -248,4 +249,37 @@ export class DeviceController {
     
     sendSuccess(res, data, meta);
   });
+
+  /**
+   * GET /api/v1/devices
+   * Get all devices across all sites. Restricted to superadmin.
+   */
+  static getAllCrossSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const { page, pageSize } = parsePagination(req.query);
+    const filters = superAdminDeviceQuerySchema.parse(req.query);
+    
+    const { data, total } = await deviceService.findAllCrossSite(page, pageSize, filters, req.user);
+    const meta = buildMeta(total, page, pageSize);
+    
+    sendSuccess(res, data, meta);
+  });
+
+  /**
+ * GET /api/v1/sites/:siteId/recent_events
+ * Get recent events for all devices in a site
+ */
+
+  static getRecentEvents = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const { page, pageSize } = parsePagination(req.query);
+    
+    const { data, total } = await deviceService.getRecentEvents(
+      siteId,
+    );
+    const meta = buildMeta(total, page, pageSize);
+    
+    sendSuccess(res, data, meta);
+  });
+
+
 }

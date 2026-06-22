@@ -94,6 +94,7 @@ enum SnapshotInterval {
   MIN_15
   HOURLY
   DAILY
+  MONTHLY
 }
 
 enum AlarmState {
@@ -126,6 +127,24 @@ enum FieldDataType {
   BOOLEAN
   STRING
   ENUM
+}
+
+enum UserType {
+  SYSTEM
+  ORGANIZATION
+  INSTALLATION
+}
+
+enum UserRoleType {
+  SUPER_ADMIN
+  ORG_ADMIN
+  ZONE_MANAGER
+  AREA_MANAGER
+  LOCATION_MANAGER
+  UNIT_MANAGER
+  OPERATOR
+  INSTALLER
+  VIEWER
 }
 
 model Site {
@@ -174,6 +193,7 @@ model User {
   roleName           String   // Role name from Sochiot auth engine
   organizationId     Int      // Organization ID from Sochiot
   organizationType   String?  // SAAS, COMPANY, CLIENT
+  userType           String   @default("SYSTEM") // Sochiot roleType: SYSTEM, ORGANIZATION, INSTALLATION
   featurePermissions Json?    // BMS specific feature permissions
   enabled            Boolean  @default(true)
   lastLoginAt        DateTime?
@@ -188,6 +208,7 @@ model User {
   @@map("users")
 }
 
+
 model Building {
   id           Int      @id @default(autoincrement())
   siteId       Int
@@ -195,6 +216,7 @@ model Building {
   name         String
   code         String?
   totalFloors  Int?
+  rooms        Int?
   description  String?
   isActive     Boolean  @default(true)
   displayOrder Int      @default(0)
@@ -281,6 +303,10 @@ model Device {
   area       Area?     @relation(fields: [areaId], references: [id])
   buildingId Int?
   building   Building? @relation(fields: [buildingId], references: [id])
+  floorNo    Int?
+  // floor      Floor?    @relation(fields: [floorId], references: [id])
+  roomNo     Int?  @default(0)
+  
 
   sochiotTemplateId Int?
   templateName      String?
@@ -400,6 +426,39 @@ model TelemetrySnapshot {
   @@index([deviceId, interval, windowStart])
   @@index([deviceId, fieldKey, interval, windowStart])
   @@map("telemetry_snapshots")
+}
+
+model TelemetryAggregate {
+  id Int @id @default(autoincrement())
+
+  siteId Int
+  deviceId Int
+
+  fieldKey String
+
+  interval SnapshotInterval
+
+  windowStart DateTime
+  windowEnd DateTime
+
+  avgValue Float?
+  minValue Float?
+  maxValue Float?
+
+  firstValue Float?
+  lastValue Float?
+
+  sumValue Float?
+
+  readingCount Int
+
+  createdAt DateTime @default(now())
+
+  @@unique([deviceId, fieldKey, interval, windowStart])
+
+  @@index([deviceId])
+  @@index([windowStart])
+  @@map("telemetry_aggregates")
 }
 
 model RawTelemetry {
