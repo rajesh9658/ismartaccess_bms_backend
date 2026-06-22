@@ -12,7 +12,7 @@ datasource db {
   provider = "postgresql"
 }
 
-//test
+
 
 enum DeviceCategory {
   ENERGY_METER
