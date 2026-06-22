@@ -61,13 +61,17 @@ async function bootstrap() {
       logger.info(`✅ API available at http://localhost:${port}/api/v1`);
     });
 
-    // 6. Connect to RabbitMQ (event consumer) — retries internally until connected
-    await connectRabbitMQ();
+    // 6. Connect to RabbitMQ (event consumer) — temporarily disabled in production
+    if (env.NODE_ENV !== 'production') {
+      await connectRabbitMQ();
 
-    // Start RabbitMQ consumers and aggregation workers
-    await startConsumer();
-    await startTelemetryAggregateWorker();
-    logger.info('✅ RabbitMQ consumers and workers started');
+      // Start RabbitMQ consumers and aggregation workers
+      await startConsumer();
+      await startTelemetryAggregateWorker();
+      logger.info('✅ RabbitMQ consumers and workers started');
+    } else {
+      logger.info('⚠️ RabbitMQ consumers and workers are temporarily disabled in production');
+    }
 
     // 7. Start cron scheduler (telemetry rollups, raw telemetry sync)
     startScheduler();

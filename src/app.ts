@@ -36,9 +36,10 @@ export function createApp() {
   // Security middleware
   app.use(helmet());
   
-  // CORS - configure as needed for your frontend
+  // CORS - configuration will be changed as per the requirements
+  //in future to only allow the required domains
   app.use(cors({
-    origin: '*', // Configure appropriately for production
+    origin: '*', 
     credentials: true,
   }));
   
