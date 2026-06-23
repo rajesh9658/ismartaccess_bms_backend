@@ -1,8 +1,9 @@
 import { Request, Response } from 'express';
 import { TelemetryService } from './telemetry.service';
-import { snapshotQuerySchema, energySummaryQuerySchema } from './telemetry.dto';
+import { snapshotQuerySchema, energySummaryQuerySchema, resyncTelemetrySchema } from './telemetry.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
+import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
 const telemetryService = new TelemetryService();
 
@@ -64,5 +65,38 @@ export class TelemetryController {
     
     const summary = await telemetryService.getEnergySummary(siteId, fromDate, toDate);
     sendSuccess(res, summary);
+  });
+
+  /**
+   * POST /api/v1/sites/:siteId/telemetry/resync
+   * Resync aggregated telemetry/rollups (up to 15 days)
+   */
+  static resyncTelemetry = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const validated = resyncTelemetrySchema.parse(req.body);
+    
+    const result = await telemetryService.resyncTelemetry(siteId, {
+      ...validated,
+      userId: req.user?.id,
+    });
+    
+    sendSuccess(res, result);
+  });
+
+  /**
+   * POST /api/v1/sites/:siteId/devices/:deviceId/telemetry/resync
+   * Resync telemetry aggregates for a specific device (up to 15 days)
+   */
+  static resyncDeviceTelemetry = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+    const validated = resyncTelemetrySchema.parse(req.body);
+    
+    const result = await telemetryService.resyncDeviceTelemetry(siteId, deviceId, {
+      ...validated,
+      userId: req.user?.id,
+    });
+    
+    sendSuccess(res, result);
   });
 }

@@ -20,15 +20,22 @@ export class AggregationService {
    * 3. Calculates aggregates (avg, min, max, first, last, sum, count)
    * 4. Idempotently stores them in PG
    */
-  async aggregate15MinWindow(windowStart: Date, windowEnd: Date): Promise<{ succeeded: number; failed: number }> {
-    logger.info(`Starting 15-minute telemetry aggregation for window: [${windowStart.toISOString()} - ${windowEnd.toISOString()}]`);
+  async aggregate15MinWindow(
+    windowStart: Date,
+    windowEnd: Date,
+    targetDeviceId?: number
+  ): Promise<{ succeeded: number; failed: number }> {
+    logger.info(`Starting 15-minute telemetry aggregation for window: [${windowStart.toISOString()} - ${windowEnd.toISOString()}]${targetDeviceId ? ` (Device: ${targetDeviceId})` : ''}`);
     let succeeded = 0;
     let failed = 0;
 
     try {
       // 1. Fetch active devices and settings
       const devices = await prisma.device.findMany({
-        where: { isActive: true },
+        where: {
+          isActive: true,
+          ...(targetDeviceId ? { id: targetDeviceId } : {})
+        },
         include: { settings: true },
       });
 
@@ -164,19 +171,19 @@ export class AggregationService {
       // For HOURLY: if the windowEnd aligns with an hour boundary, roll up the last hour
       if (windowEnd.getMinutes() === 0) {
         const hourStart = new Date(windowEnd.getTime() - 60 * 60 * 1000);
-        await this.rollupToHigherInterval(SnapshotInterval.HOURLY, hourStart, windowEnd);
+        await this.rollupToHigherInterval(SnapshotInterval.HOURLY, hourStart, windowEnd, targetDeviceId);
 
         // For DAILY: if it aligns with a day boundary (midnight in site local time)
         if (windowEnd.getHours() === 0) {
           const dayStart = new Date(windowEnd.getTime() - 24 * 60 * 60 * 1000);
-          await this.rollupToHigherInterval(SnapshotInterval.DAILY, dayStart, windowEnd);
+          await this.rollupToHigherInterval(SnapshotInterval.DAILY, dayStart, windowEnd, targetDeviceId);
 
           // For MONTHLY: if it's the first day of the month
           if (windowEnd.getDate() === 1) {
             // Subtract 1 month
             const monthStart = new Date(windowEnd);
             monthStart.setMonth(monthStart.getMonth() - 1);
-            await this.rollupToHigherInterval(SnapshotInterval.MONTHLY, monthStart, windowEnd);
+            await this.rollupToHigherInterval(SnapshotInterval.MONTHLY, monthStart, windowEnd, targetDeviceId);
           }
         }
       }
@@ -197,9 +204,10 @@ export class AggregationService {
   async rollupToHigherInterval(
     targetInterval: SnapshotInterval,
     windowStart: Date,
-    windowEnd: Date
+    windowEnd: Date,
+    targetDeviceId?: number
   ): Promise<void> {
-    logger.info(`Rolling up aggregates to ${targetInterval} for range: [${windowStart.toISOString()} - ${windowEnd.toISOString()}]`);
+    logger.info(`Rolling up aggregates to ${targetInterval} for range: [${windowStart.toISOString()} - ${windowEnd.toISOString()}]${targetDeviceId ? ` (Device: ${targetDeviceId})` : ''}`);
 
     try {
       // 1. Fetch all MIN_15 records in the range (must adjust queries to IST)
@@ -211,6 +219,7 @@ export class AggregationService {
             gte: toIST(windowStart),
             lt: toIST(windowEnd),
           },
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
         },
         orderBy: {
           windowStart: 'asc',

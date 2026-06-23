@@ -2,8 +2,12 @@ import { TelemetryRepository } from './telemetry.repository';
 import { DeviceService } from '../device/device.service';
 import { SiteService } from '../site/site.service';
 import { AreaService } from '../area/area.service';
-import { NotFoundError } from '../../common/errors/HttpErrors';
+import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
+import { runTelemetryRollup } from '../../scheduler/telemetryRollup';
+import { AggregationService } from '../../services/aggregation.service';
+import { ResyncTelemetryInput } from './telemetry.dto';
+import logger from '../../common/utils/logger';
 
 const deviceService = new DeviceService();
 const siteService = new SiteService();
@@ -14,9 +18,11 @@ const areaService = new AreaService();
  */
 export class TelemetryService {
   private repository: TelemetryRepository;
+  private aggregationService: AggregationService;
 
   constructor() {
     this.repository = new TelemetryRepository();
+    this.aggregationService = new AggregationService();
   }
 
   async getDeviceSnapshots(
@@ -28,9 +34,9 @@ export class TelemetryService {
     to: Date
   ) {
     const device = await deviceService.findById(siteId, deviceId);
-    const profile = device.profile;
-    const fieldMappings = profile.fieldMappings as Record<string, any>;
-    const fieldDef = fieldMappings[fieldKey];
+    
+    // Find the field definition from device settings instead of profile fieldMappings
+    const fieldDef = device.settings?.find((s: any) => s.sochiotFieldName === fieldKey);
     
     if (!fieldDef) {
       throw new NotFoundError(`Field key "${fieldKey}" not found for device`, 'FIELD_NOT_FOUND');
@@ -221,6 +227,108 @@ export class TelemetryService {
       grandTotalKwh: grandTotal,
       groups,
     };
+  }
+
+  async resyncTelemetry(siteId: number, options: ResyncTelemetryInput & { userId?: string }, targetDeviceId?: number) {
+    const { from, to } = options;
+
+    await siteService.findById(siteId);
+    if (targetDeviceId) {
+      await deviceService.findById(siteId, targetDeviceId);
+    }
+
+    const now = new Date();
+    const fromDate = from ? new Date(from) : new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
+    // Align fromDate down to nearest 15 minutes boundary
+    fromDate.setMinutes(Math.floor(fromDate.getMinutes() / 15) * 15, 0, 0);
+    
+    const toDate = to ? new Date(to) : now;
+    // Align toDate up to nearest 15 minutes boundary
+    toDate.setMinutes(Math.ceil(toDate.getMinutes() / 15) * 15, 0, 0);
+
+    const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
+    if (daysDiff > 15) {
+      throw new BadRequestError(
+        'Date range cannot exceed 15 days',
+        'RESYNC_DATE_RANGE_EXCEEDED'
+      );
+    }
+
+    if (daysDiff < 0) {
+      throw new BadRequestError(
+        'From date must be before to date',
+        'RESYNC_INVALID_DATE_RANGE'
+      );
+    }
+
+    logger.info(`Starting telemetry resync${targetDeviceId ? ` for device ${targetDeviceId}` : ''} at site ${siteId}`, {
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      daysDiff: Math.round(daysDiff * 10) / 10,
+    });
+
+    const batchSize = 15 * 60 * 1000;
+    let currentStart = new Date(fromDate);
+    const totalIntervals = Math.ceil((toDate.getTime() - fromDate.getTime()) / batchSize);
+
+    let succeeded = 0;
+    let failed = 0;
+
+    for (let i = 0; i < totalIntervals; i++) {
+      const intervalStart = new Date(currentStart);
+      const intervalEnd = new Date(Math.min(
+        currentStart.getTime() + batchSize,
+        toDate.getTime()
+      ));
+
+      try {
+        await runTelemetryRollup(SnapshotInterval.MIN_15, intervalStart, intervalEnd, targetDeviceId);
+        
+        const aggResult = await this.aggregationService.aggregate15MinWindow(intervalStart, intervalEnd, targetDeviceId);
+        succeeded += aggResult.succeeded;
+        failed += aggResult.failed;
+      } catch (err) {
+        logger.error(`Error during telemetry resync interval batch ${i}`, err);
+        failed++;
+      }
+
+      currentStart = new Date(intervalEnd);
+    }
+
+    try {
+      let hourlyStart = new Date(fromDate);
+      hourlyStart.setMinutes(0, 0, 0);
+      while (hourlyStart.getTime() < toDate.getTime()) {
+        const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
+        await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId);
+        hourlyStart = hourlyEnd;
+      }
+
+      let dailyStart = new Date(fromDate);
+      dailyStart.setHours(0, 0, 0, 0);
+      while (dailyStart.getTime() < toDate.getTime()) {
+        const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
+        await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId);
+        dailyStart = dailyEnd;
+      }
+    } catch (err) {
+      logger.error('Error during higher interval telemetry rollup resync', err);
+    }
+
+    return {
+      message: 'Telemetry resync completed successfully',
+      intervalsProcessed: totalIntervals,
+      succeeded,
+      failed,
+      dateRange: {
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+      },
+    };
+  }
+
+  async resyncDeviceTelemetry(siteId: number, deviceId: number, options: ResyncTelemetryInput & { userId?: string }) {
+    return this.resyncTelemetry(siteId, options, deviceId);
   }
 }
 
