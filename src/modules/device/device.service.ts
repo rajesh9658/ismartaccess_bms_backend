@@ -210,8 +210,15 @@ export class DeviceService {
             // Continue without module info - don't block device creation
         }
 
-        // Find or create device profile
-        const profile = await this.getOrCreateProfile(template.name, template.category);
+        // Find or create device profile or validate the provided one
+        let profileId: string;
+        if (template.profileId) {
+            const profile = await this.validateProfile(template.profileId);
+            profileId = profile.id;
+        } else {
+            const profile = await this.getOrCreateProfile(template.name, template.category);
+            profileId = profile.id;
+        }
 
         // Build settings from template_settings - use EXACTLY what frontend sends
         const settings: DeviceSettingInput[] = template.template_settings.map(setting => ({
@@ -244,9 +251,11 @@ export class DeviceService {
             description: template.description || null,
             serialNumber: template.serialNumber || null,
             category: template.category,
-            profileId: profile.id,
+            profileId: profileId,
             areaId: template.areaId || null,
             buildingId: template.buildingId || null,
+            roomNo: template.roomNo || null,
+            floorNo: template.floorNo || null,
             energyGroupId: template.energyGroupId || null,
             sochiotTemplateId: template.sochiotTemplateId || null,
             templateName: template.templateName || template.name,
