@@ -37,6 +37,7 @@ async function getActiveDevicesWithGraphableFields() {
       site: {
         select: { id: true, name: true },
       },
+      settings: true,
     },
   });
 
@@ -50,16 +51,16 @@ async function getActiveDevicesWithGraphableFields() {
   }> = [];
 
   for (const device of devices) {
-    const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+    if (!device.settings) continue;
     
-    for (const [fieldKey, fieldDef] of Object.entries(fieldMappings)) {
-      if (fieldDef.graphable === true) {
+    for (const setting of device.settings) {
+      if (setting.graphable === true && setting.sochiotFieldName) {
         deviceFieldPairs.push({
           deviceId: device.id,
           siteId: device.siteId,
           sochiotDeviceId: device.sochiotDeviceId,
-          fieldKey,
-          fieldDef,
+          fieldKey: setting.sochiotFieldName,
+          fieldDef: setting,
         });
       }
     }
@@ -342,7 +343,12 @@ async function rollupDeviceField(
  * Run telemetry rollup for a specific interval
  * Processes all active devices and their graphable fields
  */
-export async function runTelemetryRollup(interval: SnapshotInterval): Promise<RollupStats> {
+export async function runTelemetryRollup(
+  interval: SnapshotInterval,
+  customStart?: Date,
+  customEnd?: Date,
+  targetDeviceId?: number
+): Promise<RollupStats> {
   const startTime = Date.now();
   const stats: RollupStats = {
     totalPairs: 0,
@@ -353,10 +359,13 @@ export async function runTelemetryRollup(interval: SnapshotInterval): Promise<Ro
   };
 
   try {
-    logger.info(`Starting telemetry rollup for interval: ${interval}`);
+    logger.info(`Starting telemetry rollup for interval: ${interval}${targetDeviceId ? ` (Device: ${targetDeviceId})` : ''}`);
 
     // Get all device-field pairs
-    const deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+    let deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+    if (targetDeviceId) {
+      deviceFieldPairs = deviceFieldPairs.filter(pair => pair.deviceId === targetDeviceId);
+    }
     stats.totalPairs = deviceFieldPairs.length;
 
     if (stats.totalPairs === 0) {
@@ -367,7 +376,9 @@ export async function runTelemetryRollup(interval: SnapshotInterval): Promise<Ro
     logger.info(`Found ${stats.totalPairs} device-field pairs to process`);
 
     // Get time window
-    const { windowStart, windowEnd } = getTimeWindow(interval);
+    const { windowStart, windowEnd } = customStart && customEnd
+      ? { windowStart: customStart, windowEnd: customEnd }
+      : getTimeWindow(interval);
     logger.info(`Time window: ${windowStart.toISOString()} - ${windowEnd.toISOString()}`);
 
     // Process each pair concurrently with Promise.allSettled
