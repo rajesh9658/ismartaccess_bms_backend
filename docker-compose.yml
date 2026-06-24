@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: BmsDbSecPass_987x!
       POSTGRES_DB: bms_db
     ports:
       - "5432:5432"
@@ -42,7 +42,7 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bms_db?sslmode=disable
+      - DATABASE_URL=postgresql://postgres:BmsDbSecPass_987x!@postgres:5432/bms_db?sslmode=disable
       - REDIS_HOST=redis
     depends_on:
       postgres:
