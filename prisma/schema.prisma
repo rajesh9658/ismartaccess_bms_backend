@@ -199,8 +199,10 @@ model User {
   featurePermissions Json?    // BMS specific feature permissions
   enabled            Boolean  @default(true)
   lastLoginAt        DateTime?
+  deletedAt          DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+
 
 
 
