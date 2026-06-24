@@ -60,7 +60,6 @@ export const EXCLUDED_MODULE_TYPES = [
   'M9',
   'M10',
   'WRITE',
-  'PARM'
   // Add more module names to exclude as needed
 ];
 

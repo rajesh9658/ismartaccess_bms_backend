@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { ZodError } from 'zod';
 import { AppError } from '../errors/AppError';
 import logger from '../utils/logger';
 import { sendError } from '../utils/response';
@@ -7,7 +8,7 @@ import { sendError } from '../utils/response';
  * Global Express error handling middleware
  */
 export function errorHandler(
-  err: Error | AppError,
+  err: Error | AppError | ZodError,
   req: Request,
   res: Response,
   _next: NextFunction
@@ -18,6 +19,30 @@ export function errorHandler(
     ip: req.ip,
     userId: (req as any).user?.id,
   };
+
+  if (err instanceof ZodError) {
+    const details = err.issues.map(issue => ({
+      field: issue.path.join('.'),
+      message: issue.message,
+    }));
+
+    const message = err.issues
+      .map(issue => `${issue.path.join('.') || 'request'}: ${issue.message}`)
+      .join(', ');
+
+    const response = {
+      success: false as const,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: `Validation failed: ${message}`,
+        details,
+      },
+    };
+
+    logger.warn(`[VALIDATION_ERROR] ${message}`, { ...logContext });
+    res.status(400).json(response);
+    return;
+  }
 
   if (err instanceof AppError) {
     logger.warn(`[${err.code}] ${err.message}`, { ...logContext });
