@@ -325,7 +325,7 @@ async function rollupDeviceField(
     const firstValue = sortedEntries[0]?.[1]?.value ?? null;
     const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
     
-    const delta = lastValue !== null && firstValue !== null ? lastValue - firstValue : null;
+    const delta = lastValue !== null && firstValue !== null ? (lastValue < firstValue ? lastValue : lastValue - firstValue) : null;
     // 4. Compute alarm counts
     const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
       computeAlarmCounts(statusCounts);
