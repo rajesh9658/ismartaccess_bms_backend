@@ -20,7 +20,7 @@ export class RawTelemetryRepository {
       },
       select: {
         id: true,
-        sochiotDeviceId: true,
+        sochiotDeviceIds: true,
         sochiotMeta: true,
         siteId: true,
       },
@@ -40,7 +40,7 @@ export class RawTelemetryRepository {
           })
           .map((module: any) => ({
             deviceId: device.id,
-            sochiotDeviceId: device.sochiotDeviceId,
+            sochiotDeviceIds: device.sochiotDeviceIds,
             siteId: device.siteId,
             moduleId: module.id,
             moduleName: module.name,
@@ -63,7 +63,7 @@ export class RawTelemetryRepository {
       where: { id: deviceId },
       select: {
         id: true,
-        sochiotDeviceId: true,
+        sochiotDeviceIds: true,
         siteId: true,
         sochiotMeta: true,
       },
@@ -83,7 +83,7 @@ export class RawTelemetryRepository {
       })
       .map((module: any) => ({
         deviceId: device.id,
-        sochiotDeviceId: device.sochiotDeviceId,
+        sochiotDeviceIds: device.sochiotDeviceIds,
         siteId: device.siteId,
         moduleId: module.id,
         moduleName: module.name,

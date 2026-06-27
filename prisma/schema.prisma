@@ -145,6 +145,15 @@ enum UserRoleType {
   VIEWER
 }
 
+
+
+
+enum deviceSyncStatus {
+  SYNCING
+  SYNCED
+  NOTSYNCED
+}
+
 model Site {
   id                Int     @id @default(autoincrement())
   sochiotLocationId Int     @unique //should be same as the sochiot locationid
@@ -314,7 +323,10 @@ model Device {
   profile           DeviceProfile  @relation(fields: [profileId], references: [id])
   energyGroupId     Int?
   energyGroup       EnergyGroup?   @relation(fields: [energyGroupId], references: [id])
-  sochiotDeviceId   Int            @unique
+  sochiotDeviceIds   Json?          
+  syncStatus        deviceSyncStatus @default(NOTSYNCED) 
+  synchedAt         DateTime?
+  syncError         String?
 
   sochiotMeta       Json? //in this section we will save all the moduleids and will update in the while we update the settings
   name              String
@@ -340,7 +352,6 @@ model Device {
   @@index([siteId])
   @@index([areaId])
   @@index([buildingId])
-  @@index([sochiotDeviceId])
   @@index([profileId])
   @@index([energyGroupId])
   @@index([siteId, category])
@@ -410,6 +421,7 @@ model TelemetrySnapshot {
   maxValue         Float?
   firstValue       Float?
   lastValue        Float?
+  delta            Float?
   sumValue         Float?
   readingCount     Int              @default(0)
   alarmState       AlarmState       @default(NORMAL)

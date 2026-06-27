@@ -49,7 +49,7 @@ export class DeviceRepository {
     const device = await prisma.device.create({
       data: {
         siteId,
-        sochiotDeviceId: data.sochiotDeviceId,
+        sochiotDeviceIds: data.sochiotDeviceIds,
         sochiotTemplateId: data.sochiotTemplateId,
         templateName: data.templateName,
         name: data.name,
@@ -269,8 +269,12 @@ export class DeviceRepository {
   }
 
   async findBySochiotDeviceId(sochiotDeviceId: number) {
-    return prisma.device.findUnique({
-      where: { sochiotDeviceId },
+    return prisma.device.findFirst({
+      where: {
+        sochiotDeviceIds: {
+          array_contains: sochiotDeviceId,
+        },
+      },
       include: {
         profile: true,
         site: true,
@@ -410,7 +414,14 @@ export class DeviceRepository {
     });
   }
 
-  async updateSettings(deviceId: number, settings: DeviceSettingInput[]) {
+  async updateSettings(deviceId: number, settings: DeviceSettingInput[], meta?: any) {
+    if (meta !== undefined) {
+      await prisma.device.update({
+        where: { id: deviceId },
+        data: { sochiotMeta: meta },
+      });
+    }
+
     // Delete settings not in the update list
     const incomingFieldNames = new Set(settings.map(s => s.sochiotFieldName));
 
@@ -544,7 +555,7 @@ export class DeviceRepository {
           templateName: true,
           profileId: true,
           energyGroupId: true,
-          sochiotDeviceId: true,
+          sochiotDeviceIds: true,
           name: true,
           description: true,
           serialNumber: true,

@@ -164,3 +164,8 @@ export default router;
 export const crossSiteDeviceRouter = Router();
 crossSiteDeviceRouter.use(authenticate);
 crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
+
+// Global resync route
+export const globalResyncRouter = Router();
+globalResyncRouter.use(authenticate);
+globalResyncRouter.post('/resync-event-stats', catchAsync(DeviceController.resyncEventStats));

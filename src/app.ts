@@ -16,7 +16,7 @@ import buildingRoutes from './modules/building/building.routes';
 import areaRoutes from './modules/area/area.routes';
 import energyGroupRoutes from './modules/energy-group/energy-group.routes';
 import profileRoutes from './modules/profile/profile.routes';
-import deviceRoutes, { crossSiteDeviceRouter } from './modules/device/device.routes';
+import deviceRoutes, { crossSiteDeviceRouter, globalResyncRouter } from './modules/device/device.routes';
 import commandRoutes from './modules/command/command.routes';
 import telemetryRoutes from './modules/telemetry/telemetry.routes';
 import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from './modules/dg/dg.routes';
@@ -77,6 +77,7 @@ export function createApp() {
   apiRouter.use('/sites/:siteId/reports', reportRoutes);
   apiRouter.use('/reports', reportsRoutes);
   apiRouter.use('/sites/:siteId/tickets', ticketRoutes);
+  apiRouter.use('/', globalResyncRouter);
 
   app.use('/api/v1', apiRouter);
   

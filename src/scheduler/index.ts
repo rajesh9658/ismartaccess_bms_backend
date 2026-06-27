@@ -3,9 +3,9 @@ import { runTelemetryRollup } from './telemetryRollup';
 import { startRawTelemetryScheduler } from './raw-telemetry-scheduler';
 import logger from '../common/utils/logger';
 import { SnapshotInterval } from '../generated/prisma/client';
-import { AggregationService } from '../services/aggregation.service';
+// import { AggregationService } from '../services/aggregation.service';
 
-const aggregationService = new AggregationService();
+// const aggregationService = new AggregationService();
 
 /**
  * Scheduler - Manages all cron jobs for BMS
@@ -47,15 +47,15 @@ export function startScheduler(): void {
       await runTelemetryRollup(SnapshotInterval.MIN_15);
       logger.info('15-min telemetry rollup completed');
       
-      // Run new aggregate engine (updates telemetry_aggregates)
-      logger.info('Running new 15-min telemetry aggregation engine...');
-      const now = new Date();
-      const roundedMinutes = Math.floor(now.getMinutes() / 15) * 15;
-      const windowEnd = new Date(now);
-      windowEnd.setMinutes(roundedMinutes, 0, 0);
-      const windowStart = new Date(windowEnd.getTime() - 15 * 60 * 1000);
-      await aggregationService.aggregate15MinWindow(windowStart, windowEnd);
-      logger.info('New 15-min telemetry aggregation engine completed');
+      // Run new aggregate engine (updates telemetry_aggregates) - paused for now
+      // logger.info('Running new 15-min telemetry aggregation engine...');
+      // const now = new Date();
+      // const roundedMinutes = Math.floor(now.getMinutes() / 15) * 15;
+      // const windowEnd = new Date(now);
+      // windowEnd.setMinutes(roundedMinutes, 0, 0);
+      // const windowStart = new Date(windowEnd.getTime() - 15 * 60 * 1000);
+      // await aggregationService.aggregate15MinWindow(windowStart, windowEnd);
+      // logger.info('New 15-min telemetry aggregation engine completed');
     } catch (error) {
       logger.error('15-min telemetry rollup/aggregation failed:', error);
     }

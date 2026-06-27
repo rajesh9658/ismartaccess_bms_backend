@@ -237,7 +237,10 @@ export class ReportService {
     const rows: any[][] = [];
 
     // Metadata Headers (Rows 1-5)
-    rows.push(['Asset ID', device?.serialNumber || device?.sochiotDeviceId || '']);
+    const sochiotId = Array.isArray(device?.sochiotDeviceIds)
+      ? (device.sochiotDeviceIds as number[]).join(', ')
+      : '';
+    rows.push(['Asset ID', device?.serialNumber || sochiotId || '']);
     rows.push(['Genset Name', device?.name || '']);
     rows.push(['Make', device?.profile?.name || '']);
     rows.push(['Capacity', device?.description || '500kVA']);
