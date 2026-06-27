@@ -4,8 +4,8 @@ import { SiteService } from '../site/site.service';
 import { AreaService } from '../area/area.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
-import { runTelemetryRollup } from '../../scheduler/telemetryRollup';
-import { AggregationService } from '../../services/aggregation.service';
+import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../scheduler/telemetryRollup';
+// import { AggregationService } from '../../services/aggregation.service';
 import { ResyncTelemetryInput } from './telemetry.dto';
 import logger from '../../common/utils/logger';
 
@@ -18,11 +18,11 @@ const areaService = new AreaService();
  */
 export class TelemetryService {
   private repository: TelemetryRepository;
-  private aggregationService: AggregationService;
+  // private aggregationService: AggregationService;
 
   constructor() {
     this.repository = new TelemetryRepository();
-    this.aggregationService = new AggregationService();
+    // this.aggregationService = new AggregationService();
   }
 
   async getDeviceSnapshots(
@@ -55,6 +55,7 @@ export class TelemetryService {
         windowStart: Date; windowEnd: Date;
         avgValue: number | null; minValue: number | null; maxValue: number | null;
         firstValue: number | null; lastValue: number | null; sumValue: number | null;
+        delta: number | null;
         readingCount: number; alarmState: string; alarmCount: number;
       }) => ({
         windowStart: s.windowStart,
@@ -64,6 +65,7 @@ export class TelemetryService {
         maxValue: s.maxValue,
         firstValue: s.firstValue,
         lastValue: s.lastValue,
+        delta: s.delta,
         sumValue: s.sumValue,
         readingCount: s.readingCount,
         alarmState: s.alarmState,
@@ -267,6 +269,13 @@ export class TelemetryService {
       daysDiff: Math.round(daysDiff * 10) / 10,
     });
 
+    // Pre-fetch device-field pairs once
+    let deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+    deviceFieldPairs = deviceFieldPairs.filter(pair => pair.siteId === siteId);
+    if (targetDeviceId) {
+      deviceFieldPairs = deviceFieldPairs.filter(pair => pair.deviceId === targetDeviceId);
+    }
+
     const batchSize = 15 * 60 * 1000;
     let currentStart = new Date(fromDate);
     const totalIntervals = Math.ceil((toDate.getTime() - fromDate.getTime()) / batchSize);
@@ -282,11 +291,20 @@ export class TelemetryService {
       ));
 
       try {
-        await runTelemetryRollup(SnapshotInterval.MIN_15, intervalStart, intervalEnd, targetDeviceId);
+        const rollupResult = await runTelemetryRollup(
+          SnapshotInterval.MIN_15,
+          intervalStart,
+          intervalEnd,
+          targetDeviceId,
+          deviceFieldPairs
+        );
+        succeeded += rollupResult.succeeded;
+        failed += rollupResult.failed;
         
-        const aggResult = await this.aggregationService.aggregate15MinWindow(intervalStart, intervalEnd, targetDeviceId);
-        succeeded += aggResult.succeeded;
-        failed += aggResult.failed;
+        // Paused for now since telemetry aggregate is not used
+        // const aggResult = await this.aggregationService.aggregate15MinWindow(intervalStart, intervalEnd, targetDeviceId);
+        // succeeded += aggResult.succeeded;
+        // failed += aggResult.failed;
       } catch (err) {
         logger.error(`Error during telemetry resync interval batch ${i}`, err);
         failed++;
@@ -300,7 +318,7 @@ export class TelemetryService {
       hourlyStart.setMinutes(0, 0, 0);
       while (hourlyStart.getTime() < toDate.getTime()) {
         const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
-        await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId);
+        await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId, deviceFieldPairs);
         hourlyStart = hourlyEnd;
       }
 
@@ -308,7 +326,7 @@ export class TelemetryService {
       dailyStart.setHours(0, 0, 0, 0);
       while (dailyStart.getTime() < toDate.getTime()) {
         const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
-        await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId);
+        await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId, deviceFieldPairs);
         dailyStart = dailyEnd;
       }
     } catch (err) {

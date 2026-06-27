@@ -24,7 +24,7 @@ interface RollupStats {
 /**
  * Get all active devices with their profiles and graphable fields
  */
-async function getActiveDevicesWithGraphableFields() {
+export async function getActiveDevicesWithGraphableFields() {
   const devices = await prisma.device.findMany({
     where: {
       isActive: true,
@@ -52,16 +52,19 @@ async function getActiveDevicesWithGraphableFields() {
 
   for (const device of devices) {
     if (!device.settings) continue;
+    const sochiotDeviceIds = (device.sochiotDeviceIds as number[]) || [];
     
     for (const setting of device.settings) {
       if (setting.graphable === true && setting.sochiotFieldName) {
-        deviceFieldPairs.push({
-          deviceId: device.id,
-          siteId: device.siteId,
-          sochiotDeviceId: device.sochiotDeviceId,
-          fieldKey: setting.sochiotFieldName,
-          fieldDef: setting,
-        });
+        for (const sochiotDeviceId of sochiotDeviceIds) {
+          deviceFieldPairs.push({
+            deviceId: device.id,
+            siteId: device.siteId,
+            sochiotDeviceId: sochiotDeviceId,
+            fieldKey: setting.sochiotFieldName,
+            fieldDef: setting,
+          });
+        }
       }
     }
   }
@@ -111,6 +114,7 @@ function getTimeWindow(interval: SnapshotInterval): { windowStart: Date; windowE
 /**
  * Aggregate numeric values from MongoDB events for a specific device and field
  */
+/*
 async function aggregateNumericValues(
   deviceId: number,
   _sochiotDeviceId: number,
@@ -165,6 +169,55 @@ async function aggregateNumericValues(
       if (!isNaN(numericValue)) {
         numericValues.push(numericValue);
         eventsByTimestamp.set(eventAny.createdAt, {
+          value: numericValue,
+          status,
+        });
+      }
+    }
+  }
+
+  return { numericValues, statusCounts, eventsByTimestamp };
+}
+*/
+
+/**
+ * Aggregate numeric values in-memory from pre-fetched MongoDB events
+ */
+function aggregateNumericValuesInMemory(
+  setting: any,
+  moduleEvents: any[]
+): {
+  numericValues: number[];
+  statusCounts: Map<string, number>;
+  eventsByTimestamp: Map<Date, { value: number; status: string }>;
+} {
+  const numericValues: number[] = [];
+  const statusCounts = new Map<string, number>();
+  const eventsByTimestamp = new Map<Date, { value: number; status: string }>();
+
+  if (!setting || !setting.moduleId) {
+    return { numericValues, statusCounts, eventsByTimestamp };
+  }
+
+  // Sort events by timestamp (createdAt) to identify first and last values correctly
+  const sortedEvents = [...moduleEvents].sort((a, b) => {
+    const tA = new Date(a.createdAt || a.created_at_timestamp || a.generated_at).getTime();
+    const tB = new Date(b.createdAt || b.created_at_timestamp || b.generated_at).getTime();
+    return tA - tB;
+  });
+
+  for (const event of sortedEvents) {
+    const eventAny = event as any;
+    const status = eventAny._status || eventAny.status || 'NORMAL';
+    statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+
+    const fieldValue = eventAny[setting.sochiotFieldName];
+    if (fieldValue !== undefined && fieldValue !== null) {
+      const numericValue = parseFloat(String(fieldValue));
+      if (!isNaN(numericValue)) {
+        numericValues.push(numericValue);
+        const timestamp = new Date(eventAny.createdAt || eventAny.created_at_timestamp || eventAny.generated_at);
+        eventsByTimestamp.set(timestamp, {
           value: numericValue,
           status,
         });
@@ -238,16 +291,15 @@ async function rollupDeviceField(
   fieldKey: string,
   interval: SnapshotInterval,
   windowStart: Date,
-  windowEnd: Date
+  windowEnd: Date,
+  setting: any,
+  moduleEvents: any[]
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    // 1. Query MongoDB for events in time window
-    const { numericValues, statusCounts, eventsByTimestamp } = await aggregateNumericValues(
-      deviceId,
-      sochiotDeviceId,
-      fieldKey,
-      windowStart,
-      windowEnd
+    // 1. Process in-memory events
+    const { numericValues, statusCounts, eventsByTimestamp } = aggregateNumericValuesInMemory(
+      setting,
+      moduleEvents
     );
 
     // 2. If no numeric values, skip (no upsert)
@@ -272,7 +324,8 @@ async function rollupDeviceField(
     const sortedEntries = Array.from(eventsByTimestamp.entries()).sort((a, b) => a[0].getTime() - b[0].getTime());
     const firstValue = sortedEntries[0]?.[1]?.value ?? null;
     const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
-
+    
+    const delta = lastValue !== null && firstValue !== null ? lastValue - firstValue : null;
     // 4. Compute alarm counts
     const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
       computeAlarmCounts(statusCounts);
@@ -293,6 +346,7 @@ async function rollupDeviceField(
         maxValue: max,
         firstValue,
         lastValue,
+        delta,
         sumValue: ['KWH', 'ENERGY', 'POWER'].includes(fieldKey.toUpperCase()) ? sum : null,
         readingCount: count,
         alarmState: dominantAlarmState,
@@ -315,6 +369,7 @@ async function rollupDeviceField(
         maxValue: max,
         firstValue,
         lastValue,
+        delta,
         sumValue: ['KWH', 'ENERGY', 'POWER'].includes(fieldKey.toUpperCase()) ? sum : null,
         readingCount: count,
         alarmState: dominantAlarmState,
@@ -347,7 +402,8 @@ export async function runTelemetryRollup(
   interval: SnapshotInterval,
   customStart?: Date,
   customEnd?: Date,
-  targetDeviceId?: number
+  targetDeviceId?: number,
+  preFetchedPairs?: any[]
 ): Promise<RollupStats> {
   const startTime = Date.now();
   const stats: RollupStats = {
@@ -362,7 +418,7 @@ export async function runTelemetryRollup(
     logger.info(`Starting telemetry rollup for interval: ${interval}${targetDeviceId ? ` (Device: ${targetDeviceId})` : ''}`);
 
     // Get all device-field pairs
-    let deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+    let deviceFieldPairs = preFetchedPairs || await getActiveDevicesWithGraphableFields();
     if (targetDeviceId) {
       deviceFieldPairs = deviceFieldPairs.filter(pair => pair.deviceId === targetDeviceId);
     }
@@ -381,19 +437,53 @@ export async function runTelemetryRollup(
       : getTimeWindow(interval);
     logger.info(`Time window: ${windowStart.toISOString()} - ${windowEnd.toISOString()}`);
 
-    // Process each pair concurrently with Promise.allSettled
+    // Extract all unique moduleIds from the pairs
+    const moduleIds = Array.from(
+      new Set(
+        deviceFieldPairs
+          .map(pair => pair.fieldDef?.moduleId)
+          .filter((id): id is number => typeof id === 'number')
+      )
+    );
+
+    // Fetch all events for these modules in the time window in a single query
+    let events: any[] = [];
+    if (moduleIds.length > 0) {
+      events = await DeviceEventModel.find({
+        module_id: { $in: moduleIds },
+        createdAt: { $gte: windowStart, $lte: windowEnd },
+      } as any).lean();
+    }
+
+    // Group events by module_id
+    const eventsByModule = new Map<number, any[]>();
+    for (const event of events) {
+      const mId = event.module_id;
+      if (mId !== undefined && mId !== null) {
+        if (!eventsByModule.has(mId)) {
+          eventsByModule.set(mId, []);
+        }
+        eventsByModule.get(mId)!.push(event);
+      }
+    }
+
+    // Process each pair concurrently with Promise.allSettled using in-memory events
     const results = await Promise.allSettled(
-      deviceFieldPairs.map(pair =>
-        rollupDeviceField(
+      deviceFieldPairs.map(pair => {
+        const moduleId = pair.fieldDef?.moduleId;
+        const moduleEvents = moduleId ? (eventsByModule.get(moduleId) || []) : [];
+        return rollupDeviceField(
           pair.deviceId,
           pair.siteId,
           pair.sochiotDeviceId,
           pair.fieldKey,
           interval,
           windowStart,
-          windowEnd
-        )
-      )
+          windowEnd,
+          pair.fieldDef,
+          moduleEvents
+        );
+      })
     );
 
     // Count results

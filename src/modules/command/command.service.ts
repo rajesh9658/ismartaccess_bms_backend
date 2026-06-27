@@ -53,9 +53,17 @@ async sendCommand(
       const setting = device.settings.find(s => s.sochiotFieldName === data.fieldKey);
       const moduleId = setting?.moduleId ?? 0;
 
+      // Determine target sochiotDeviceId
+      const ids = (device.sochiotDeviceIds as number[]) || [];
+      const defaultId = ids[0] || 0;
+      const meta = device.sochiotMeta as any;
+      const modules = meta?.modules || [];
+      const matchedModule = modules.find((m: any) => m.id === moduleId);
+      const targetSochiotDeviceId = matchedModule?.sochiotDeviceId || defaultId;
+
       // Send command via API Gateway
       const response = await sendDeviceCommand(
-        device.sochiotDeviceId,
+        targetSochiotDeviceId,
         moduleId,
         data.fieldKey,
         data.commandValue

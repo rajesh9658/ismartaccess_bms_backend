@@ -65,7 +65,14 @@ export const deviceDefaultValuesSchema = z.object({
 // Complete template payload from frontend
 export const deviceTemplateSchema = z.object({
   // Device basic info
-  sochiotDeviceId: z.number().int().positive(),
+  sochiotDeviceIds: z.preprocess(
+    (val) => {
+      if (typeof val === 'number') return [val];
+      if (Array.isArray(val)) return val;
+      return val;
+    },
+    z.array(z.number().int().positive()).min(1)
+  ),
   name: z.string().min(1),
   deviceId: z.number().int().optional().nullable(),
   description: z.string().optional().nullable(),
@@ -90,7 +97,14 @@ export const deviceTemplateSchema = z.object({
 
 // Create Device request schema
 export const createDeviceSchema = z.object({
-  sochiotDeviceId: z.number().int().positive(),
+  sochiotDeviceIds: z.preprocess(
+    (val) => {
+      if (typeof val === 'number') return [val];
+      if (Array.isArray(val)) return val;
+      return val;
+    },
+    z.array(z.number().int().positive()).min(1)
+  ),
   name: z.string().min(1).max(255),
   description: z.string().optional().nullable(),
   serialNumber: z.string().optional().nullable(),
@@ -125,6 +139,7 @@ export const updateThresholdsSchema = z.object({
 // Device setting update schema
 export const updateDeviceSettingsSchema = z.object({
   settings: z.array(deviceSettingSchema),
+  meta: z.any().optional(),
 });
 
 // Query params for device list
@@ -183,4 +198,12 @@ export type DeviceTemplateInput = z.infer<typeof deviceTemplateSchema>;
 export type DeviceSettingInput = z.infer<typeof deviceSettingSchema>;
 export type DeviceQueryParams = z.infer<typeof deviceQuerySchema>;
 export type SuperAdminDeviceQueryParams = z.infer<typeof superAdminDeviceQuerySchema>;
+
+// Resync event stats schema
+export const resyncEventStatsSchema = z.object({
+  dateTime: z.string(),
+  id: z.union([z.string(), z.number()]).transform(val => Number(val))
+});
+
+export type ResyncEventStatsInput = z.infer<typeof resyncEventStatsSchema>;
 export type AuditLogQueryParams = z.infer<typeof auditLogQuerySchema>;

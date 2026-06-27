@@ -92,7 +92,7 @@ export class DgRepository {
         orderBy: { startedAt: 'desc' },
         include: {
           device: {
-            select: { id: true, name: true, sochiotDeviceId: true },
+            select: { id: true, name: true, sochiotDeviceIds: true },
           },
         },
       }),
@@ -110,7 +110,7 @@ export class DgRepository {
       where,
       include: {
         device: {
-          select: { id: true, name: true, sochiotDeviceId: true, category: true },
+          select: { id: true, name: true, sochiotDeviceIds: true, category: true },
         },
       },
     });

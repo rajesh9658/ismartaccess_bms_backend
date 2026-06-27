@@ -9,7 +9,7 @@ import { createApp } from './app';
 import http from 'http';
 import { initSocketGateway } from './gateway/socket.gateway';
 import { startConsumer } from './consumer/rabbitmq.consumer';
-import { startTelemetryAggregateWorker } from './workers/telemetry-aggregate.worker';
+// import { startTelemetryAggregateWorker } from './workers/telemetry-aggregate.worker';
 
 /**
  * Bootstraps the BMS application
@@ -67,7 +67,7 @@ async function bootstrap() {
 
       // Start RabbitMQ consumers and aggregation workers
       await startConsumer();
-      await startTelemetryAggregateWorker();
+      // await startTelemetryAggregateWorker(); // Paused for now
       logger.info('✅ RabbitMQ consumers and workers started');
     } else {
       logger.info('⚠️ RabbitMQ consumers and workers are temporarily disabled in production');

@@ -8,14 +8,20 @@ import {
   auditLogQuerySchema,
   deviceTemplateSchema,
   updateDeviceSettingsSchema,
-  superAdminDeviceQuerySchema
+  superAdminDeviceQuerySchema,
+  resyncEventStatsSchema
 } from './device.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { TelemetryService } from '../telemetry/telemetry.service';
+import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
+import { prisma } from '../../config/prisma';
 
 const deviceService = new DeviceService();
+const telemetryService = new TelemetryService();
+const rawTelemetryService = new RawTelemetryService();
 
 /**
  * Device Controller - HTTP request handlers
@@ -133,7 +139,7 @@ export class DeviceController {
 
   /**
    * DELETE /api/v1/sites/:siteId/devices/:deviceId
-   * Soft delete device
+   * Delete a device
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
@@ -146,6 +152,40 @@ export class DeviceController {
       req.headers['user-agent'] as string
     );
     sendSuccess(res, device);
+  });
+
+  /**
+   * POST /api/v1/resync-event-stats
+   * Global resync endpoint to resync device events and telemetry using mapped settings.
+   */
+  static resyncEventStats = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const validated = resyncEventStatsSchema.parse(req.body);
+    const deviceId = validated.id;
+    const startDate = new Date(validated.dateTime);
+    const endDate = new Date(); // till now
+
+    const device = await prisma.device.findUnique({
+      where: { id: deviceId }
+    });
+
+    if (!device) {
+      res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: `Device with id ${deviceId} not found`
+      });
+      return;
+    }
+
+    const siteId = device.siteId;
+    const from = startDate.toISOString();
+    const to = endDate.toISOString();
+
+    // Resync raw telemetry and aggregates in background or wait for it
+    await rawTelemetryService.resyncDeviceRawTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [] });
+    await telemetryService.resyncDeviceTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [], limit: 1000 });
+
+    sendSuccess(res, { message: 'Device events resync completed successfully' });
   });
 
   /**

@@ -37,7 +37,7 @@ export class ProfileRepository {
         include: {
           devices: {
             where: { isActive: true },
-            select: { id: true, name: true, sochiotDeviceId: true },
+            select: { id: true, name: true, sochiotDeviceIds: true },
           },
         },
       }),
@@ -53,7 +53,7 @@ export class ProfileRepository {
       include: {
         devices: {
           where: { isActive: true },
-          select: { id: true, name: true, sochiotDeviceId: true, siteId: true },
+          select: { id: true, name: true, sochiotDeviceIds: true, siteId: true },
         },
       },
     });

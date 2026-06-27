@@ -74,7 +74,7 @@ export class ReportRepository {
         devices: {
           include: {
             device: {
-              select: { id: true, name: true, category: true, sochiotDeviceId: true },
+              select: { id: true, name: true, category: true, sochiotDeviceIds: true },
             },
           },
         },

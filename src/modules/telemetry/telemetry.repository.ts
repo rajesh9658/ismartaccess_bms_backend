@@ -81,7 +81,7 @@ export class TelemetryRepository {
           select: {
             id: true,
             name: true,
-            sochiotDeviceId: true,
+            sochiotDeviceIds: true,
           },
         },
       },
