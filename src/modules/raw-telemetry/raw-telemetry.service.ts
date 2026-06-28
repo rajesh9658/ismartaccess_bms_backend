@@ -100,7 +100,7 @@ export class RawTelemetryService {
 
         const transformedEvents = events.map((event: any) => {
           const fieldKeys = Object.keys(event).filter(key => 
-            /^\d+,\d+$/.test(key)
+            /^\d+,\d+[a-zA-Z]*$/.test(key)
           );
 
           const eventFields: Record<string, any> = {};
@@ -243,7 +243,7 @@ export class RawTelemetryService {
 
         const transformedEvents = events.map((event: any) => {
           const fieldKeys = Object.keys(event).filter(key => 
-            /^\d+,\d+$/.test(key)
+            /^\d+,\d+[a-zA-Z]*$/.test(key)
           );
 
           const eventFields: Record<string, any> = {};

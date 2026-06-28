@@ -5,6 +5,23 @@ import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import logger from '../common/utils/logger';
 
 /**
+ * IST offset: UTC+5:30 = 5.5 hours in milliseconds
+ * All time windows are aligned to IST boundaries so that
+ * "daily" means IST midnight-to-midnight, not UTC midnight.
+ */
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/** Shift a UTC Date to IST (for boundary calculations only) */
+function toIST(utcDate: Date): Date {
+  return new Date(utcDate.getTime() + IST_OFFSET_MS);
+}
+
+/** Shift an IST-offset Date back to UTC */
+function toUTC(istDate: Date): Date {
+  return new Date(istDate.getTime() - IST_OFFSET_MS);
+}
+
+/**
  * Telemetry Rollup Scheduler
  * 
  * Reads from MongoDB isa_db (READ ONLY) and writes aggregates to PostgreSQL
@@ -77,38 +94,44 @@ export async function getActiveDevicesWithGraphableFields() {
  */
 function getTimeWindow(interval: SnapshotInterval): { windowStart: Date; windowEnd: Date } {
   const now = new Date();
-  let windowStart: Date;
-  let windowEnd: Date;
+  // Convert to IST for boundary alignment
+  const nowIST = toIST(now);
+  let windowStartIST: Date;
+  let windowEndIST: Date;
 
   switch (interval) {
-    case SnapshotInterval.MIN_15:
-      // Round down to nearest 15 minutes
-      const minutes = now.getMinutes();
+    case SnapshotInterval.MIN_15: {
+      // Round down to nearest 15 minutes in IST
+      const minutes = nowIST.getUTCMinutes();
       const roundedMinutes = Math.floor(minutes / 15) * 15;
-      windowStart = new Date(now);
-      windowStart.setMinutes(roundedMinutes, 0, 0);
-      windowEnd = new Date(windowStart.getTime() + 15 * 60 * 1000);
+      windowStartIST = new Date(nowIST);
+      windowStartIST.setUTCMinutes(roundedMinutes, 0, 0);
+      windowEndIST = new Date(windowStartIST.getTime() + 15 * 60 * 1000);
       break;
+    }
 
-    case SnapshotInterval.HOURLY:
-      // Round down to nearest hour
-      windowStart = new Date(now);
-      windowStart.setMinutes(0, 0, 0);
-      windowEnd = new Date(windowStart.getTime() + 60 * 60 * 1000);
+    case SnapshotInterval.HOURLY: {
+      // Round down to nearest hour in IST
+      windowStartIST = new Date(nowIST);
+      windowStartIST.setUTCMinutes(0, 0, 0);
+      windowEndIST = new Date(windowStartIST.getTime() + 60 * 60 * 1000);
       break;
+    }
 
-    case SnapshotInterval.DAILY:
-      // Round down to start of day (midnight)
-      windowStart = new Date(now);
-      windowStart.setHours(0, 0, 0, 0);
-      windowEnd = new Date(windowStart.getTime() + 24 * 60 * 60 * 1000);
+    case SnapshotInterval.DAILY: {
+      // Round down to IST midnight (00:00 IST = 18:30 UTC previous day)
+      windowStartIST = new Date(nowIST);
+      windowStartIST.setUTCHours(0, 0, 0, 0);
+      windowEndIST = new Date(windowStartIST.getTime() + 24 * 60 * 60 * 1000);
       break;
+    }
 
     default:
       throw new Error(`Unknown interval: ${interval}`);
   }
 
-  return { windowStart, windowEnd };
+  // Convert back to UTC for storage and MongoDB queries
+  return { windowStart: toUTC(windowStartIST), windowEnd: toUTC(windowEndIST) };
 }
 
 /**
@@ -211,7 +234,9 @@ function aggregateNumericValuesInMemory(
     const status = eventAny._status || eventAny.status || 'NORMAL';
     statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
 
-    const fieldValue = eventAny[setting.sochiotFieldName];
+    // Strip trailing 'E' from sochiotFieldName to match MongoDB event keys (e.g. 4,0FE -> 4,0F)
+    const eventKey = setting.sochiotFieldName ? setting.sochiotFieldName.replace(/E$/, '') : undefined;
+    const fieldValue = eventKey ? eventAny[eventKey] : undefined;
     if (fieldValue !== undefined && fieldValue !== null) {
       const numericValue = parseFloat(String(fieldValue));
       if (!isNaN(numericValue)) {
@@ -325,7 +350,7 @@ async function rollupDeviceField(
     const firstValue = sortedEntries[0]?.[1]?.value ?? null;
     const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
     
-    const delta = lastValue !== null && firstValue !== null ? (lastValue < firstValue ? lastValue : lastValue - firstValue) : null;
+    const delta = lastValue !== null && firstValue !== null ? lastValue - firstValue : null;
     // 4. Compute alarm counts
     const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
       computeAlarmCounts(statusCounts);
@@ -436,6 +461,22 @@ export async function runTelemetryRollup(
       ? { windowStart: customStart, windowEnd: customEnd }
       : getTimeWindow(interval);
     logger.info(`Time window: ${windowStart.toISOString()} - ${windowEnd.toISOString()}`);
+
+    // If this is a custom range (resync), delete existing data first
+    if (customStart && customEnd && deviceFieldPairs.length > 0) {
+      const deviceIds = Array.from(new Set(deviceFieldPairs.map(p => String(p.deviceId))));
+      const deleted = await prisma.telemetrySnapshot.deleteMany({
+        where: {
+          interval,
+          windowStart: {
+            gte: windowStart,
+            lt: windowEnd
+          },
+          deviceId: { in: deviceIds }
+        }
+      });
+      logger.info(`Deleted ${deleted.count} existing telemetry snapshots for interval ${interval} in window`);
+    }
 
     // Extract all unique moduleIds from the pairs
     const moduleIds = Array.from(

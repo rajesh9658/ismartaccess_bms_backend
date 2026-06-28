@@ -25,6 +25,7 @@ import reportsRoutes from './modules/reports/reports.routes';
 import ticketRoutes from './modules/ticket/ticket.routes';
 import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from './modules/user/user.routes';
+import aqiDeviationRoutes from './modules/aqi-deviation/aqi-deviation.routes';
 
 /**
  * Express application factory
@@ -77,6 +78,7 @@ export function createApp() {
   apiRouter.use('/sites/:siteId/reports', reportRoutes);
   apiRouter.use('/reports', reportsRoutes);
   apiRouter.use('/sites/:siteId/tickets', ticketRoutes);
+  apiRouter.use('/sites/:siteId/aqi-deviation-range', aqiDeviationRoutes);
   apiRouter.use('/', globalResyncRouter);
 
   app.use('/api/v1', apiRouter);
