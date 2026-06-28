@@ -172,10 +172,12 @@ export class DgCalculator implements ReportCalculator {
 
     const intervalData: any[] = [];
     
-    // Track metrics over time to calculate summary
     let sumLoad = 0, countLoad = 0, peakLoad = 0;
     let sumOilPressure = 0, countOilPressure = 0;
     let sumCoolantTemp = 0, countCoolantTemp = 0;
+    
+    let prevRunHours: number | null = null;
+    let prevFuelLevel: number | null = null;
 
     const sortedTimeKeys = Array.from(groupedByWindow.keys()).sort();
 
@@ -225,9 +227,12 @@ export class DgCalculator implements ReportCalculator {
       const oilValues = oilPressureRecords.map((r) => r.avgValue).filter((v): v is number => v !== null);
 
       const windowRunHours = runHoursValues.length > 0 ? runHoursValues[runHoursValues.length - 1] : null;
-      const windowRunHoursOpening = runHoursOpeningValues.length > 0 ? runHoursOpeningValues[0] : null;
+      let windowRunHoursOpening = prevRunHours !== null ? prevRunHours : (runHoursOpeningValues.length > 0 ? runHoursOpeningValues[0] : null);
       const windowFuelLevel = fuelValues.length > 0 ? fuelValues[fuelValues.length - 1] : null;
-      const windowFuelLevelOpening = fuelOpeningValues.length > 0 ? fuelOpeningValues[0] : null;
+      let windowFuelLevelOpening = prevFuelLevel !== null ? prevFuelLevel : (fuelOpeningValues.length > 0 ? fuelOpeningValues[0] : null);
+      
+      if (windowRunHours !== null) prevRunHours = windowRunHours;
+      if (windowFuelLevel !== null) prevFuelLevel = windowFuelLevel;
       const windowLoadAvg = loadValues.length > 0 ? loadValues.reduce((a, b) => a + b, 0) / loadValues.length : null;
       const windowLoadMax = loadMaxs.length > 0 ? Math.max(...loadMaxs) : null;
       

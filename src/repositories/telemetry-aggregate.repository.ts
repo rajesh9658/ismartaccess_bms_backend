@@ -102,9 +102,9 @@ export class TelemetryAggregateRepository {
     startDate: Date,
     endDate: Date
   ) {
-    return prisma.telemetryAggregate.findMany({
+    return prisma.telemetrySnapshot.findMany({
       where: {
-        deviceId,
+        deviceId: String(deviceId),
         fieldKey: { in: fieldKeys },
         interval,
         windowStart: {

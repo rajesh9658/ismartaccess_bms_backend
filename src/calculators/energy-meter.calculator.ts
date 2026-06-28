@@ -131,11 +131,13 @@ export class EnergyMeterCalculator implements ReportCalculator {
 
     const intervalData: any[] = [];
     
-    // Track metrics over time to calculate summary
     let sumVoltageAvg = 0, countVoltageAvg = 0;
     let absoluteVoltageMin = Infinity, absoluteVoltageMax = -Infinity;
     let sumCurrentAvg = 0, countCurrentAvg = 0;
     let sumPfAvg = 0, countPfAvg = 0;
+    
+    let prevEnergyClosing: number | null = null;
+    let prevKvahClosing: number | null = null;
 
     const sortedTimeKeys = Array.from(groupedByWindow.keys()).sort();
 
@@ -173,10 +175,17 @@ export class EnergyMeterCalculator implements ReportCalculator {
 
       const pfVal = pfRecs[0]?.avgValue ?? null;
       const energyClosing = eRecs[0]?.lastValue ?? null;
-      const energyOpening = eRecs[0]?.firstValue ?? null;
-      const kvahClosing = kvahRecs[0]?.lastValue ?? null;
-      const kvahOpening = kvahRecs[0]?.firstValue ?? null;
+      let energyOpening = prevEnergyClosing !== null ? prevEnergyClosing : (eRecs[0]?.firstValue ?? null);
       
+      const kvahClosing = kvahRecs[0]?.lastValue ?? null;
+      let kvahOpening = prevKvahClosing !== null ? prevKvahClosing : (kvahRecs[0]?.firstValue ?? null);
+      
+      if (energyClosing !== null) prevEnergyClosing = energyClosing;
+      if (kvahClosing !== null) prevKvahClosing = kvahClosing;
+
+      const energyDelta = energyClosing !== null && energyOpening !== null ? (energyClosing < energyOpening ? energyClosing : energyClosing - energyOpening) : null;
+      const kvahDelta = kvahClosing !== null && kvahOpening !== null ? (kvahClosing < kvahOpening ? kvahClosing : kvahClosing - kvahOpening) : null;
+
       const demandMax = demandRecs.length > 0 ? Math.max(...demandRecs.map((r) => r.maxValue || 0)) : null;
 
       // Extract general min/max voltages and currents across all records in this window
@@ -240,8 +249,10 @@ export class EnergyMeterCalculator implements ReportCalculator {
         pfAvg: pfVal,
         closingEnergy: energyClosing,
         openingEnergy: energyOpening,
+        energyDelta,
         closingKvah: kvahClosing,
         openingKvah: kvahOpening,
+        kvahDelta,
         demandMax,
       });
     }
