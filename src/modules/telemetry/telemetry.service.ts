@@ -9,6 +9,9 @@ import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../s
 import { ResyncTelemetryInput } from './telemetry.dto';
 import logger from '../../common/utils/logger';
 
+/** IST offset: UTC+5:30 in milliseconds */
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
 const deviceService = new DeviceService();
 const siteService = new SiteService();
 const areaService = new AreaService();
@@ -241,12 +244,20 @@ export class TelemetryService {
 
     const now = new Date();
     const fromDate = from ? new Date(from) : new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
-    // Align fromDate down to nearest 15 minutes boundary
-    fromDate.setMinutes(Math.floor(fromDate.getMinutes() / 15) * 15, 0, 0);
+    // Align fromDate down to nearest 15 minutes boundary in IST
+    {
+      const fromIST = new Date(fromDate.getTime() + IST_OFFSET_MS);
+      fromIST.setUTCMinutes(Math.floor(fromIST.getUTCMinutes() / 15) * 15, 0, 0);
+      fromDate.setTime(fromIST.getTime() - IST_OFFSET_MS);
+    }
     
     const toDate = to ? new Date(to) : now;
-    // Align toDate up to nearest 15 minutes boundary
-    toDate.setMinutes(Math.ceil(toDate.getMinutes() / 15) * 15, 0, 0);
+    // Align toDate up to nearest 15 minutes boundary in IST
+    {
+      const toIST = new Date(toDate.getTime() + IST_OFFSET_MS);
+      toIST.setUTCMinutes(Math.ceil(toIST.getUTCMinutes() / 15) * 15, 0, 0);
+      toDate.setTime(toIST.getTime() - IST_OFFSET_MS);
+    }
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
     if (daysDiff > 15) {
@@ -314,16 +325,26 @@ export class TelemetryService {
     }
 
     try {
+      // Align hourly windows to IST boundaries
       let hourlyStart = new Date(fromDate);
-      hourlyStart.setMinutes(0, 0, 0);
+      {
+        const hIST = new Date(hourlyStart.getTime() + IST_OFFSET_MS);
+        hIST.setUTCMinutes(0, 0, 0);
+        hourlyStart.setTime(hIST.getTime() - IST_OFFSET_MS);
+      }
       while (hourlyStart.getTime() < toDate.getTime()) {
         const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
         await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId, deviceFieldPairs);
         hourlyStart = hourlyEnd;
       }
 
+      // Align daily windows to IST midnight
       let dailyStart = new Date(fromDate);
-      dailyStart.setHours(0, 0, 0, 0);
+      {
+        const dIST = new Date(dailyStart.getTime() + IST_OFFSET_MS);
+        dIST.setUTCHours(0, 0, 0, 0);
+        dailyStart.setTime(dIST.getTime() - IST_OFFSET_MS);
+      }
       while (dailyStart.getTime() < toDate.getTime()) {
         const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
         await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId, deviceFieldPairs);

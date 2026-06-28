@@ -388,7 +388,7 @@ export class ReportService {
       'Site Address:',
       device?.site?.address || '',
       'Target Temp:',
-      '24°C',
+      `${reportData.summary?.targetMinTemp ?? 4}°C - ${reportData.summary?.targetMaxTemp ?? 6}°C`,
       '',
       'Target Humidity:',
       '50%',
@@ -415,7 +415,7 @@ export class ReportService {
       const start = new Date(item.windowStart);
       const end = new Date(item.windowEnd);
 
-      const devTemp = item.temperatureAvg !== null ? item.temperatureAvg - 24 : null;
+      const devTemp = item.deviationTemp;
       const devHum = item.humidityAvg !== null ? item.humidityAvg - 50 : null;
 
       rows.push([

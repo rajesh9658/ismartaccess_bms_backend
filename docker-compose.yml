@@ -44,6 +44,7 @@ services:
     environment:
       - DATABASE_URL=postgresql://postgres:BmsDbSecPass_987x!@postgres:5432/bms_db?sslmode=disable
       - REDIS_HOST=redis
+      - TZ=Asia/Kolkata
     depends_on:
       postgres:
         condition: service_healthy

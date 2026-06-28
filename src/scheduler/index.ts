@@ -10,11 +10,12 @@ import { SnapshotInterval } from '../generated/prisma/client';
 /**
  * Scheduler - Manages all cron jobs for BMS
  * 
+ * All time windows are aligned to IST (UTC+5:30) boundaries.
  * Jobs:
  * - Raw telemetry: Every 15 minutes (pulls from MongoDB)
  * - 15-min rollup: Every 15 minutes
  * - Hourly rollup: At 5 minutes past each hour
- * - Daily rollup: At 10 minutes past midnight
+ * - Daily rollup: At 18:40 UTC (00:10 IST) — just after IST midnight
  */
 
 let isSchedulerInitialized = false;
@@ -72,8 +73,8 @@ export function startScheduler(): void {
     }
   });
 
-  // Daily rollup - runs at 10 minutes past midnight (10 0 * * *)
-  const dailyJob = cron.schedule('10 0 * * *', async () => {
+  // Daily rollup - runs at 18:40 UTC = 00:10 IST (just after IST midnight)
+  const dailyJob = cron.schedule('40 18 * * *', async () => {
     logger.info('Running daily telemetry rollup...');
     try {
       await runTelemetryRollup(SnapshotInterval.DAILY);

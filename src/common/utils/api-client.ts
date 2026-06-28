@@ -174,6 +174,7 @@ export async function apiRequest<T = any>(
     url,
     headers,
     timeout: options?.timeout || 10000,
+    family: 4, // Force IPv4 to prevent ETIMEDOUT on Node 17+ in Docker
   };
 
   if (data && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
@@ -265,8 +266,16 @@ export async function getUserMeDetails(token: string): Promise<BMSUser | null> {
     });
 
     return bmsUser;
-  } catch (error) {
-    logger.error('Failed to get user details from auth engine', { error });
+  } catch (error: any) {
+    if (axios.isAxiosError(error)) {
+      logger.error('Failed to get user details from auth engine (Axios Error)', { 
+        status: error.response?.status,
+        data: error.response?.data,
+        message: error.message
+      });
+    } else {
+      logger.error('Failed to get user details from auth engine (Unknown Error)', { message: error.message || String(error) });
+    }
     return null;
   }
 }

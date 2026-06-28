@@ -62,6 +62,21 @@ export class TemperatureHumidityCalculator implements ReportCalculator {
       endDate
     );
 
+    // 3. Fetch latest AQI deviation range for the device's site
+    const device = await prisma.device.findUnique({ where: { id: deviceId }, select: { siteId: true } });
+    let targetMinTemp = 4.0;
+    let targetMaxTemp = 6.0;
+    if (device) {
+      const range = await prisma.aqiDeviationRange.findFirst({
+        where: { siteId: device.siteId, createdAt: { lte: endDate } },
+        orderBy: { createdAt: 'desc' }
+      });
+      if (range) {
+        targetMinTemp = range.minTemp;
+        targetMaxTemp = range.maxTemp;
+      }
+    }
+
     // Group aggregates by windowStart
     const groupedByWindow = new Map<string, any[]>();
     for (const agg of aggregates) {
@@ -115,6 +130,17 @@ export class TemperatureHumidityCalculator implements ReportCalculator {
         countHumidity++;
       }
 
+      let deviationTemp = null;
+      if (windowTempAvg !== null) {
+        if (windowTempAvg > targetMaxTemp) {
+          deviationTemp = windowTempAvg - targetMaxTemp;
+        } else if (windowTempAvg < targetMinTemp) {
+          deviationTemp = windowTempAvg - targetMinTemp;
+        } else {
+          deviationTemp = 0;
+        }
+      }
+
       intervalData.push({
         windowStart,
         windowEnd,
@@ -122,6 +148,7 @@ export class TemperatureHumidityCalculator implements ReportCalculator {
         temperatureMax: windowTempMax,
         temperatureMin: windowTempMin,
         humidityAvg: windowHumidityAvg,
+        deviationTemp,
       });
     }
 
@@ -135,6 +162,8 @@ export class TemperatureHumidityCalculator implements ReportCalculator {
         maxTemperature: maxTemp !== -Infinity ? maxTemp : null,
         minTemperature: minTemp !== Infinity ? minTemp : null,
         avgHumidity: countHumidity > 0 ? sumHumidity / countHumidity : null,
+        targetMinTemp: targetMinTemp,
+        targetMaxTemp: targetMaxTemp,
       },
       data: intervalData,
     };

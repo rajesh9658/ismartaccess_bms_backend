@@ -184,6 +184,7 @@ model Site {
   dgSessions   DgSession[]
   reports      Report[]
   tickets      Ticket[]
+  aqiDeviationRanges AqiDeviationRange[]
 
   @@index([sochiotLocationId])
   @@map("sites")
@@ -672,3 +673,17 @@ model TicketAttachment {
   @@index([ticketId])
   @@map("ticket_attachments")
 }
+
+model AqiDeviationRange {
+  id        Int      @id @default(autoincrement())
+  siteId    Int
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  minTemp   Float    @default(4.0)
+  maxTemp   Float    @default(6.0)
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([siteId, createdAt])
+  @@map("aqi_deviation_ranges")
+}
+
