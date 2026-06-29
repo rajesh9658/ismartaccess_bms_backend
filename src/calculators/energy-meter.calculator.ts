@@ -51,19 +51,38 @@ export class EnergyMeterCalculator implements ReportCalculator {
       /power factor/i.test(s.sochiotFieldName) ||
       ['3174', '3,174'].includes(s.sochiotFieldName || '');
 
-    const isEnergyField = (s: any) =>
-      /energy/i.test(s.displayName) ||
-      /kwh/i.test(s.displayName) ||
-      /energy/i.test(s.sochiotFieldName) ||
-      ['3151', '3,151', 'KWH'].includes(s.sochiotFieldName || '');
+    const normalizedSettingText = (s: any) =>
+      `${s.displayName || ''} ${s.sochiotFieldName || ''} ${s.unit || ''}`
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
 
-    const isKvahField = (s: any) =>
-      /kvah/i.test(s.displayName) ||
-      /kvah/i.test(s.sochiotFieldName) ||
-      ['3184', '3,184', 'KVAH'].includes(s.sochiotFieldName || '');
+    const isMaximumDemandField = (s: any) =>
+      /\b(max|maximum)\b.*\b(dmd|demand)\b/.test(normalizedSettingText(s));
+
+    const isKvahField = (s: any) => {
+      if (isMaximumDemandField(s)) return false;
+      const text = normalizedSettingText(s);
+      const unit = String(s.unit || '').trim().toUpperCase();
+      // Display-name semantics win when legacy settings contain an incorrect unit.
+      if (/\breactive energy\b/.test(text)) return false;
+      return /\bapparent energy\b/.test(text) || unit === 'KVAH' || /\bkvah\b/.test(text) ||
+        ['3184', '3,184', 'KVAH'].includes(s.sochiotFieldName || '');
+    };
+
+    const isEnergyField = (s: any) => {
+      if (isMaximumDemandField(s) || isKvahField(s)) return false;
+      const text = normalizedSettingText(s);
+      const unit = String(s.unit || '').trim().toUpperCase();
+      if (/\b(reactive|apparent) energy\b/.test(text) || unit === 'KVARH') return false;
+      return unit === 'KWH' || /\bactive energy\b/.test(text) ||
+        ['3151', '3,151', 'KWH'].includes(s.sochiotFieldName || '');
+    };
 
     const isDemandField = (s: any) =>
+      isMaximumDemandField(s) ||
       /demand/i.test(s.displayName) ||
+      /\bdmd\b/.test(normalizedSettingText(s)) ||
       /power/i.test(s.displayName) ||
       /load/i.test(s.displayName) ||
       ['ACTIVE_POWER', 'LOAD'].includes(s.sochiotFieldName || '');
@@ -135,9 +154,9 @@ export class EnergyMeterCalculator implements ReportCalculator {
     let absoluteVoltageMin = Infinity, absoluteVoltageMax = -Infinity;
     let sumCurrentAvg = 0, countCurrentAvg = 0;
     let sumPfAvg = 0, countPfAvg = 0;
-    
-    let prevEnergyClosing: number | null = null;
-    let prevKvahClosing: number | null = null;
+
+    let previousEnergyClosing: number | null = null;
+    let previousKvahClosing: number | null = null;
 
     const sortedTimeKeys = Array.from(groupedByWindow.keys()).sort();
 
@@ -175,13 +194,17 @@ export class EnergyMeterCalculator implements ReportCalculator {
 
       const pfVal = pfRecs[0]?.avgValue ?? null;
       const energyClosing = eRecs[0]?.lastValue ?? null;
-      let energyOpening = prevEnergyClosing !== null ? prevEnergyClosing : (eRecs[0]?.firstValue ?? null);
+      const energyOpening = energyClosing !== null
+        ? (previousEnergyClosing ?? eRecs[0]?.firstValue ?? null)
+        : null;
       
       const kvahClosing = kvahRecs[0]?.lastValue ?? null;
-      let kvahOpening = prevKvahClosing !== null ? prevKvahClosing : (kvahRecs[0]?.firstValue ?? null);
-      
-      if (energyClosing !== null) prevEnergyClosing = energyClosing;
-      if (kvahClosing !== null) prevKvahClosing = kvahClosing;
+      const kvahOpening = kvahClosing !== null
+        ? (previousKvahClosing ?? kvahRecs[0]?.firstValue ?? null)
+        : null;
+
+      if (energyClosing !== null) previousEnergyClosing = energyClosing;
+      if (kvahClosing !== null) previousKvahClosing = kvahClosing;
 
       const energyDelta = energyClosing !== null && energyOpening !== null ? (energyClosing < energyOpening ? energyClosing : energyClosing - energyOpening) : null;
       const kvahDelta = kvahClosing !== null && kvahOpening !== null ? (kvahClosing < kvahOpening ? kvahClosing : kvahClosing - kvahOpening) : null;
@@ -257,18 +280,11 @@ export class EnergyMeterCalculator implements ReportCalculator {
       });
     }
 
-    // Calculate Total Energy Consumed: Last energy reading - First energy reading
-    let totalEnergyConsumed = 0;
-    const energyAggregates = aggregates.filter((r) => energyKeys.includes(r.fieldKey));
-    if (energyAggregates.length > 0) {
-      const sortedEnergyAggs = [...energyAggregates].sort((a, b) => a.windowStart.getTime() - b.windowStart.getTime());
-      const firstReading = sortedEnergyAggs.find((r) => r.firstValue !== null)?.firstValue ?? null;
-      const lastReading = [...sortedEnergyAggs].reverse().find((r) => r.lastValue !== null)?.lastValue ?? null;
-
-      if (firstReading !== null && lastReading !== null) {
-        totalEnergyConsumed = Math.max(0, lastReading - firstReading);
-      }
-    }
+    // Sum each window's counter change; never add cumulative meter readings.
+    const totalEnergyConsumed = intervalData.reduce(
+      (total, item) => total + (item.energyDelta ?? 0),
+      0
+    );
 
     return {
       deviceId,
