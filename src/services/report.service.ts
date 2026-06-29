@@ -6,6 +6,8 @@ import { NotFoundError } from '../common/errors/HttpErrors';
 import logger from '../common/utils/logger';
 import * as XLSX from 'xlsx';
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
 export class ReportService {
   /**
    * Helper to retrieve report with Redis caching
@@ -19,7 +21,8 @@ export class ReportService {
   ): Promise<any> {
     const startStr = startDate.toISOString();
     const endStr = endDate.toISOString();
-    const cacheKey = redisKey('report', type, String(deviceId), startStr, endStr, interval);
+    // Version the cache when report calculation semantics change.
+    const cacheKey = redisKey('report', 'v4', type, String(deviceId), startStr, endStr, interval);
 
     try {
       // 1. Try to read from cache
@@ -43,7 +46,8 @@ export class ReportService {
     }
 
     const calculator = ReportCalculatorFactory.getCalculator(device.category);
-    const reportData = await calculator.generate(deviceId, startDate, endDate, interval);
+    const calculatedReport = await calculator.generate(deviceId, startDate, endDate, interval);
+    const reportData = this.convertReportDatesToIST(calculatedReport);
 
     try {
       // 3. Save to cache with 15 minutes TTL
@@ -85,20 +89,46 @@ export class ReportService {
 
   // ==================== CSV and Excel Export Utilities ====================
 
-  /**
-   * Helper to format Date as YYYY-MM-DD (uses UTC to respect database timezone values)
-   */
-  private formatDate(d: Date): string {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  /** Format an instant as ISO-8601 with the explicit IST offset. */
+  private toISTISOString(value: Date | string): string {
+    const date = value instanceof Date ? value : new Date(value);
+    const shifted = new Date(date.getTime() + IST_OFFSET_MS);
+    return shifted.toISOString().replace('Z', '+05:30');
+  }
+
+  /** Convert report boundary and row timestamps before caching/responding. */
+  private convertReportDatesToIST(reportData: any): any {
+    return {
+      ...reportData,
+      startDate: this.toISTISOString(reportData.startDate),
+      endDate: this.toISTISOString(reportData.endDate),
+      data: Array.isArray(reportData.data)
+        ? reportData.data.map((item: any) => ({
+            ...item,
+            windowStart: this.toISTISOString(item.windowStart),
+            windowEnd: this.toISTISOString(item.windowEnd),
+          }))
+        : reportData.data,
+    };
   }
 
   /**
-   * Helper to format time range as HH:mm - HH:mm (uses UTC to respect database timezone values)
+   * Helper to format an instant as its YYYY-MM-DD date in IST.
+   */
+  private formatDate(d: Date): string {
+    const ist = new Date(d.getTime() + IST_OFFSET_MS);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())}`;
+  }
+
+  /**
+   * Helper to format a time range as HH:mm - HH:mm in IST.
    */
   private formatTimeRange(start: Date, end: Date): string {
+    const startIST = new Date(start.getTime() + IST_OFFSET_MS);
+    const endIST = new Date(end.getTime() + IST_OFFSET_MS);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${pad(start.getUTCHours())}:${pad(start.getUTCMinutes())} - ${pad(end.getUTCHours())}:${pad(end.getUTCMinutes())}`;
+    return `${pad(startIST.getUTCHours())}:${pad(startIST.getUTCMinutes())} - ${pad(endIST.getUTCHours())}:${pad(endIST.getUTCMinutes())}`;
   }
 
   /**

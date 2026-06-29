@@ -3,6 +3,7 @@ import { SnapshotInterval } from '../generated/prisma/client';
 import { TelemetryAggregateRepository } from '../repositories/telemetry-aggregate.repository';
 import { MongoQueryService } from './mongo-query.service';
 import logger from '../common/utils/logger';
+import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
 
 export class AggregationService {
   private repository: TelemetryAggregateRepository;
@@ -139,6 +140,8 @@ export class AggregationService {
 
           // Push upserts for each device mapped to this setting field
           for (const mapping of activeMappings) {
+            const isCumulativeEnergy = isCumulativeEnergyField(fieldKey, mapping.setting);
+
             aggregatesToUpsert.push({
               siteId: mapping.siteId,
               deviceId: mapping.deviceId,
@@ -151,7 +154,7 @@ export class AggregationService {
               maxValue: max,
               firstValue: first,
               lastValue: last,
-              sumValue: ['KWH', 'ENERGY', 'POWER', 'TOTAL ENERGY', 'TOTAL_ENERGY'].includes(fieldKey.toUpperCase()) ? sum : null,
+              sumValue: isCumulativeEnergy ? calculateCumulativeDelta(values) : null,
               readingCount: count,
             });
           }

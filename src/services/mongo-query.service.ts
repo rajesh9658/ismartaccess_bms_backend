@@ -20,7 +20,7 @@ export class MongoQueryService {
       // Query MongoDB using module_id and createdAt
       const events = await DeviceEventModel.find({
         module_id: { $in: moduleIds },
-        createdAt: { $gte: startDate, $lte: endDate },
+        createdAt: { $gte: startDate, $lt: endDate },
       } as any)
         .sort({ createdAt: 1 })
         .lean();

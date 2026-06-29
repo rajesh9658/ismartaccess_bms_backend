@@ -108,8 +108,9 @@ export class TelemetryAggregateRepository {
         fieldKey: { in: fieldKeys },
         interval,
         windowStart: {
-          gte: toIST(startDate),
-          lte: toIST(endDate),
+          // TelemetrySnapshot timestamps are already stored in UTC.
+          gte: startDate,
+          lt: endDate,
         },
       },
       orderBy: {
@@ -141,4 +142,3 @@ export class TelemetryAggregateRepository {
     });
   }
 }
-

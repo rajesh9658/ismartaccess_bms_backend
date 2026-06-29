@@ -3,6 +3,7 @@ import { prisma } from '../config/prisma';
 import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
 import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import logger from '../common/utils/logger';
+import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
 
 /**
  * IST offset: UTC+5:30 = 5.5 hours in milliseconds
@@ -92,8 +93,10 @@ export async function getActiveDevicesWithGraphableFields() {
 /**
  * Compute time window for rollup based on interval
  */
-function getTimeWindow(interval: SnapshotInterval): { windowStart: Date; windowEnd: Date } {
-  const now = new Date();
+export function getTimeWindow(
+  interval: SnapshotInterval,
+  now: Date = new Date()
+): { windowStart: Date; windowEnd: Date } {
   // Convert to IST for boundary alignment
   const nowIST = toIST(now);
   let windowStartIST: Date;
@@ -101,28 +104,28 @@ function getTimeWindow(interval: SnapshotInterval): { windowStart: Date; windowE
 
   switch (interval) {
     case SnapshotInterval.MIN_15: {
-      // Round down to nearest 15 minutes in IST
+      // Roll up the previous completed 15-minute window.
       const minutes = nowIST.getUTCMinutes();
       const roundedMinutes = Math.floor(minutes / 15) * 15;
-      windowStartIST = new Date(nowIST);
-      windowStartIST.setUTCMinutes(roundedMinutes, 0, 0);
-      windowEndIST = new Date(windowStartIST.getTime() + 15 * 60 * 1000);
+      windowEndIST = new Date(nowIST);
+      windowEndIST.setUTCMinutes(roundedMinutes, 0, 0);
+      windowStartIST = new Date(windowEndIST.getTime() - 15 * 60 * 1000);
       break;
     }
 
     case SnapshotInterval.HOURLY: {
-      // Round down to nearest hour in IST
-      windowStartIST = new Date(nowIST);
-      windowStartIST.setUTCMinutes(0, 0, 0);
-      windowEndIST = new Date(windowStartIST.getTime() + 60 * 60 * 1000);
+      // Roll up the previous completed hour.
+      windowEndIST = new Date(nowIST);
+      windowEndIST.setUTCMinutes(0, 0, 0);
+      windowStartIST = new Date(windowEndIST.getTime() - 60 * 60 * 1000);
       break;
     }
 
     case SnapshotInterval.DAILY: {
-      // Round down to IST midnight (00:00 IST = 18:30 UTC previous day)
-      windowStartIST = new Date(nowIST);
-      windowStartIST.setUTCHours(0, 0, 0, 0);
-      windowEndIST = new Date(windowStartIST.getTime() + 24 * 60 * 60 * 1000);
+      // Roll up the previous completed IST day.
+      windowEndIST = new Date(nowIST);
+      windowEndIST.setUTCHours(0, 0, 0, 0);
+      windowStartIST = new Date(windowEndIST.getTime() - 24 * 60 * 60 * 1000);
       break;
     }
 
@@ -350,7 +353,14 @@ async function rollupDeviceField(
     const firstValue = sortedEntries[0]?.[1]?.value ?? null;
     const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
     
-    const delta = lastValue !== null && firstValue !== null ? lastValue - firstValue : null;
+    const isCumulativeEnergy = isCumulativeEnergyField(fieldKey, setting);
+    const cumulativeDelta = isCumulativeEnergy
+      ? calculateCumulativeDelta(numericValues)
+      : null;
+    const delta = isCumulativeEnergy
+      ? cumulativeDelta
+      : (lastValue !== null && firstValue !== null ? lastValue - firstValue : null);
+    const sumValue = isCumulativeEnergy ? cumulativeDelta : null;
     // 4. Compute alarm counts
     const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
       computeAlarmCounts(statusCounts);
@@ -372,7 +382,7 @@ async function rollupDeviceField(
         firstValue,
         lastValue,
         delta,
-        sumValue: ['KWH', 'ENERGY', 'POWER'].includes(fieldKey.toUpperCase()) ? sum : null,
+        sumValue,
         readingCount: count,
         alarmState: dominantAlarmState,
         alarmCount,
@@ -395,7 +405,7 @@ async function rollupDeviceField(
         firstValue,
         lastValue,
         delta,
-        sumValue: ['KWH', 'ENERGY', 'POWER'].includes(fieldKey.toUpperCase()) ? sum : null,
+        sumValue,
         readingCount: count,
         alarmState: dominantAlarmState,
         alarmCount,
@@ -492,7 +502,7 @@ export async function runTelemetryRollup(
     if (moduleIds.length > 0) {
       events = await DeviceEventModel.find({
         module_id: { $in: moduleIds },
-        createdAt: { $gte: windowStart, $lte: windowEnd },
+        createdAt: { $gte: windowStart, $lt: windowEnd },
       } as any).lean();
     }
 
