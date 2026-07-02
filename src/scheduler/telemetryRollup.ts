@@ -22,6 +22,29 @@ function toUTC(istDate: Date): Date {
   return new Date(istDate.getTime() - IST_OFFSET_MS);
 }
 
+/** 
+ * Safely parse a MongoDB timestamp that might be a local time string without timezone.
+ * Forces IST (+05:30) if no timezone is provided, preventing prod (UTC) servers from parsing it as UTC.
+ */
+function parseLocalTimestamp(val: any): Date {
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  if (typeof val === 'number') {
+    // Check if it's a Unix timestamp in seconds (heuristic: < year 3000 in ms)
+    if (val < 32503680000) return new Date(val * 1000);
+    return new Date(val);
+  }
+  
+  if (typeof val === 'string') {
+    if (!val.includes('Z') && !val.match(/[+-]\d{2}:?\d{2}$/)) {
+      const isoStr = val.replace(' ', 'T');
+      return new Date(isoStr + '+05:30');
+    }
+    return new Date(val);
+  }
+  return new Date();
+}
+
 /**
  * Telemetry Rollup Scheduler
  * 
@@ -227,8 +250,8 @@ function aggregateNumericValuesInMemory(
 
   // Sort events by timestamp (createdAt) to identify first and last values correctly
   const sortedEvents = [...moduleEvents].sort((a, b) => {
-    const tA = new Date(a.createdAt || a.created_at_timestamp || a.generated_at).getTime();
-    const tB = new Date(b.createdAt || b.created_at_timestamp || b.generated_at).getTime();
+    const tA = parseLocalTimestamp(a.createdAt || a.created_at_timestamp || a.generated_at).getTime();
+    const tB = parseLocalTimestamp(b.createdAt || b.created_at_timestamp || b.generated_at).getTime();
     return tA - tB;
   });
 
@@ -244,7 +267,7 @@ function aggregateNumericValuesInMemory(
       const numericValue = parseFloat(String(fieldValue));
       if (!isNaN(numericValue)) {
         numericValues.push(numericValue);
-        const timestamp = new Date(eventAny.createdAt || eventAny.created_at_timestamp || eventAny.generated_at);
+        const timestamp = parseLocalTimestamp(eventAny.createdAt || eventAny.created_at_timestamp || eventAny.generated_at);
         eventsByTimestamp.set(timestamp, {
           value: numericValue,
           status,

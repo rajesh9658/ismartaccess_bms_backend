@@ -158,14 +158,88 @@ router.get(
     catchAsync(DeviceController.getAuditLog)
 );
 
+/**
+ * GET /api/v1/sites/:siteId/recent_events
+ * Get recent events for all devices in a site
+ */
+router.get(
+    '/recent_events',
+    catchAsync(DeviceController.getRecentEvents)
+);
+
+// ==================== Rule Routes (NEW) ====================
+// These must come AFTER /:deviceId but BEFORE any wildcard routes
+
+/**
+ * GET /api/v1/sites/:siteId/devices/:deviceId/rules
+ * Get all rules for a device
+ */
+router.get(
+    '/:deviceId/rules',
+    catchAsync(DeviceController.getRules)
+);
+
+/**
+ * GET /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId
+ * Get a specific rule
+ */
+router.get(
+    '/:deviceId/rules/:ruleId',
+    catchAsync(DeviceController.getRule)
+);
+
+/**
+ * PUT /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId
+ * Update a rule (condition type, consequence type, etc.)
+ */
+router.put(
+    '/:deviceId/rules/:ruleId',
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.updateRule)
+);
+
+/**
+ * PATCH /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId/fields/:fieldName
+ * Update a single rule field (condition type, consequence type, etc.)
+ */
+router.patch(
+    '/:deviceId/rules/:ruleId/fields/:fieldName',
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.updateRuleField)
+);
+
+/**
+ * DELETE /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId
+ * Delete a rule (soft delete)
+ */
+router.delete(
+    '/:deviceId/rules/:ruleId',
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.deleteRule)
+);
+
+/**
+ * POST /api/v1/sites/:siteId/devices/:deviceId/rules/sync
+ * Sync rules from Sochiot
+ */
+router.post(
+    '/:deviceId/rules/sync',
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.syncRules)
+);
+
 export default router;
 
+// ============================================================
 // Cross-site devices route
+// ============================================================
 export const crossSiteDeviceRouter = Router();
 crossSiteDeviceRouter.use(authenticate);
 crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
 
+// ============================================================
 // Global resync route
+// ============================================================
 export const globalResyncRouter = Router();
 globalResyncRouter.use(authenticate);
 globalResyncRouter.post('/resync-event-stats', catchAsync(DeviceController.resyncEventStats));

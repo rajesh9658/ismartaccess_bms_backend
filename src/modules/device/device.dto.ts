@@ -5,6 +5,35 @@ import { DeviceCategory, FieldDataType } from '../../generated/prisma/client';
  * DTOs for Device module with new schema
  */
 
+
+
+// Rule Field Schema
+export const ruleFieldSchema = z.object({
+  fieldName: z.string(),
+  displayName: z.string(),
+  fieldGroup: z.enum(['CONDITION', 'COMPARISON', 'CONSEQUENCE', 'GENERAL']).optional(),
+  value: z.string().nullable().optional(),
+  dataType: z.string().default('TEXT_SHORT'),
+  supportedValues: z.array(z.string()).default([]),
+  displayOrder: z.number().int().default(0),
+  isRequired: z.boolean().default(true),
+  // For Sochiot sync
+  moduleFieldMappingId: z.number().int().optional(),
+  settingFieldId: z.number().int().optional(),
+  sochiotFieldName: z.string().optional(),
+});
+
+// Rule Schema
+export const ruleSchema = z.object({
+  name: z.string().min(1, 'Rule name is required'),
+  description: z.string().optional().nullable(),
+  ruleType: z.enum(['SCHEDULE', 'CONDITION', 'ALARM', 'AUTOMATION']).default('CONDITION'),
+  priority: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+  sochiotModuleId: z.number().int().optional(),
+  fields: z.array(ruleFieldSchema),
+});
+
 // Device Setting schema for template fields
 export const deviceSettingSchema = z.object({
   // Optional ID for updates (omit for new)
@@ -93,7 +122,13 @@ export const deviceTemplateSchema = z.object({
   // Settings
   template_settings: z.array(deviceSettingSchema),
   default_values: deviceDefaultValuesSchema.optional(),
+
+ // Rules (NEW)
+  rules: z.array(ruleSchema).optional(),
 });
+
+
+
 
 // Create Device request schema
 export const createDeviceSchema = z.object({
@@ -190,6 +225,33 @@ export function mapFieldDataType(dataType: string): FieldDataType {
   return typeMap[dataType] || 'STRING';
 }
 
+
+// Update Rule Request Schema
+export const updateRuleSchema = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional().nullable(),
+  ruleType: z.enum(['SCHEDULE', 'CONDITION', 'ALARM', 'AUTOMATION']).optional(),
+  priority: z.number().int().optional(),
+  isActive: z.boolean().optional(),
+  fields: z.array(z.object({
+    id: z.number().int().optional(),
+    fieldName: z.string(),
+    value: z.string().nullable().optional(),
+    displayName: z.string().optional(),
+    fieldGroup: z.string().optional(),
+    dataType: z.string().optional(),
+    supportedValues: z.array(z.string()).optional(),
+    displayOrder: z.number().int().optional(),
+  })),
+});
+
+// Update Device Rule Field Schema
+export const updateRuleFieldSchema = z.object({
+  fieldName: z.string(),
+  value: z.string().nullable(),
+});
+
+
 export type CreateDeviceInput = z.infer<typeof createDeviceSchema>;
 export type UpdateDeviceInput = z.infer<typeof updateDeviceSchema>;
 export type UpdateThresholdsInput = z.infer<typeof updateThresholdsSchema>;
@@ -207,3 +269,8 @@ export const resyncEventStatsSchema = z.object({
 
 export type ResyncEventStatsInput = z.infer<typeof resyncEventStatsSchema>;
 export type AuditLogQueryParams = z.infer<typeof auditLogQuerySchema>;
+
+export type RuleInput = z.infer<typeof ruleSchema>;
+export type RuleFieldInput = z.infer<typeof ruleFieldSchema>;
+export type UpdateRuleInput = z.infer<typeof updateRuleSchema>;
+export type UpdateRuleFieldInput = z.infer<typeof updateRuleFieldSchema>;

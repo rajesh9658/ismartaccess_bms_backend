@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
   output   = "../src/generated/prisma"
@@ -7,8 +6,6 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
-
-
 
 enum DeviceCategory {
   ENERGY_METER
@@ -32,6 +29,7 @@ enum DeviceCategory {
   FIRE_PANEL
   CONTROLLER
   SENSOR
+  AC
   OTHER
 }
 
@@ -152,8 +150,6 @@ enum displayName {
   CLOSE
 }
 
-
-
 enum deviceSyncStatus {
   SYNCING
   SYNCED
@@ -167,29 +163,29 @@ model Site {
   organizationId    Int //this will be same as the sochiot organizationid
   organizationType  String? //can be a company or a sass etc -optional
 
-  address   String?
-  city      String?
-  state     String?
-  contacts  Json?
+  address             String?
+  city                String?
+  state               String?
+  contacts            Json?
   feature_permissions Json?
-  pincode   String?
-  latitude  Float?
-  longitude Float?
-  timezone  String   @default("Asia/Kolkata")
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  pincode             String?
+  latitude            Float?
+  longitude           Float?
+  timezone            String   @default("Asia/Kolkata")
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
-  users        User[]
-  buildings    Building[]
-  areas        Area[]
-  energyGroups EnergyGroup[]
-  devices      Device[]
-  commands     DeviceCommand[]
-  actionLogs   ModuleActionLog[]
-  dgSessions   DgSession[]
-  reports      Report[]
-  tickets      Ticket[]
+  users              User[]
+  buildings          Building[]
+  areas              Area[]
+  energyGroups       EnergyGroup[]
+  devices            Device[]
+  commands           DeviceCommand[]
+  actionLogs         ModuleActionLog[]
+  dgSessions         DgSession[]
+  reports            Report[]
+  tickets            Ticket[]
   aqiDeviationRanges AqiDeviationRange[]
 
   @@index([sochiotLocationId])
@@ -197,33 +193,29 @@ model Site {
 }
 
 model User {
-  id                 Int      @id 
+  id                 Int       @id
   siteId             Int
-  site               Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  sochiotUserId      Int      @unique // User ID from Sochiot auth engine
+  site               Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  sochiotUserId      Int       @unique // User ID from Sochiot auth engine
   name               String
-  email              String   @unique
-  roleId             Int      // Role ID from Sochiot auth engine
-  roleName           String   // Role name from Sochiot auth engine
-  organizationId     Int      // Organization ID from Sochiot
-  organizationType   String?  // SAAS, COMPANY, CLIENT
-  userType           String   @default("SYSTEM") // Sochiot roleType: SYSTEM, ORGANIZATION, INSTALLATION
-  featurePermissions Json?    // BMS specific feature permissions
-  enabled            Boolean  @default(true)
+  email              String    @unique
+  roleId             Int // Role ID from Sochiot auth engine
+  roleName           String // Role name from Sochiot auth engine
+  organizationId     Int // Organization ID from Sochiot
+  organizationType   String? // SAAS, COMPANY, CLIENT
+  userType           String    @default("SYSTEM") // Sochiot roleType: SYSTEM, ORGANIZATION, INSTALLATION
+  featurePermissions Json? // BMS specific feature permissions
+  enabled            Boolean   @default(true)
   lastLoginAt        DateTime?
   deletedAt          DateTime?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
-
-
-
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@index([siteId])
   @@index([sochiotUserId])
   @@index([email])
   @@map("users")
 }
-
 
 model Building {
   id           Int      @id @default(autoincrement())
@@ -321,33 +313,32 @@ model Device {
   building   Building? @relation(fields: [buildingId], references: [id])
   floorNo    Int?
   // floor      Floor?    @relation(fields: [floorId], references: [id])
-  roomNo     Int?  @default(0)
-  
+  roomNo     Int?      @default(0)
 
   sochiotTemplateId Int?
   templateName      String?
   profileId         String
-  profile           DeviceProfile  @relation(fields: [profileId], references: [id])
+  profile           DeviceProfile    @relation(fields: [profileId], references: [id])
   energyGroupId     Int?
-  energyGroup       EnergyGroup?   @relation(fields: [energyGroupId], references: [id])
-  sochiotDeviceIds   Json?          
-  syncStatus        deviceSyncStatus @default(NOTSYNCED) 
+  energyGroup       EnergyGroup?     @relation(fields: [energyGroupId], references: [id])
+  sochiotDeviceIds  Json?
+  syncStatus        deviceSyncStatus @default(NOTSYNCED)
   synchedAt         DateTime?
   syncError         String?
 
-  sochiotMeta       Json? //in this section we will save all the moduleids and will update in the while we update the settings
-  name              String
-  description       String?
-  serialNumber      String?
-  category          DeviceCategory
-  displayOrder      Int            @default(0)
-  thresholdConfig   Json?
-  liveFields        Json?
-  isActive          Boolean        @default(true)
-  installedAt       DateTime?
-  lastSeenAt        DateTime?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  sochiotMeta     Json? //in this section we will save all the moduleids and will update in the while we update the settings
+  name            String
+  description     String?
+  serialNumber    String?
+  category        DeviceCategory
+  displayOrder    Int            @default(0)
+  thresholdConfig Json?
+  liveFields      Json?
+  isActive        Boolean        @default(true)
+  installedAt     DateTime?
+  lastSeenAt      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
   settings    DeviceSetting[]
   commands    DeviceCommand[]
@@ -355,6 +346,7 @@ model Device {
   dgSessions  DgSession[]
   reportItems ReportDevice[]
   tickets     Ticket[]
+  rules       DeviceRule[]
 
   @@index([siteId])
   @@index([areaId])
@@ -372,7 +364,7 @@ model DeviceSetting {
   // Device relation
   deviceId Int
   device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
-  
+
   // Module grouping
   moduleId   Int?
   moduleName String?
@@ -380,7 +372,7 @@ model DeviceSetting {
   // Sochiot mapping
   sochiotFieldId   Int?
   sochiotFieldName String
-  
+
   displayName String
   dataType    FieldDataType
 
@@ -398,9 +390,9 @@ model DeviceSetting {
   commandAlias String?
 
   lastsyncedat DateTime?
-  isReadable  Boolean @default(true)
-  isDisplayed Boolean @default(true)
-  graphable   Boolean @default(true)
+  isReadable   Boolean   @default(true)
+  isDisplayed  Boolean   @default(true)
+  graphable    Boolean   @default(true)
 
   displayOrder Int @default(0)
 
@@ -413,6 +405,119 @@ model DeviceSetting {
   @@index([deviceId])
   @@index([deviceId, isCommand])
   @@map("device_settings")
+}
+
+// ============================================================
+// RULE ENGINE TABLES
+// ============================================================
+
+model DeviceRule {
+  id       Int    @id @default(autoincrement())
+  deviceId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  // Rule identification
+  name        String // "RULE_1", "ON_RULE", "TEMP_ALARM"
+  description String?
+  ruleType    String // "SCHEDULE", "CONDITION", "ALARM", "AUTOMATION"
+
+  // Sochiot mapping (for sync)
+  sochiotModuleId   Int // The module ID from Sochiot (e.g., 4583)
+  sochiotTemplateId Int? // Template ID if applicable
+
+  // Rule status
+  isActive Boolean @default(true)
+  priority Int     @default(0) // Higher = higher priority
+
+  // Execution tracking
+  lastTriggeredAt DateTime?
+  triggerCount    Int       @default(0)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  fields         DeviceRuleField[]
+  deviceRuleLogs DeviceRuleLog[]
+
+  @@unique([deviceId, name])
+  @@index([deviceId])
+  @@index([deviceId, isActive])
+  @@index([sochiotModuleId])
+  @@map("device_rules")
+}
+
+model DeviceRuleField {
+  id     Int        @id @default(autoincrement())
+  ruleId Int
+  rule   DeviceRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  // Field identification
+  fieldName   String // "condition_type", "comparison_type", "condition_value"
+  displayName String // "Condition Type", "Comparison Type"
+  fieldGroup  String? // "CONDITION", "COMPARISON", "CONSEQUENCE" - for grouping
+
+  // Sochiot mapping
+  moduleFieldMappingId Int? // Sochiot's mapping ID (e.g., 28138)
+  settingFieldId       Int? // Sochiot's setting field ID (e.g., 1132)
+  sochiotFieldName     String? // Original Sochiot field name
+
+  // Current value
+  value          String? // Stored as string, parsed based on dataType
+  valueFormatted Json? // For complex types (arrays, objects)
+
+  // Field metadata
+  dataType        String // "TEXT_SHORT", "DATE_TIME", "SINGLE_SELECT_LIST", "MULTI_SELECT_LIST", "NUMERIC"
+  supportedValues Json? // ["MON", "TUE", "WED", ...] for select lists
+  defaultValue    String? // Default value from Sochiot
+
+  // Validation
+  isRequired Boolean @default(false)
+  minValue   Float? // For numeric fields
+  maxValue   Float? // For numeric fields
+
+  // Display
+  displayOrder Int     @default(0)
+  isReadable   Boolean @default(true)
+  isWritable   Boolean @default(true)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([ruleId, fieldName])
+  @@index([ruleId])
+  @@index([moduleFieldMappingId])
+  @@index([fieldName])
+  @@map("device_rule_fields")
+}
+
+// ============================================================
+// RULE EXECUTION LOGS (for tracking)
+// ============================================================
+
+model DeviceRuleLog {
+  id       Int        @id @default(autoincrement())
+  ruleId   Int
+  rule     DeviceRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  deviceId Int
+
+  // Execution details
+  status  String // "SUCCESS", "FAILED", "TRIGGERED"
+  message String?
+
+  // Context
+  triggeredBy String? // "SCHEDULE", "EVENT", "MANUAL"
+  fieldValues Json? // Snapshot of field values at trigger time
+
+  // Timestamps
+  executedAt DateTime @default(now())
+
+  @@index([ruleId])
+  @@index([deviceId])
+  @@index([executedAt])
+  @@map("device_rule_logs")
 }
 
 model TelemetrySnapshot {
@@ -451,7 +556,7 @@ model TelemetrySnapshot {
 model TelemetryAggregate {
   id Int @id @default(autoincrement())
 
-  siteId Int
+  siteId   Int
   deviceId Int
 
   fieldKey String
@@ -459,14 +564,14 @@ model TelemetryAggregate {
   interval SnapshotInterval
 
   windowStart DateTime
-  windowEnd DateTime
+  windowEnd   DateTime
 
   avgValue Float?
   minValue Float?
   maxValue Float?
 
   firstValue Float?
-  lastValue Float?
+  lastValue  Float?
 
   sumValue Float?
 
@@ -475,7 +580,6 @@ model TelemetryAggregate {
   createdAt DateTime @default(now())
 
   @@unique([deviceId, fieldKey, interval, windowStart])
-
   @@index([deviceId])
   @@index([windowStart])
   @@map("telemetry_aggregates")
@@ -486,16 +590,17 @@ model RawTelemetry {
   siteId    Int
   deviceId  Int
   moduleId  Int
-  data      Json     // Stores the raw telemetry data from MongoDB
+  data      Json // Stores the raw telemetry data from MongoDB
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  
+
   @@index([siteId])
   @@index([deviceId])
   @@index([moduleId])
   @@index([createdAt])
   @@map("raw_telemetry")
 }
+
 model DeviceCommand {
   id                Int           @id @default(autoincrement())
   siteId            Int
@@ -516,7 +621,7 @@ model DeviceCommand {
   ipAddress         String?
   userAgent         String?
   metadata          Json?
-  
+
   @@index([deviceId])
   @@index([siteId])
   @@index([deviceId, sentAt])
@@ -693,4 +798,3 @@ model AqiDeviationRange {
   @@index([siteId, createdAt])
   @@map("aqi_deviation_ranges")
 }
-

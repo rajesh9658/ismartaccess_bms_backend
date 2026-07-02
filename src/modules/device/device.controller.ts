@@ -9,7 +9,9 @@ import {
   deviceTemplateSchema,
   updateDeviceSettingsSchema,
   superAdminDeviceQuerySchema,
-  resyncEventStatsSchema
+  resyncEventStatsSchema,
+  updateRuleSchema,
+  updateRuleFieldSchema,
 } from './device.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -18,6 +20,7 @@ import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
 import { prisma } from '../../config/prisma';
+import { getDeviceDetails } from '../../common/utils/api-client';
 
 const deviceService = new DeviceService();
 const telemetryService = new TelemetryService();
@@ -305,21 +308,149 @@ export class DeviceController {
   });
 
   /**
- * GET /api/v1/sites/:siteId/recent_events
- * Get recent events for all devices in a site
- */
-
+   * GET /api/v1/sites/:siteId/recent_events
+   * Get recent events for all devices in a site
+   */
   static getRecentEvents = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const { page, pageSize } = parsePagination(req.query);
     
-    const { data, total } = await deviceService.getRecentEvents(
-      siteId,
-    );
+    const { data, total } = await deviceService.getRecentEvents(siteId);
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);
   });
 
+  // ============================================================
+  // RULE ENDPOINTS (NEW)
+  // ============================================================
 
+  /**
+   * GET /api/v1/sites/:siteId/devices/:deviceId/rules
+   * Get all rules for a device
+   */
+  static getRules = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+
+    // Verify device exists and belongs to site
+    await deviceService.findById(siteId, deviceId);
+
+    const rules = await deviceService.getDeviceRules(deviceId);
+    sendSuccess(res, rules);
+  });
+
+  /**
+   * GET /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId
+   * Get a specific rule
+   */
+  static getRule = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+    const ruleId = Number(req.params.ruleId);
+
+    await deviceService.findById(siteId, deviceId);
+    const rule = await deviceService.getDeviceRule(deviceId, ruleId);
+    sendSuccess(res, rule);
+  });
+
+  /**
+   * PUT /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId
+   * Update a rule (including condition type and consequence type)
+   */
+  static updateRule = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+    const ruleId = Number(req.params.ruleId);
+    const validated = updateRuleSchema.parse(req.body);
+
+    await deviceService.findById(siteId, deviceId);
+
+    const updatedRule = await deviceService.updateRule(
+      deviceId,
+      ruleId,
+      validated,
+      req.user?.id
+    );
+
+    sendSuccess(res, updatedRule);
+  });
+
+  /**
+   * PATCH /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId/fields/:fieldName
+   * Update a single rule field (condition type, consequence type, etc.)
+   */
+  static updateRuleField = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+    const ruleId = Number(req.params.ruleId);
+    const fieldName = req.params.fieldName as string;
+    const { value } = updateRuleFieldSchema.parse(req.body);
+
+    await deviceService.findById(siteId, deviceId);
+
+    const updatedField = await deviceService.updateRuleField(
+      deviceId,
+      ruleId,
+      fieldName,
+      value,
+      req.user?.id
+    );
+
+    sendSuccess(res, updatedField);
+  });
+
+  /**
+   * DELETE /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId
+   * Delete a rule (soft delete)
+   */
+  static deleteRule = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+    const ruleId = Number(req.params.ruleId);
+
+    await deviceService.findById(siteId, deviceId);
+
+    const result = await deviceService.deleteRule(deviceId, ruleId, req.user?.id);
+    sendSuccess(res, result);
+  });
+
+  /**
+   * POST /api/v1/sites/:siteId/devices/:deviceId/rules/sync
+   * Sync rules from Sochiot
+   */
+  static syncRules = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = Number(req.params.deviceId);
+
+    // Verify device exists
+    const device = await deviceService.findById(siteId, deviceId);
+
+    // Get first Sochiot device ID from the device
+    const sochiotDeviceIds = device.sochiotDeviceIds as number[];
+    if (!sochiotDeviceIds || sochiotDeviceIds.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: 'NO_SOCHIOT_DEVICE',
+        message: 'Device has no associated Sochiot device IDs'
+      });
+      return;
+    }
+
+    // Fetch from Sochiot
+    const sochiotDevice = await getDeviceDetails(sochiotDeviceIds[0]);
+
+    // Sync rules
+    const syncedRules = await deviceService.syncRulesFromSochiot(
+      deviceId,
+      sochiotDevice,
+      req.user?.id
+    );
+
+    sendSuccess(res, {
+      message: 'Rules synced successfully',
+      count: syncedRules.length,
+      rules: syncedRules,
+    });
+  });
 }
