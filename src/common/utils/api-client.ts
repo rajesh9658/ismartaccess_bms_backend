@@ -629,3 +629,25 @@ export function extractPrimarySiteId(user: BMSUser): number | null {
 
   return null;
 }
+
+
+/**
+ * 
+https://app.sochiot.com/api/config-engine/module/{moduleId}
+ */
+
+export async function getModuleById(moduleId: number): Promise<any> {
+  try {
+    const response = await apiRequest(
+      'GET',
+      `/api/config-engine/module/${moduleId}`,
+      null,
+      { useHardwareKey: true }
+    );
+    return response;
+  } catch (error) {
+    logger.error('Failed to get module from config engine', { moduleId, error });
+    throw error;
+  }
+ 
+}

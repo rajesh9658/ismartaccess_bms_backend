@@ -145,6 +145,12 @@ enum UserRoleType {
   VIEWER
 }
 
+enum displayName {
+  ON
+  OFF
+  OPEN
+  CLOSE
+}
 
 
 

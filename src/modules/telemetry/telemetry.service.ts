@@ -251,11 +251,15 @@ export class TelemetryService {
       fromDate.setTime(fromIST.getTime() - IST_OFFSET_MS);
     }
     
-    const toDate = to ? new Date(to) : now;
-    // Align toDate up to nearest 15 minutes boundary in IST
+    const requestedToDate = to ? new Date(to) : now;
+    // Never create aggregation windows beyond the current time, even when a
+    // future `to` value is supplied by the caller.
+    const toDate = new Date(Math.min(requestedToDate.getTime(), now.getTime()));
+    // Only aggregate completed 15-minute windows. Rounding up would give the
+    // current partial window a windowEnd in the future.
     {
       const toIST = new Date(toDate.getTime() + IST_OFFSET_MS);
-      toIST.setUTCMinutes(Math.ceil(toIST.getUTCMinutes() / 15) * 15, 0, 0);
+      toIST.setUTCMinutes(Math.floor(toIST.getUTCMinutes() / 15) * 15, 0, 0);
       toDate.setTime(toIST.getTime() - IST_OFFSET_MS);
     }
 
@@ -332,7 +336,7 @@ export class TelemetryService {
         hIST.setUTCMinutes(0, 0, 0);
         hourlyStart.setTime(hIST.getTime() - IST_OFFSET_MS);
       }
-      while (hourlyStart.getTime() < toDate.getTime()) {
+      while (hourlyStart.getTime() + 60 * 60 * 1000 <= toDate.getTime()) {
         const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
         await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId, deviceFieldPairs);
         hourlyStart = hourlyEnd;
@@ -345,7 +349,7 @@ export class TelemetryService {
         dIST.setUTCHours(0, 0, 0, 0);
         dailyStart.setTime(dIST.getTime() - IST_OFFSET_MS);
       }
-      while (dailyStart.getTime() < toDate.getTime()) {
+      while (dailyStart.getTime() + 24 * 60 * 60 * 1000 <= toDate.getTime()) {
         const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
         await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId, deviceFieldPairs);
         dailyStart = dailyEnd;
