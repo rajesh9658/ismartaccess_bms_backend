@@ -67,10 +67,10 @@ export class TemperatureHumidityCalculator implements ReportCalculator {
     let targetMinTemp = 4.0;
     let targetMaxTemp = 6.0;
     if (device) {
-      const range = await prisma.aqiDeviationRange.findFirst({
+      const range = device.siteId ? await prisma.aqiDeviationRange.findFirst({
         where: { siteId: device.siteId, createdAt: { lte: endDate } },
         orderBy: { createdAt: 'desc' }
-      });
+      }) : null;
       if (range) {
         targetMinTemp = range.minTemp;
         targetMaxTemp = range.maxTemp;

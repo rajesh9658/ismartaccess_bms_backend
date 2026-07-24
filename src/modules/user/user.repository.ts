@@ -1,61 +1,76 @@
 import { prisma } from '../../config/prisma';
-import { Prisma } from '../../generated/prisma/client';
+import { Prisma, UserRole, UserStatus, ScopeType, AccessLevel } from '../../generated/prisma/client';
 
 /**
- * User repository - data access layer
+ * User repository - data access layer for simplified User model
  */
 export class UserRepository {
   /**
    * Create a user in BMS database
    */
   async create(data: {
-    siteId: number;
-    sochiotUserId: number;
+    tenantId?: string;
+    sochiotUserId?: number;
     name: string;
     email: string;
-    roleId: number;
-    roleName: string;
-    organizationId: number;
-    organizationType?: string;
-    userType?: string;
-    featurePermissions?: any;
-    enabled?: boolean;
+    phone?: string;
+    employeeId?: string;
+    passwordHash?: string;
+    role: UserRole;
+    scopeType?: ScopeType;
+    scopeId?: string;
+    scopedRoles?: any;
+    access?: AccessLevel;
+    features?: any;
+    zoneLocations?: any;
+    preferredView?: string;
+    status?: UserStatus;
+    createdBy?: string;
   }) {
     return prisma.user.create({
       data: {
-        id: data.sochiotUserId, // Use Sochiot user ID as primary key
-        siteId: data.siteId,
-        sochiotUserId: data.sochiotUserId,
+        ...(data.tenantId && { tenantId: data.tenantId }),
+        ...(data.sochiotUserId && { sochiotUserId: data.sochiotUserId }),
         name: data.name,
         email: data.email,
-        roleId: data.roleId,
-        roleName: data.roleName,
-        organizationId: data.organizationId,
-        organizationType: data.organizationType,
-        userType: data.userType || 'SYSTEM',
-        featurePermissions: data.featurePermissions || {},
-        enabled: data.enabled !== undefined ? data.enabled : true,
+        phone: data.phone,
+        employeeId: data.employeeId,
+        passwordHash: data.passwordHash,
+        role: data.role,
+        scopeType: data.scopeType,
+        scopeId: data.scopeId,
+        scopedRoles: data.scopedRoles,
+        access: data.access || AccessLevel.BOTH,
+        features: data.features || {},
+        zoneLocations: data.zoneLocations || [],
+        preferredView: data.preferredView,
+        status: data.status || UserStatus.ACTIVE,
+        createdBy: data.createdBy,
       },
     });
   }
 
   /**
-   * Get all users for a site with pagination
+   * Get all users with pagination and filtering
    */
   async findAll(
-    siteId: number | undefined,
     skip: number,
     take: number,
     filters?: {
       search?: string;
-      roleId?: number;
-      enabled?: boolean;
+      role?: UserRole;
+      status?: UserStatus;
+      scopeType?: ScopeType;
+      scopeId?: string;
+      tenantId?: string;
     }
   ) {
     const where: Prisma.UserWhereInput = {
-      ...(siteId !== undefined && { siteId }),
-      ...(filters?.roleId && { roleId: filters.roleId }),
-      ...(filters?.enabled !== undefined && { enabled: filters.enabled }),
+      ...(filters?.tenantId && { tenantId: filters.tenantId }),
+      ...(filters?.role && { role: filters.role }),
+      ...(filters?.status && { status: filters.status }),
+      ...(filters?.scopeType && { scopeType: filters.scopeType }),
+      ...(filters?.scopeId && { scopeId: filters.scopeId }),
       ...(filters?.search && {
         OR: [
           { name: { contains: filters.search, mode: 'insensitive' } },
@@ -80,21 +95,10 @@ export class UserRepository {
   /**
    * Find user by ID
    */
-  async findById(userId: number, siteId?: number) {
-    const where: any = { id: userId };
-    if (siteId) where.siteId = siteId;
-
-    return prisma.user.findFirst({ where });
-  }
-
-  /**
-   * Find user by email
-   */
-  async findByEmail(email: string, siteId?: number) {
-    const where: any = { email };
-    if (siteId) where.siteId = siteId;
-
-    return prisma.user.findFirst({ where });
+  async findById(userId: string) {
+    return prisma.user.findUnique({
+      where: { id: userId },
+    });
   }
 
   /**
@@ -107,19 +111,33 @@ export class UserRepository {
   }
 
   /**
+   * Find user by email
+   */
+  async findByEmail(email: string) {
+    return prisma.user.findUnique({
+      where: { email },
+    });
+  }
+
+  /**
+   * Find users by scope
+   */
+  async findByScope(scopeType: ScopeType, scopeId: string) {
+    return prisma.user.findMany({
+      where: {
+        scopeType,
+        scopeId,
+        status: UserStatus.ACTIVE,
+      },
+    });
+  }
+
+  /**
    * Update user
    */
   async update(
-    userId: number,
-    data: {
-      name?: string;
-      email?: string;
-      roleId?: number;
-      roleName?: string;
-      enabled?: boolean;
-      featurePermissions?: any;
-      lastLoginAt?: Date;
-    }
+    userId: string,
+    data: Prisma.UserUpdateInput
   ) {
     return prisma.user.update({
       where: { id: userId },
@@ -128,59 +146,57 @@ export class UserRepository {
   }
 
   /**
-   * Delete user (soft delete by setting enabled false)
+   * Delete user (soft delete)
    */
-  async softDelete(userId: number, siteId?: number) {
-    const where: any = { id: userId };
-    if (siteId) where.siteId = siteId;
-
+  async softDelete(userId: string) {
     return prisma.user.update({
-      where,
-      data: { enabled: false },
+      where: { id: userId },
+      data: { status: UserStatus.INACTIVE, deletedAt: new Date() },
     });
   }
 
   /**
    * Hard delete user
    */
-  async hardDelete(userId: number, siteId?: number) {
-    const where: any = { id: userId };
-    if (siteId) where.siteId = siteId;
-
-    return prisma.user.delete({ where });
-  }
-
-  /**
-   * Check if user exists in BMS
-   */
-  async exists(userId: number): Promise<boolean> {
-    const user = await prisma.user.findUnique({
+  async hardDelete(userId: string) {
+    return prisma.user.delete({
       where: { id: userId },
-      select: { id: true },
     });
-    return !!user;
   }
 
   /**
-   * Get user's feature permissions
+   * Get users by role
    */
-  async getFeaturePermissions(userId: number): Promise<any> {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { featurePermissions: true },
-    });
-    return user?.featurePermissions || {};
-  }
-
-  /**
-   * Get all users with specific role
-   */
-  async findByRole(siteId: number, roleId: number) {
+  async findByRole(role: UserRole) {
     return prisma.user.findMany({
       where: {
-        siteId,
-        roleId,
-        enabled: true,
+        role,
+        status: UserStatus.ACTIVE,
+      },
+    });
+  }
+
+  /**
+   * Get users by tenant
+   */
+  async findByTenant(tenantId: string) {
+    return prisma.user.findMany({
+      where: {
+        tenantId,
+        status: UserStatus.ACTIVE,
+      },
+    });
+  }
+
+  /**
+   * Count users by scope
+   */
+  async countByScope(scopeType: ScopeType, scopeId: string): Promise<number> {
+    return prisma.user.count({
+      where: {
+        scopeType,
+        scopeId,
+        status: UserStatus.ACTIVE,
       },
     });
   }

@@ -92,10 +92,10 @@ export class TelemetryService {
     const devices = area.devices.map((device: {
       id: number; name: string; category: string;
       lastSeenAt: Date | null; liveFields: unknown;
-      profile: { fieldMappings: unknown };
+      profile: { fieldMappings: unknown } | null;
     }) => {
       const liveFields = device.liveFields as Record<string, any> || {};
-      const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+      const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
       
       const alarmCount = Object.values(liveFields).filter(
         (field: any) => field.alarmState !== 'NORMAL'
@@ -143,11 +143,11 @@ export class TelemetryService {
     const summary = devices.map((device: {
       id: number; name: string; category: string;
       lastSeenAt: Date | null; liveFields: unknown;
-      profile: { fieldMappings: unknown };
+      profile: { fieldMappings: unknown } | null;
       area: { id: number; name: string } | null;
     }) => {
       const liveFields = device.liveFields as Record<string, any> || {};
-      const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+      const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
       
       const alarmCount = Object.values(liveFields).filter(
         (field: any) => field.alarmState !== 'NORMAL'

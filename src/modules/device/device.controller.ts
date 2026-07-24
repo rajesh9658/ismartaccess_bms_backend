@@ -17,12 +17,15 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { BadRequestError } from '../../common/errors/HttpErrors';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
 import { prisma } from '../../config/prisma';
-import { getDeviceDetails } from '../../common/utils/api-client';
+import { getDeviceDetails, apiRequest } from '../../common/utils/api-client';
+import { SiteService } from '../site/site.service';
 
 const deviceService = new DeviceService();
+const siteService = new SiteService();
 const telemetryService = new TelemetryService();
 const rawTelemetryService = new RawTelemetryService();
 
@@ -91,6 +94,18 @@ export class DeviceController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
+    
+    // Check if user has access to this site
+    const token = req.token;
+    const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
+    const accessibleSites = await siteService.getAccessibleSites(meResponse);
+    
+    if (!accessibleSites.find((s: any) => s.id === siteId)) {
+      const { page, pageSize } = parsePagination(req.query);
+      sendSuccess(res, [], buildMeta(0, page, pageSize));
+      return;
+    }
+
     const { page, pageSize } = parsePagination(req.query);
     const filters = deviceQuerySchema.parse(req.query);
     
@@ -180,6 +195,9 @@ export class DeviceController {
       return;
     }
 
+    if (!device.siteId) {
+      throw new BadRequestError('Device does not have an associated siteId');
+    }
     const siteId = device.siteId;
     const from = startDate.toISOString();
     const to = endDate.toISOString();

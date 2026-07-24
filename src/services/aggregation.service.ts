@@ -58,7 +58,7 @@ export class AggregationService {
             }
             moduleIdToDeviceSettings.get(setting.moduleId)!.push({
               deviceId: device.id,
-              siteId: device.siteId,
+              siteId: device.siteId || 0,
               setting,
             });
           }

@@ -5,8 +5,9 @@ import { z } from 'zod';
  * All request bodies validated with Zod
  */
 
-// Create Site request schema
+// Create Site request schema (extended with multi-tenant support)
 export const createSiteSchema = z.object({
+  // Existing fields
   sochiotLocationId: z.number().int().positive('sochiotLocationId must be positive integer'),
   organizationId: z.number().int().positive('organizationId must be positive integer'),
   organizationType: z.string().min(1, 'organizationType is required').max(255).optional().nullable(),
@@ -32,12 +33,28 @@ export const createSiteSchema = z.object({
   ).optional().nullable(),
   timezone: z.string().default('Asia/Kolkata'),
   isActive: z.boolean().default(true),
+  
+  // NEW: Multi-tenant fields
+  tenantId: z.string().optional().nullable(),
+  zoneId: z.string().optional().nullable(),
+  areaId: z.string().optional().nullable(),
+  
+  // NEW: Auto-create tenant/zone/area if not provided
+  autoCreateHierarchy: z.boolean().default(false),
 });
 
 // Update Site request schema (all fields optional)
 export const updateSiteSchema = createSiteSchema.partial();
 
-// Type inference
+// Site query params with multi-tenant filtering
+export const siteQuerySchema = z.object({
+  tenantId: z.string().optional(),
+  zoneId: z.string().optional(),
+  areaId: z.string().optional(),
+  isActive: z.boolean().optional(),
+  search: z.string().optional(),
+});
+
 export type CreateSiteInput = z.infer<typeof createSiteSchema>;
 export type UpdateSiteInput = z.infer<typeof updateSiteSchema>;
-
+export type SiteQueryParams = z.infer<typeof siteQuerySchema>;

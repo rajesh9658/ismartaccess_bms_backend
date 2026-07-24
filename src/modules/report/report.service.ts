@@ -148,7 +148,7 @@ export class ReportService {
       
       if (!device) continue;
       
-      const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+      const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
       const fields = [];
       
       for (const [fieldKey, fieldDef] of Object.entries(fieldMappings)) {

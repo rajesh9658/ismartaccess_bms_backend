@@ -467,6 +467,10 @@ model DeviceRuleField {
   value          String? // Stored as string, parsed based on dataType
   valueFormatted Json? // For complex types (arrays, objects)
 
+  //last value for the future changes 
+  lastValue          String? // Stored as string, parsed based on dataType
+  lastValueFormatted Json? // For complex types (arrays, objects)
+
   // Field metadata
   dataType        String // "TEXT_SHORT", "DATE_TIME", "SINGLE_SELECT_LIST", "MULTI_SELECT_LIST", "NUMERIC"
   supportedValues Json? // ["MON", "TUE", "WED", ...] for select lists

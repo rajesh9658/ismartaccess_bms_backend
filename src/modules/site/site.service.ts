@@ -1,6 +1,16 @@
 import { SiteRepository } from './site.repository';
-import { CreateSiteInput, UpdateSiteInput } from './site.dto';
+import { CreateSiteInput, UpdateSiteInput, SiteQueryParams } from './site.dto';
 import { ConflictError, NotFoundError } from '../../common/errors/HttpErrors';
+import { TenantService } from '../tenant/tenant.service';
+import { ZoneService } from '../zone/zone.service';
+import { TenantAreaService } from '../tenant-area/tenant-area.service';
+import { prisma } from '../../config/prisma';
+import { redis, redisKey } from '../../config/redis';
+import logger from '../../common/utils/logger';
+
+const tenantService = new TenantService();
+const zoneService = new ZoneService();
+const areaService = new TenantAreaService();
 
 /**
  * Site service - business logic layer
@@ -13,10 +23,61 @@ export class SiteService {
   }
 
   /**
-   * Create a new site
-   * @throws ConflictError if sochiotLocationId already exists
+   * Get accessible sites from the /me response
    */
-  async create(data: CreateSiteInput) {
+  async getAccessibleSites(meResponse: any) {
+    const locations = this.parseAccessibleLocations(meResponse);
+    const locationIds = locations.map(l => l.locationId);
+    
+    if (locationIds.length === 0) {
+      return [];
+    }
+    
+    return this.repository.findBySochiotLocationIds(locationIds);
+  }
+
+  /**
+   * Parse /me response to collect all locations
+   */
+  parseAccessibleLocations(meResponse: any) {
+    const locations: any[] = [];
+
+    function traverse(node: any) {
+      if (!node) return;
+      
+      if (Array.isArray(node.companyList)) node.companyList.forEach(traverse);
+      if (Array.isArray(node.clientList)) node.clientList.forEach(traverse);
+      if (Array.isArray(node.consumers)) node.consumers.forEach(traverse);
+      if (Array.isArray(node.zoneVOS)) node.zoneVOS.forEach(traverse);
+      if (Array.isArray(node.zoneList)) node.zoneList.forEach(traverse);
+      if (Array.isArray(node.subZones)) node.subZones.forEach(traverse);
+      if (Array.isArray(node.locationList)) node.locationList.forEach(traverse);
+      
+      if (Array.isArray(node.locations)) {
+        node.locations.forEach((loc: any) => {
+          locations.push({
+            locationId: loc.id,
+            name: loc.name,
+            organizationId: meResponse?.organizationId,
+            organizationType: meResponse?.organizationType,
+            address: loc.address,
+            city: loc.city,
+            state: loc.state
+          });
+        });
+      }
+    }
+
+    if (meResponse?.userZoneLocationVO) {
+      traverse(meResponse.userZoneLocationVO);
+    }
+    return locations;
+  }
+
+  /**
+   * Create a new site with multi-tenant support
+   */
+  async create(data: CreateSiteInput, userId?: string) {
     // Check for duplicate sochiotLocationId
     const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
     if (existing) {
@@ -26,40 +87,122 @@ export class SiteService {
       );
     }
 
-    return this.repository.create(data);
+    // Handle multi-tenant hierarchy
+    let tenantId = data.tenantId;
+    let zoneId = data.zoneId;
+    let areaId = data.areaId;
+
+    if (data.autoCreateHierarchy) {
+      // Auto-create tenant if not provided
+      if (!tenantId) {
+        const tenant = await tenantService.create({
+          name: `${data.name} Tenant`,
+          email: `tenant-${data.sochiotLocationId}@bms.local`,
+          sochiotOrgId: data.organizationId,
+          subscription: 'BASIC',
+          subscriptionPeriod: 'MONTHLY',
+          status: 'ACTIVE',
+        }, userId);
+        tenantId = tenant.id;
+      }
+
+      // Auto-create zone if not provided
+      if (!zoneId && tenantId) {
+        const zone = await zoneService.create(tenantId, {
+          name: `Zone - ${data.name}`,
+          region: data.city || 'Default',
+          timezone: data.timezone || 'Asia/Kolkata',
+          status: 'ACTIVE',
+        }, userId);
+        zoneId = zone.id;
+      }
+
+      // Auto-create area if not provided
+      if (!areaId && zoneId) {
+        const area = await areaService.create(tenantId!, zoneId, {
+          name: `Area - ${data.name}`,
+          dashboardTemplate: 'DEFAULT',
+          status: 'ACTIVE',
+        }, userId);
+        areaId = area.id;
+      }
+    } else {
+      // Validate tenant/zone/area if provided
+      if (tenantId) {
+        await tenantService.findById(tenantId);
+      }
+      if (zoneId) {
+        await zoneService.findById(zoneId);
+      }
+      if (areaId) {
+        await areaService.findById(areaId);
+      }
+    }
+
+    // Create site with hierarchy
+    const site = await this.repository.create({
+      ...data,
+      tenantId,
+      zoneId,
+      areaId,
+    });
+
+    // Invalidate cache
+    if (site.id) {
+      await this.invalidateCache(site.id);
+    }
+
+    logger.info(`Site created: ${site.name} (${site.id})`, {
+      sochiotLocationId: data.sochiotLocationId,
+      tenantId,
+      zoneId,
+      areaId,
+      userId,
+    });
+
+    return site;
   }
 
   /**
    * Get all sites with pagination
    */
-  async findAll(page: number, pageSize: number, isActive?: boolean) {
+  async findAll(page: number, pageSize: number, filters?: SiteQueryParams) {
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(skip, pageSize, isActive);
+    return this.repository.findAll(skip, pageSize, filters);
   }
 
   /**
-   * Get site by ID
-   * @throws NotFoundError if site not found
+   * Get site by ID with cache
    */
   async findById(id: number) {
+    // Check cache
+    const cacheKey = redisKey('site', String(id));
+    const cached = await redis.get(cacheKey);
+    
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
     const site = await this.repository.findById(id);
     if (!site) {
       throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
     }
+
+    // Cache for 5 minutes
+    await redis.set(cacheKey, JSON.stringify(site), 'EX', 300);
+
     return site;
   }
 
   /**
    * Update site by ID
-   * @throws NotFoundError if site not found
-   * @throws ConflictError if updating to duplicate sochiotLocationId
    */
-  async update(id: number, data: UpdateSiteInput) {
+  async update(id: number, data: UpdateSiteInput, userId?: string) {
     // Verify site exists
-    await this.findById(id);
+    const site = await this.findById(id);
 
     // If updating sochiotLocationId, check for duplicate
-    if (data.sochiotLocationId !== undefined) {
+    if (data.sochiotLocationId !== undefined && data.sochiotLocationId !== site.sochiotLocationId) {
       const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
       if (existing && existing.id !== id) {
         throw new ConflictError(
@@ -69,34 +212,107 @@ export class SiteService {
       }
     }
 
-    return this.repository.update(id, data);
+    // Validate hierarchy if updating
+    if (data.tenantId) {
+      await tenantService.findById(data.tenantId);
+    }
+    if (data.zoneId) {
+      await zoneService.findById(data.zoneId);
+    }
+    if (data.areaId) {
+      await areaService.findById(data.areaId);
+    }
+
+    const updated = await this.repository.update(id, data);
+
+    // Invalidate cache
+    await this.invalidateCache(id);
+
+    logger.info(`Site updated: ${updated.name} (${updated.id})`, {
+      userId,
+      changes: Object.keys(data),
+    });
+
+    return updated;
   }
 
   /**
-   * Soft delete site (set isActive false)
-   * @throws NotFoundError if site not found
+   * Delete site (soft delete)
    */
-  async delete(id: number) {
-    await this.findById(id);
-    return this.repository.softDelete(id);
+  async delete(id: number, userId?: string) {
+    const site = await this.findById(id);
+
+    // Check if site has active devices
+    const devices = await prisma.device.count({
+      where: { siteId: id, isActive: true },
+    });
+
+    if (devices > 0) {
+      // Soft delete all devices first
+      await prisma.device.updateMany({
+        where: { siteId: id, isActive: true },
+        data: { isActive: false },
+      });
+    }
+
+    const deleted = await this.repository.softDelete(id);
+
+    // Invalidate cache
+    await this.invalidateCache(id);
+
+    logger.info(`Site deleted: ${site.name} (${site.id})`, { userId });
+
+    return deleted;
   }
 
   /**
    * Get complete site hierarchy
-   * @throws NotFoundError if site not found
    */
   async getHierarchy(id: number) {
-    const site = await this.findById(id);
-    if (!site) {
-      throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
-    }
-    
+    await this.findById(id);
     const hierarchy = await this.repository.getHierarchy(id);
     if (!hierarchy) {
       throw new NotFoundError(`Site ${id} exists but hierarchy could not be built`, 'HIERARCHY_ERROR');
     }
-    
     return hierarchy;
   }
-}
 
+  /**
+   * Get sites by tenant
+   */
+  async findByTenant(tenantId: string) {
+    await tenantService.findById(tenantId);
+    return this.repository.findByTenant(tenantId);
+  }
+
+  /**
+   * Get sites by zone
+   */
+  async findByZone(zoneId: string) {
+    await zoneService.findById(zoneId);
+    return this.repository.findByZone(zoneId);
+  }
+
+  /**
+   * Get sites by area
+   */
+  async findByArea(areaId: string) {
+    await areaService.findById(areaId);
+    return this.repository.findByArea(areaId);
+  }
+
+  /**
+   * Get site stats
+   */
+  async getStats(id: number) {
+    await this.findById(id);
+    return this.repository.getStats(id);
+  }
+
+  /**
+   * Invalidate site cache
+   */
+  private async invalidateCache(siteId: number) {
+    await redis.del(redisKey('site', String(siteId)));
+  }
+}

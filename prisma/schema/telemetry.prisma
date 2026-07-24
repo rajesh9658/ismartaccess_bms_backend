@@ -1,0 +1,107 @@
+model TelemetrySnapshot {
+  id               String           @id @default(cuid())
+  siteId           String
+  sochiotDeviceId  Int
+  deviceId         String
+  fieldKey         String
+  interval         SnapshotInterval
+  windowStart      DateTime
+  windowEnd        DateTime
+  avgValue         Float?
+  minValue         Float?
+  maxValue         Float?
+  firstValue       Float?
+  lastValue        Float?
+  delta            Float?
+  sumValue         Float?
+  readingCount     Int              @default(0)
+  alarmState       AlarmState       @default(NORMAL)
+  alarmCount       Int              @default(0)
+  normalCount      Int              @default(0)
+  maintenanceCount Int              @default(0)
+  sensorFaultCount Int              @default(0)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([sochiotDeviceId, fieldKey, interval, windowStart])
+  @@index([siteId, interval, windowStart])
+  @@index([sochiotDeviceId, interval, windowStart])
+  @@index([deviceId, interval, windowStart])
+  @@index([deviceId, fieldKey, interval, windowStart])
+  @@map("telemetry_snapshots")
+}
+
+model TelemetryAggregate {
+  id Int @id @default(autoincrement())
+
+  siteId   Int
+  deviceId Int
+
+  fieldKey String
+
+  interval SnapshotInterval
+
+  windowStart DateTime
+  windowEnd   DateTime
+
+  avgValue Float?
+  minValue Float?
+  maxValue Float?
+
+  firstValue Float?
+  lastValue  Float?
+
+  sumValue Float?
+
+  readingCount Int
+
+  createdAt DateTime @default(now())
+
+  @@unique([deviceId, fieldKey, interval, windowStart])
+  @@index([deviceId])
+  @@index([windowStart])
+  @@map("telemetry_aggregates")
+}
+
+model RawTelemetry {
+  id        Int      @id @default(autoincrement())
+  siteId    Int
+  deviceId  Int
+  moduleId  Int
+  data      Json // Stores the raw telemetry data from MongoDB
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+  @@index([deviceId])
+  @@index([moduleId])
+  @@index([createdAt])
+  @@map("raw_telemetry")
+}
+
+model DgSession {
+  id                 Int       @id @default(autoincrement())
+  siteId             Int
+  site               Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  deviceId           Int
+  device             Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  startedAt          DateTime
+  stoppedAt          DateTime?
+  runtimeMinutes     Int?
+  generatedUnits     Float?
+  fuelConsumedLitres Float?
+  dieselRatePerLitre Float?
+  totalCost          Float?
+  costPerUnit        Float?
+  avgLoadKw          Float?
+  peakLoadKw         Float?
+  startedByUserId    String?
+  stoppedByUserId    String?
+  notes              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([deviceId])
+  @@index([siteId, startedAt])
+  @@map("dg_sessions")
+}

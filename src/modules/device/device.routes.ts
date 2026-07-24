@@ -241,5 +241,4 @@ crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
 // Global resync route
 // ============================================================
 export const globalResyncRouter = Router();
-globalResyncRouter.use(authenticate);
-globalResyncRouter.post('/resync-event-stats', catchAsync(DeviceController.resyncEventStats));
+globalResyncRouter.post('/resync-event-stats', authenticate, catchAsync(DeviceController.resyncEventStats));

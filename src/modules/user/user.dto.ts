@@ -1,16 +1,16 @@
 import { z } from 'zod';
+import { UserRole, UserStatus, ScopeType, AccessLevel } from '../../generated/prisma/client';
 
 /**
- * User DTOs for BMS user management with Sochiot integration
+ * User DTOs for BMS user management with multi-tenant scoping
  */
 
-// Zone location schema for Sochiot user creation
 // Valid Sochiot roleType values for the /api/auth-engine/user/{roleType} endpoint
 export const VALID_ROLE_TYPES = ['SYSTEM', 'ORGANIZATION', 'INSTALLATION'] as const;
 export type RoleType = typeof VALID_ROLE_TYPES[number];
 
 export const zoneLocationSchema = z.object({
-  zoneNodeType: z.enum(['ROOT', 'CLIENT', 'COMPANY', 'CONSUMER', 'ZONE', 'LOCATION']),
+  zoneNodeType: z.enum(['ROOT', 'CLIENT', 'COMPANY', 'CONSUMER', 'ZONE', 'LOCATION', 'SITE', 'ASSET', 'BUILDING', 'FLOOR', 'ROOM']),
   zoneNodeId: z.union([z.string(), z.number()]).transform(val => String(val)),
 });
 
@@ -18,33 +18,46 @@ export const zoneLocationSchema = z.object({
 export const createUserSchema = z.object({
   name: z.string().min(1).max(255),
   email: z.string().email(),
+  phone: z.string().optional().nullable(),
+  employeeId: z.string().optional().nullable(),
+  
+  // Role & Scoping
+  role: z.nativeEnum(UserRole).default(UserRole.VIEWER),
+  scopeType: z.nativeEnum(ScopeType).optional(),
+  scopeId: z.string().optional(),
+  scopedRoles: z.record(z.string(), z.string()).optional(),
+  
+  // Access & Features
+  access: z.nativeEnum(AccessLevel).default(AccessLevel.BOTH),
+  features: z.record(z.string(), z.boolean()).optional().default({}),
+  preferredView: z.string().optional(),
+  
+  // Status
+  status: z.nativeEnum(UserStatus).default(UserStatus.ACTIVE),
+  
+  // Sochiot integration
   roleId: z.number().int().positive('Role ID is required'),
-  enabled: z.boolean().default(true),
-  siteId: z.number().int().positive().optional(),
-  // Dynamic roleType - determines which Sochiot endpoint to call: /api/auth-engine/user/{roleType}
   user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM'),
   zoneLocations: z.array(zoneLocationSchema).optional().default([]),
-  featurePermissions: z.record(z.string(), z.boolean()).optional().default({}),
+  
+  // BMS specific
+  siteId: z.number().int().positive().optional(),
+  tenantId: z.string().optional(),
 });
 
 // Update user schema
-export const updateUserSchema = z.object({
-  name: z.string().min(1).max(255).optional(),
-  email: z.string().email().optional(),
-  roleId: z.number().int().positive().optional(),
-  siteId: z.number().int().positive().optional(),
-  enabled: z.boolean().optional(),
-  // Dynamic roleType - determines which Sochiot endpoint to call
-  user_type: z.enum(VALID_ROLE_TYPES).optional(),
-  zoneLocations: z.array(zoneLocationSchema).optional(),
-  featurePermissions: z.record(z.string(), z.boolean()).optional(),
-});
+export const updateUserSchema = createUserSchema.partial();
 
 // User query params
 export const userQuerySchema = z.object({
   search: z.string().optional(),
+  role: z.nativeEnum(UserRole).optional(),
   roleId: z.number().int().optional(),
   siteId: z.number().int().optional(),
+  tenantId: z.string().optional(),
+  scopeType: z.nativeEnum(ScopeType).optional(),
+  scopeId: z.string().optional(),
+  status: z.nativeEnum(UserStatus).optional(),
   enabled: z.boolean().optional(),
   page: z.string().optional(),
   pageSize: z.string().optional(),

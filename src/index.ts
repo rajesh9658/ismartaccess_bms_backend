@@ -1,9 +1,9 @@
 import { env } from './config/env';
 import { prisma } from './config/prisma';
-import { connectMongo } from './config/mongo';
+import { connectMongo, disconnectMongo } from './config/mongo';
 import { redis } from './config/redis';
 import { connectRabbitMQ, closeRabbitMQ } from './config/rabbitmq';
-import { startScheduler } from './scheduler';
+import { startScheduler, stopScheduler } from './scheduler';
 import logger from './common/utils/logger';
 import { createApp } from './app';
 import http from 'http';
@@ -87,12 +87,22 @@ async function bootstrap() {
       }, 30000);
 
       try {
-        server.close(() => {
-          logger.info('HTTP server closed');
+        // Stop background cron jobs
+        stopScheduler();
+
+        // Wait for existing HTTP requests to finish
+        await new Promise<void>((resolve, reject) => {
+          server.close((err) => {
+            if (err) return reject(err);
+            logger.info('HTTP server closed');
+            resolve();
+          });
         });
 
+        // Close downstream connections
         await closeRabbitMQ();
         await prisma.$disconnect();
+        await disconnectMongo();
         await redis.quit();
 
         clearTimeout(timeout);

@@ -100,7 +100,7 @@ export async function getActiveDevicesWithGraphableFields() {
         for (const sochiotDeviceId of sochiotDeviceIds) {
           deviceFieldPairs.push({
             deviceId: device.id,
-            siteId: device.siteId,
+            siteId: device.siteId || 0,
             sochiotDeviceId: sochiotDeviceId,
             fieldKey: setting.sochiotFieldName,
             fieldDef: setting,

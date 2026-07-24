@@ -188,7 +188,7 @@ export async function apiRequest<T = any>(
     if (axios.isAxiosError(error)) {
       logger.error(`API Gateway request failed: ${method} ${path}`, {
         status: error.response?.status,
-        message: error.response?.data?.message || error.message,
+        errorDetails: error.response?.data?.message || error.response?.data || error.message,
       });
       
       if (error.response?.status === 401) {
@@ -271,10 +271,10 @@ export async function getUserMeDetails(token: string): Promise<BMSUser | null> {
       logger.error('Failed to get user details from auth engine (Axios Error)', { 
         status: error.response?.status,
         data: error.response?.data,
-        message: error.message
+        errorDetails: error.message
       });
     } else {
-      logger.error('Failed to get user details from auth engine (Unknown Error)', { message: error.message || String(error) });
+      logger.error('Failed to get user details from auth engine (Unknown Error)', { errorDetails: error?.message || String(error) });
     }
     return null;
   }

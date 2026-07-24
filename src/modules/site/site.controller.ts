@@ -1,9 +1,11 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { SiteService } from './site.service';
-import { createSiteSchema, updateSiteSchema } from './site.dto';
+import { createSiteSchema, updateSiteSchema, siteQuerySchema } from './site.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
+import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { apiRequest } from '../../common/utils/api-client';
 
 const siteService = new SiteService();
 
@@ -15,23 +17,40 @@ export class SiteController {
    * POST /api/v1/sites
    * Create a new site
    */
-  static create = catchAsync(async (req: Request, res: Response) => {
+  static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const validated = createSiteSchema.parse(req.body);
-    const site = await siteService.create(validated);
+    const site = await siteService.create(validated, req.user?.id);
     sendSuccess(res, site);
   });
 
   /**
    * GET /api/v1/sites
-   * Get all sites with pagination
+   * Get all sites accessible to the logged-in user
    */
-  static getAll = catchAsync(async (req: Request, res: Response) => {
+  static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const token = req.token;
+    
+    // Call /me
+    const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
+
+    // Call getAccessibleSites()
+    const sites = await siteService.getAccessibleSites(meResponse);
+
     const { page, pageSize } = parsePagination(req.query);
-    const { isActive } = req.query;
+    const meta = buildMeta(sites.length, page, pageSize);
+
+    sendSuccess(res, sites, meta);
+  });
+
+  /**
+   * GET /api/v1/sites/filter
+   * Get sites with multi-tenant filtering
+   */
+  static getFiltered = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const { page, pageSize } = parsePagination(req.query);
+    const filters = siteQuerySchema.parse(req.query);
     
-    const isActiveBool = isActive === 'true' ? true : isActive === 'false' ? false : undefined;
-    
-    const { data, total } = await siteService.findAll(page, pageSize, isActiveBool);
+    const { data, total } = await siteService.findAll(page, pageSize, filters);
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);
@@ -41,7 +60,7 @@ export class SiteController {
    * GET /api/v1/sites/:siteId
    * Get site by ID
    */
-  static getOne = catchAsync(async (req: Request, res: Response) => {
+  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const site = await siteService.findById(siteId);
     sendSuccess(res, site);
@@ -51,10 +70,10 @@ export class SiteController {
    * PATCH /api/v1/sites/:siteId
    * Update site
    */
-  static update = catchAsync(async (req: Request, res: Response) => {
+  static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const validated = updateSiteSchema.parse(req.body);
-    const site = await siteService.update(siteId, validated);
+    const site = await siteService.update(siteId, validated, req.user?.id);
     sendSuccess(res, site);
   });
 
@@ -62,9 +81,9 @@ export class SiteController {
    * DELETE /api/v1/sites/:siteId
    * Delete site (soft delete)
    */
-  static delete = catchAsync(async (req: Request, res: Response) => {
+  static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
-    const site = await siteService.delete(siteId);
+    const site = await siteService.delete(siteId, req.user?.id);
     sendSuccess(res, site);
   });
 
@@ -72,11 +91,49 @@ export class SiteController {
    * GET /api/v1/sites/:siteId/hierarchy
    * Get complete site hierarchy with buildings, areas, and devices
    */
-  static getHierarchy = catchAsync(async (req: Request, res: Response) => {
+  static getHierarchy = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const hierarchy = await siteService.getHierarchy(siteId);
     sendSuccess(res, hierarchy);
   });
+
+  /**
+   * GET /api/v1/sites/:siteId/stats
+   * Get site statistics
+   */
+  static getStats = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const stats = await siteService.getStats(siteId);
+    sendSuccess(res, stats);
+  });
+
+  /**
+   * GET /api/v1/tenants/:tenantId/sites
+   * Get sites by tenant
+   */
+  static getByTenant = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const tenantId = req.params.tenantId as string;
+    const sites = await siteService.findByTenant(tenantId);
+    sendSuccess(res, sites);
+  });
+
+  /**
+   * GET /api/v1/zones/:zoneId/sites
+   * Get sites by zone
+   */
+  static getByZone = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const zoneId = req.params.zoneId as string;
+    const sites = await siteService.findByZone(zoneId);
+    sendSuccess(res, sites);
+  });
+
+  /**
+   * GET /api/v1/areas/:areaId/sites
+   * Get sites by area
+   */
+  static getByArea = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const areaId = req.params.areaId as string;
+    const sites = await siteService.findByArea(areaId);
+    sendSuccess(res, sites);
+  });
 }
-
-

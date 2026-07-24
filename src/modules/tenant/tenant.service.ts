@@ -1,0 +1,270 @@
+import { TenantRepository } from './tenant.repository';
+import { CreateTenantInput, UpdateTenantInput } from './tenant.dto';
+import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
+import { prisma } from '../../config/prisma';
+import { redis, redisKey } from '../../config/redis';
+import logger from '../../common/utils/logger';
+
+export class TenantService {
+  private repository: TenantRepository;
+
+  constructor() {
+    this.repository = new TenantRepository();
+  }
+
+  /**
+   * Create a new tenant with default zone and area
+   */
+  async create(data: CreateTenantInput, userId?: string) {
+    // Check if tenant with same Sochiot org ID exists
+    if (data.sochiotOrgId) {
+      const existing = await this.repository.findBySochiotOrgId(data.sochiotOrgId);
+      if (existing) {
+        throw new ConflictError(
+          `Tenant with Sochiot organization ID ${data.sochiotOrgId} already exists`,
+          'DUPLICATE_SOCHIOT_ORG'
+        );
+      }
+    }
+
+    // Check if tenant with same email exists
+    const existing = await prisma.tenant.findFirst({
+      where: { email: data.email, deletedAt: null },
+    });
+    if (existing) {
+      throw new ConflictError(
+        `Tenant with email ${data.email} already exists`,
+        'DUPLICATE_EMAIL'
+      );
+    }
+
+    // Create tenant with default zone and area
+    const tenant = await this.repository.create(data);
+
+    // Create default zone
+    const zone = await prisma.zone.create({
+      data: {
+        tenantId: tenant.id,
+        name: `Default Zone - ${tenant.name}`,
+        region: 'Default Region',
+        timezone: 'Asia/Kolkata',
+        status: 'ACTIVE',
+      },
+    });
+
+    // Create default area
+    await prisma.tenantArea.create({
+      data: {
+        tenantId: tenant.id,
+        zoneId: zone.id,
+        name: `Default Area - ${tenant.name}`,
+        status: 'ACTIVE',
+      },
+    });
+
+    // Invalidate cache
+    await this.invalidateCache(tenant.id);
+
+    logger.info(`Tenant created: ${tenant.name} (${tenant.id})`, {
+      userId,
+      subscription: data.subscription,
+    });
+
+    return this.findById(tenant.id);
+  }
+
+  /**
+   * Get tenant by ID with cache
+   */
+  async findById(id: string) {
+    // Check cache first
+    const cacheKey = redisKey('tenant', id);
+    const cached = await redis.get(cacheKey);
+    
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
+    const tenant = await this.repository.findById(id);
+    if (!tenant) {
+      throw new NotFoundError(`Tenant with id ${id} not found`, 'TENANT_NOT_FOUND');
+    }
+
+    // Cache for 5 minutes
+    await redis.set(cacheKey, JSON.stringify(tenant), 'EX', 300);
+
+    return tenant;
+  }
+
+  /**
+   * Get all tenants with pagination
+   */
+  async findAll(page: number, pageSize: number, filters?: { status?: any; search?: string }) {
+    const skip = (page - 1) * pageSize;
+    return this.repository.findAll(skip, pageSize, filters);
+  }
+
+  /**
+   * Update tenant
+   */
+  async update(id: string, data: UpdateTenantInput, userId?: string) {
+    const tenant = await this.findById(id);
+
+    // Check email uniqueness if changing
+    if (data.email && data.email !== tenant.email) {
+      const existing = await prisma.tenant.findFirst({
+        where: { email: data.email, deletedAt: null },
+      });
+      if (existing && existing.id !== id) {
+        throw new ConflictError(
+          `Tenant with email ${data.email} already exists`,
+          'DUPLICATE_EMAIL'
+        );
+      }
+    }
+
+    const updated = await this.repository.update(id, data);
+
+    // Invalidate cache
+    await this.invalidateCache(id);
+
+    logger.info(`Tenant updated: ${updated.name} (${updated.id})`, {
+      userId,
+      changes: Object.keys(data),
+    });
+
+    return updated;
+  }
+
+  /**
+   * Delete tenant (soft delete)
+   */
+  async delete(id: string, userId?: string) {
+    const tenant = await this.findById(id);
+    
+    // Check if tenant has active zones
+    const zones = await prisma.zone.findMany({
+      where: { tenantId: id, status: 'ACTIVE' },
+    });
+    if (zones.length > 0) {
+      // Soft delete all zones and areas first
+      for (const zone of zones) {
+        await prisma.zone.update({
+          where: { id: zone.id },
+          data: { status: 'INACTIVE' },
+        });
+        await prisma.tenantArea.updateMany({
+          where: { zoneId: zone.id },
+          data: { status: 'INACTIVE' },
+        });
+      }
+    }
+
+    const deleted = await this.repository.softDelete(id);
+
+    // Invalidate cache
+    await this.invalidateCache(id);
+
+    logger.info(`Tenant deleted: ${tenant.name} (${tenant.id})`, { userId });
+
+    return deleted;
+  }
+
+  /**
+   * Update tenant features
+   */
+  async updateFeatures(id: string, features: Record<string, boolean>, userId?: string) {
+    await this.findById(id);
+    const updated = await this.repository.updateFeatures(id, features);
+
+    // Invalidate cache
+    await this.invalidateCache(id);
+
+    logger.info(`Tenant features updated: ${id}`, {
+      userId,
+      features,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Update tenant subscription
+   */
+  async updateSubscription(
+    id: string,
+    data: {
+      subscription: any;
+      subscriptionPeriod: any;
+      licenseValidity?: Date;
+    },
+    userId?: string
+  ) {
+    await this.findById(id);
+    const updated = await this.repository.updateSubscription(id, data);
+
+    // Invalidate cache
+    await this.invalidateCache(id);
+
+    logger.info(`Tenant subscription updated: ${id}`, {
+      userId,
+      subscription: data.subscription,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Get tenant dashboard data
+   */
+  async getDashboard(tenantId: string) {
+    const [tenant, devices, alarmResult] = await Promise.all([
+      this.findById(tenantId),
+      prisma.device.count({
+        where: {
+          site: { tenantId, isActive: true },
+          isActive: true,
+        },
+      }),
+      prisma.$queryRaw<[{ count: bigint }]>`
+        SELECT COUNT(d.id)::bigint as count
+        FROM devices d
+        JOIN sites s ON d."siteId" = s.id
+        WHERE s."tenantId" = ${tenantId}
+          AND s."isActive" = true
+          AND d."isActive" = true
+          AND d."liveFields" IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM jsonb_each(d."liveFields") AS f
+            WHERE f.value->>'alarmState' IS NOT NULL
+              AND f.value->>'alarmState' != 'NORMAL'
+          )
+      `,
+    ]);
+
+    const alarms = Number(alarmResult[0]?.count || 0);
+
+    return {
+      tenant: {
+        id: tenant.id,
+        name: tenant.name,
+        subscription: tenant.subscription,
+        status: tenant.status,
+      },
+      stats: {
+        totalDevices: devices,
+        activeAlarms: alarms,
+        zones: tenant.zones?.length || 0,
+        sites: tenant.sites?.length || 0,
+        users: tenant.users?.length || 0,
+      },
+    };
+  }
+
+  /**
+   * Invalidate tenant cache
+   */
+  private async invalidateCache(tenantId: string) {
+    await redis.del(redisKey('tenant', tenantId));
+  }
+}

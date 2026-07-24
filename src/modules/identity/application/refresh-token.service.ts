@@ -1,0 +1,215 @@
+import * as crypto from 'crypto';
+import { prisma } from '../../../config/prisma';
+import { RefreshTokenRepository } from '../infrastructure/repositories/refresh-token.repository';
+import logger from '../../../common/utils/logger';
+
+export class RefreshTokenService {
+  private readonly repository: RefreshTokenRepository;
+
+  constructor() {
+    this.repository = new RefreshTokenRepository();
+  }
+
+  /**
+   * Generate a new refresh token (raw + hashed)
+   */
+  generate(): { raw: string; hash: string } {
+    const raw = crypto.randomBytes(48).toString('hex'); // 96 characters
+    const hash = this.hashToken(raw);
+    return { raw, hash };
+  }
+
+  /**
+   * Hash a refresh token using SHA-256
+   */
+  hashToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  /**
+   * Create a refresh token in database (stores hash only)
+   */
+  async create(
+    userId: string,
+    rawToken: string,
+    expiresAt: Date,
+    userAgent?: string,
+    ipAddress?: string
+  ) {
+    const hash = this.hashToken(rawToken);
+    
+    return this.repository.create(
+      userId,
+      hash, // Store hash, not raw token
+      expiresAt,
+      userAgent,
+      ipAddress
+    );
+  }
+
+  /**
+   * Validate a refresh token against stored hash
+   */
+  async validate(rawToken: string): Promise<{
+    valid: boolean;
+    tokenId?: string;
+    userId?: string;
+    error?: string;
+  }> {
+    const hash = this.hashToken(rawToken);
+    
+    // Find token by hash
+    const token = await prisma.refreshToken.findUnique({
+      where: { token: hash },
+    });
+
+    if (!token) {
+      return { valid: false, error: 'TOKEN_NOT_FOUND' };
+    }
+
+    // Check if revoked
+    if (token.revoked) {
+      return { valid: false, error: 'TOKEN_REVOKED' };
+    }
+
+    // Check if expired
+    if (token.expiresAt < new Date()) {
+      return { valid: false, error: 'TOKEN_EXPIRED' };
+    }
+
+    return {
+      valid: true,
+      tokenId: token.id,
+      userId: token.userId,
+    };
+  }
+
+  /**
+   * Rotate refresh token (revoke old, create new)
+   * Implements Refresh Token Rotation with reuse detection
+   */
+  async rotate(
+    rawToken: string,
+    userAgent?: string,
+    ipAddress?: string
+  ): Promise<{
+    success: boolean;
+    newRawToken?: string;
+    userId?: string;
+    error?: string;
+  }> {
+    // 1. Validate token
+    const validation = await this.validate(rawToken);
+    
+    if (!validation.valid) {
+      // Detect token reuse attempt (if token exists but is revoked/expired)
+      const hash = this.hashToken(rawToken);
+      const existing = await prisma.refreshToken.findUnique({
+        where: { token: hash },
+      });
+
+      if (existing && existing.revoked) {
+        // Token reuse detected! Revoke ALL tokens for this user
+        await this.repository.revokeAllForUser(existing.userId);
+        await this.logSecurityEvent(
+          existing.userId,
+          'REFRESH_TOKEN_REUSE_DETECTED',
+          { ipAddress, userAgent }
+        );
+        logger.warn('Refresh token reuse detected, revoking all tokens', {
+          userId: existing.userId,
+          ipAddress,
+        });
+        return { success: false, error: 'TOKEN_REUSE_DETECTED' };
+      }
+
+      return { success: false, error: validation.error };
+    }
+
+    const userId = validation.userId!;
+    const oldTokenId = validation.tokenId!;
+
+    // 2. Revoke old token
+    await this.repository.revoke(oldTokenId);
+
+    // 3. Generate new token
+    const { raw: newRawToken, hash: newHash } = this.generate();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+
+    // 4. Store new token hash
+    await this.repository.create(
+      userId,
+      newHash,
+      expiresAt,
+      userAgent,
+      ipAddress
+    );
+
+    // 5. Clean up old tokens (keep last 10)
+    await this.repository.cleanupOldTokens(userId, 10);
+
+    logger.debug('Refresh token rotated', {
+      userId,
+      oldTokenId,
+      ipAddress,
+    });
+
+    return {
+      success: true,
+      newRawToken,
+      userId,
+    };
+  }
+
+  /**
+   * Revoke all tokens for a user
+   */
+  async revokeAllForUser(userId: string): Promise<void> {
+    await this.repository.revokeAllForUser(userId);
+    logger.info('All refresh tokens revoked for user', { userId });
+  }
+
+  /**
+   * Revoke a specific token
+   */
+  async revoke(tokenId: string): Promise<void> {
+    await this.repository.revoke(tokenId);
+    logger.debug('Refresh token revoked', { tokenId });
+  }
+
+  /**
+   * Log security events
+   */
+  private async logSecurityEvent(
+    userId: string,
+    event: string,
+    details: any
+  ): Promise<void> {
+    try {
+      await prisma.moduleActionLog.create({
+        data: {
+          siteId: 0, // System-wide
+          deviceId: 0,
+          action: event,
+          source: 'SYSTEM',
+          performedByUserId: userId,
+          newValue: 'SECURITY_EVENT',
+          metadata: details,
+          succeededAt: new Date(),
+        },
+      });
+    } catch (error) {
+      // Don't fail if logging fails
+      logger.error('Failed to log security event', { error });
+    }
+  }
+
+  /**
+   * Clean up expired tokens (called by scheduler)
+   */
+  async cleanupExpiredTokens(): Promise<number> {
+    const result = await this.repository.deleteExpired();
+    logger.info('Expired tokens cleaned up', { count: result.count });
+    return result.count;
+  }
+}

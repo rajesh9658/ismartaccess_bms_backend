@@ -10,13 +10,65 @@ const router = Router();
 // All site routes require authentication
 router.use(authenticate);
 
+// ============================================================
+// Multi-tenant hierarchy routes (NEW)
+// ============================================================
+
+/**
+ * GET /api/v1/tenants/:tenantId/sites
+ * Get sites by tenant
+ */
+router.get(
+  '/tenants/:tenantId/sites',
+  catchAsync(SiteController.getByTenant)
+);
+
+/**
+ * GET /api/v1/zones/:zoneId/sites
+ * Get sites by zone
+ */
+router.get(
+  '/zones/:zoneId/sites',
+  catchAsync(SiteController.getByZone)
+);
+
+/**
+ * GET /api/v1/areas/:areaId/sites
+ * Get sites by area
+ */
+router.get(
+  '/areas/:areaId/sites',
+  catchAsync(SiteController.getByArea)
+);
+
+// ============================================================
 // Site CRUD - Admin only for write operations
+// ============================================================
+
 router.post('/', requirePermission('ADMIN'), catchAsync(SiteController.create));
 router.get('/', catchAsync(SiteController.getAll));
+
+/**
+ * GET /api/v1/sites/filter
+ * Filter sites with multi-tenant parameters
+ */
+router.get('/filter', catchAsync(SiteController.getFiltered));
+
 router.get('/:siteId', catchAsync(SiteController.getOne));
 router.patch('/:siteId', requirePermission('ADMIN'), catchAsync(SiteController.update));
 router.delete('/:siteId', requirePermission('ADMIN'), catchAsync(SiteController.delete));
+
+/**
+ * GET /api/v1/sites/:siteId/hierarchy
+ * Get site hierarchy
+ */
 router.get('/:siteId/hierarchy', catchAsync(SiteController.getHierarchy));
+
+/**
+ * GET /api/v1/sites/:siteId/stats
+ * Get site statistics
+ */
+router.get('/:siteId/stats', catchAsync(SiteController.getStats));
 
 /**
  * GET /api/v1/sites/:siteId/recent_events

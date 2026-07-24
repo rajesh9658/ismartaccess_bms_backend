@@ -1,18 +1,22 @@
-import cron from 'node-cron';
+import cron, { ScheduledTask } from 'node-cron';
 import { prisma } from '../config/prisma';
 import { RawTelemetryService } from '../modules/raw-telemetry/raw-telemetry.service';
 import logger from '../common/utils/logger';
 
 const rawTelemetryService = new RawTelemetryService();
 
+let rawTelemetryJob: ScheduledTask | null = null;
+
 /**
  * Scheduler for raw telemetry processing
  * Runs every 15 minutes to pull data from MongoDB
  */
 export function startRawTelemetryScheduler(): void {
+  if (rawTelemetryJob) return;
+
   logger.info('Starting raw telemetry scheduler...');
 
-  const job = cron.schedule('*/15 * * * *', async () => {
+  rawTelemetryJob = cron.schedule('*/15 * * * *', async () => {
     try {
       logger.info('Running raw telemetry processing...');
       
@@ -52,10 +56,13 @@ export function startRawTelemetryScheduler(): void {
     }
   });
 
-  process.on('SIGTERM', () => {
-    logger.info('Stopping raw telemetry scheduler...');
-    job.stop();
-  });
-
   logger.info('Raw telemetry scheduler started successfully');
+}
+
+export function stopRawTelemetryScheduler(): void {
+  if (rawTelemetryJob) {
+    logger.info('Stopping raw telemetry scheduler...');
+    rawTelemetryJob.stop();
+    rawTelemetryJob = null;
+  }
 }

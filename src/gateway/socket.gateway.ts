@@ -190,7 +190,7 @@ export class SocketGateway {
           where: { id: parseInt(identifier) },
           select: { siteId: true, name: true, sochiotDeviceId: true },
         });
-        if (device) {
+        if (device && device.siteId) {
           hasAccess = await this.validateUserSiteAccess(userId, device.siteId);
         } else {
           socket.emit('error', { message: `Device ${identifier} not found` });
@@ -388,7 +388,7 @@ export class SocketGateway {
         const now = new Date();
         const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
         const liveFields = device.liveFields as Record<string, any> || {};
-        const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+        const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
 
         return {
           deviceId: device.id,

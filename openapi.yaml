@@ -1,0 +1,1684 @@
+openapi: 3.0.3
+info:
+  title: BMS Platform Microservices API
+  description: Unified OpenAPI 3.0.3 Specification for Building Management System (BMS) Microservices (Auth, Users, Invitations, Notifications, Tickets, Reports, Alarms, Tenants/Organizations, Zones, Areas, Sites, Buildings, Assets, Devices, Telemetry).
+  version: 1.0.0
+servers:
+  - url: http://localhost:3001/api/v1
+    description: Local Development Gateway
+  - url: https://api.bms.com/v1
+    description: Production Gateway
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Auth
+    description: Authentication & Identity Management
+  - name: Users
+    description: User Profile & Role Administration
+  - name: Invitations
+    description: User Invitation & Access Delegation
+  - name: Notifications
+    description: Multi-channel Email, SMS & In-App Alerts
+  - name: Tenants
+    description: Multi-tenant Organization Administration
+  - name: Zones
+    description: Geographic Zone Management
+  - name: TenantAreas
+    description: Area Administration within Zones
+  - name: Sites
+    description: Physical Site & Location Management
+  - name: Buildings
+    description: Building Management within Sites
+  - name: Assets
+    description: Hierarchical Asset Tree (Building -> Floor -> Room -> Equipment)
+  - name: Devices
+    description: Device Provisioning, Widgets & Control Commands
+  - name: Telemetry
+    description: Live & Historical Sensor Telemetry Data
+  - name: Tickets
+    description: Maintenance & Support Ticket Lifecycle
+  - name: Reports
+    description: Telemetry & DPR Report Generation
+  - name: Alarms
+    description: Real-time Device Alarm Monitoring & Acknowledgment
+
+paths:
+  # ============================================================
+  # A. AUTH SERVICE
+  # ============================================================
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: User Login
+      description: Authenticates user credentials and returns JWT access token & HttpOnly refresh cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: "sa@ismartaccess.com"
+              password: "Password@123"
+              rememberMe: true
+      responses:
+        '200':
+          description: Successful Authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh Access Token
+      description: Rotates refresh token and issues a new access token.
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+            example:
+              refreshToken: "d9f8e7c6b5a4..."
+      responses:
+        '200':
+          description: Token refreshed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      accessToken:
+                        type: string
+                        example: "eyJhbGciOiJIUzI1Ni..."
+                      expiresIn:
+                        type: integer
+                        example: 900
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout User
+      description: Revokes current refresh token and clears auth cookies.
+      responses:
+        '200':
+          description: Logged out successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Request Password Reset
+      description: Generates reset token and sends password reset email.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+            example:
+              email: "user@example.com"
+      responses:
+        '200':
+          description: Password reset request processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Reset Password With Token
+      description: Resets password using the received reset token or code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              properties:
+                token:
+                  type: string
+                newPassword:
+                  type: string
+                  minLength: 8
+            example:
+              token: "tok_reset_12345"
+              newPassword: "NewPassword@123"
+      responses:
+        '200':
+          description: Password reset successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /auth/verify-email:
+    post:
+      tags: [Auth]
+      summary: Verify Email Address
+      description: Verifies user account using verification token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+            example:
+              token: "v9u8t7s6r5q4..."
+      responses:
+        '200':
+          description: Email verified successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get Current User Profile
+      responses:
+        '200':
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+
+  # ============================================================
+  # B. USERS SERVICE
+  # ============================================================
+  /users:
+    get:
+      tags: [Users]
+      summary: List Users
+      description: Retrieve paginated list of users with role, status, and tenant filtering.
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: role
+          in: query
+          schema:
+            $ref: '#/components/schemas/UserRole'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/UserStatus'
+      responses:
+        '200':
+          description: Paginated users list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+    post:
+      tags: [Users]
+      summary: Create User
+      description: Admin endpoint to create a user with multi-node zoneLocations and trigger an email invitation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+            example:
+              name: "Rajesh Padhi"
+              email: "rajesh@sochiot.com"
+              role: "ADMIN"
+              roleId: 2
+              tenantId: "c2a8b410-449e-11ee-be56-0242ac120002"
+              zoneLocations:
+                - zoneNodeType: "ZONE"
+                  zoneNodeId: "18"
+                - zoneNodeType: "SITE"
+                  zoneNodeId: "7"
+                - zoneNodeType: "ASSET"
+                  zoneNodeId: "room_101"
+      responses:
+        '201':
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+
+  /users/{id}:
+    get:
+      tags: [Users]
+      summary: Get User Details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Users]
+      summary: Update User
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              name: "Rajesh Padhi Updated"
+              role: "SUPER_ADMIN"
+      responses:
+        '200':
+          description: User updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+    delete:
+      tags: [Users]
+      summary: Delete User
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User soft-deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  # ============================================================
+  # B1. INVITATIONS SERVICE
+  # ============================================================
+  /invitations:
+    post:
+      tags: [Invitations]
+      summary: Send User Invitation # Inferred from model
+      description: Issues an email invitation token to a new user for account setup and access delegation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationRequest'
+            example:
+              email: "invitee@example.com"
+              role: "OPERATOR"
+              invitedBy: "Admin User"
+      responses:
+        '201':
+          description: Invitation sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+
+  /invitations/{token}:
+    get:
+      tags: [Invitations]
+      summary: Get Invitation Details # Inferred from model
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Invitation payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+
+  /invitations/{token}/accept:
+    post:
+      tags: [Invitations]
+      summary: Accept Invitation # Inferred from model
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, name]
+              properties:
+                name:
+                  type: string
+                password:
+                  type: string
+                  minLength: 8
+            example:
+              name: "Accepted User"
+              password: "Password@123"
+      responses:
+        '200':
+          description: Invitation accepted and account activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+
+  /invitations/{token}/decline:
+    post:
+      tags: [Invitations]
+      summary: Decline Invitation # Inferred from model
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Invitation declined
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  # ============================================================
+  # C. TENANTS / ORGANIZATIONS SERVICE
+  # ============================================================
+  /tenants:
+    get:
+      tags: [Tenants]
+      summary: List Organizations / Tenants
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Paginated tenant list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Tenant'
+    post:
+      tags: [Tenants]
+      summary: Create Organization / Tenant
+      description: Creates a new tenant/organization in BMS.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+            example:
+              name: "Sochiot Technologies"
+              email: "info@sochiot.com"
+              phone: "+91-1234567890"
+              address: "Sector 63, Noida"
+              sochiotOrgId: 7
+              subscription: "PREMIUM"
+      responses:
+        '201':
+          description: Tenant created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+
+  /tenants/dashboard:
+    get:
+      tags: [Tenants]
+      summary: Get Tenant Overview Dashboard
+      responses:
+        '200':
+          description: High-level dashboard metrics across sites and devices
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /tenants/{id}:
+    get:
+      tags: [Tenants]
+      summary: Get Tenant Details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Tenant details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+    put:
+      tags: [Tenants]
+      summary: Update Tenant
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                address:
+                  type: string
+      responses:
+        '200':
+          description: Tenant updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+
+  # ============================================================
+  # D. ZONES SERVICE
+  # ============================================================
+  /zones:
+    get:
+      tags: [Zones]
+      summary: List Geographic Zones
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of zones
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Zone'
+    post:
+      tags: [Zones]
+      summary: Create Zone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateZoneRequest'
+            example:
+              tenantId: "c2a8b410-449e-11ee-be56-0242ac120002"
+              name: "Noida Region"
+              region: "North India"
+              timezone: "Asia/Kolkata"
+      responses:
+        '201':
+          description: Zone created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+
+  /zones/{id}:
+    get:
+      tags: [Zones]
+      summary: Get Zone Details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Zone details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+
+  # ============================================================
+  # E. TENANT AREAS SERVICE
+  # ============================================================
+  /areas:
+    get:
+      tags: [TenantAreas]
+      summary: List Tenant Areas
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: zoneId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of areas
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/TenantArea'
+    post:
+      tags: [TenantAreas]
+      summary: Create Area
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantAreaRequest'
+            example:
+              tenantId: "c2a8b410-449e-11ee-be56-0242ac120002"
+              zoneId: "zone_noida"
+              name: "Sector 63"
+              description: "Industrial Sector 63"
+      responses:
+        '201':
+          description: Area created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantArea'
+
+  # ============================================================
+  # F. SITES SERVICE
+  # ============================================================
+  /sites:
+    get:
+      tags: [Sites]
+      summary: List Sites
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: List of sites
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Site'
+    post:
+      tags: [Sites]
+      summary: Create Site
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSiteRequest'
+            example:
+              name: "Noida Testing Site"
+              sochiotLocationId: 7
+              organizationId: 7
+              tenantId: "c2a8b410-449e-11ee-be56-0242ac120002"
+              city: "Noida"
+              state: "Uttar Pradesh"
+      responses:
+        '201':
+          description: Site created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+
+  /sites/{id}:
+    get:
+      tags: [Sites]
+      summary: Get Site Details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Site details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+
+  /sites/{id}/stats:
+    get:
+      tags: [Sites]
+      summary: Get Site Stats & Metrics
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Site device count, active alarms, energy metrics
+
+  /sites/{siteId}/telemetry/resync:
+    post:
+      tags: [Telemetry]
+      summary: Resync Telemetry Data
+      description: Manual trigger to re-aggregate raw MongoDB events into PostgreSQL rollups for a site.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date]
+              properties:
+                date:
+                  type: string
+                  format: date
+                  example: "2026-07-24"
+      responses:
+        '200':
+          description: Resync process initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  # ============================================================
+  # F1. BUILDINGS SERVICE
+  # ============================================================
+  /sites/{siteId}/buildings:
+    get:
+      tags: [Buildings]
+      summary: List Buildings For Site
+      description: Retrieve all buildings associated with a specific site.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: List of buildings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Building'
+    post:
+      tags: [Buildings]
+      summary: Create Building In Site
+      description: Create a new building under a site.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBuildingRequest'
+            example:
+              name: "Main Tower A"
+              code: "BLD-A"
+              totalFloors: 5
+              description: "Primary corporate office tower"
+              isActive: true
+              displayOrder: 1
+      responses:
+        '201':
+          description: Building created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Building'
+
+  /sites/{siteId}/buildings/{buildingId}:
+    get:
+      tags: [Buildings]
+      summary: Get Building Details
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: buildingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Building details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Building'
+    patch:
+      tags: [Buildings]
+      summary: Update Building
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: buildingId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBuildingRequest'
+            example:
+              name: "Main Tower A Updated"
+              totalFloors: 6
+      responses:
+        '200':
+          description: Building updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Building'
+    delete:
+      tags: [Buildings]
+      summary: Delete Building
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: buildingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Building deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  # ============================================================
+  # G. ASSETS SERVICE (Building -> Floor -> Room -> Equipment)
+  # ============================================================
+  /assets:
+    get:
+      tags: [Assets]
+      summary: List Assets
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: siteId
+          in: query
+          schema:
+            type: integer
+        - name: assetType
+          in: query
+          schema:
+            $ref: '#/components/schemas/AssetType'
+      responses:
+        '200':
+          description: Paginated assets list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Asset'
+    post:
+      tags: [Assets]
+      summary: Create Asset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAssetRequest'
+            example:
+              name: "Main Building"
+              assetType: "BUILDING"
+              siteId: 7
+              description: "Primary testing building"
+      responses:
+        '201':
+          description: Asset created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+
+  /assets/{id}:
+    get:
+      tags: [Assets]
+      summary: Get Asset Details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Asset details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+
+  /assets/{id}/tree:
+    get:
+      tags: [Assets]
+      summary: Get Asset Hierarchy Tree
+      description: Returns recursive child asset tree (Building -> Floor -> Room -> Devices).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Recursive asset hierarchy tree
+
+  # ============================================================
+  # H. DEVICES SERVICE
+  # ============================================================
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List Devices Across Sites
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: category
+          in: query
+          schema:
+            $ref: '#/components/schemas/DeviceCategory'
+      responses:
+        '200':
+          description: Paginated devices list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Device'
+
+  /sites/{siteId}/devices:
+    get:
+      tags: [Devices]
+      summary: List Devices For Site
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: List of site devices
+    post:
+      tags: [Devices]
+      summary: Provision New Device
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeviceRequest'
+            example:
+              name: "EM_LIVEWIZE_178"
+              serialNumber: "9454c5f385e821"
+              category: "ENERGY_METER"
+              bmsDeviceId: "BMS-0001"
+              sochiotDeviceIds: [1231]
+      responses:
+        '201':
+          description: Device created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+
+  /sites/{siteId}/devices/{deviceId}/commands:
+    post:
+      tags: [Devices]
+      summary: Send Command To Device
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandKey, value]
+              properties:
+                commandKey:
+                  type: string
+                value:
+                  type: string
+            example:
+              commandKey: "SET_RELAY_STATE"
+              value: "ON"
+      responses:
+        '200':
+          description: Command dispatched to hardware
+
+  # ============================================================
+  # I. NOTIFICATION SERVICE
+  # ============================================================
+  /notifications/send:
+    post:
+      tags: [Notifications]
+      summary: Send Notification
+      description: Dispatch email, in-app, SMS, or webhook notification.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendNotificationRequest'
+            example:
+              email: "user@example.com"
+              type: "ALARM_TRIGGERED"
+              channel: "EMAIL"
+              subject: "🚨 Critical Voltage Alarm"
+              message: "Device EM_LIVEWIZE_178 reported high voltage."
+      responses:
+        '200':
+          description: Notification dispatched
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /notifications/in-app:
+    get:
+      tags: [Notifications]
+      summary: List In-App Notifications
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: isRead
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Paginated in-app notifications
+
+  # ============================================================
+  # J. TICKETS, REPORTS & ALARMS
+  # ============================================================
+  /reports/generate:
+    post:
+      tags: [Reports]
+      summary: Generate Async Report
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateReportRequest'
+      responses:
+        '202':
+          description: Report job queued
+
+  /alarms/trigger:
+    post:
+      tags: [Alarms]
+      summary: Trigger Alarm Event
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriggerAlarmRequest'
+      responses:
+        '201':
+          description: Alarm triggered
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    PageQuery:
+      name: page
+      in: query
+      schema:
+        type: integer
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        default: 10
+
+  responses:
+    Unauthorized:
+      description: Authentication failed or token missing
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    # --- ENUMS ---
+    UserRole:
+      type: string
+      enum: [SUPER_ADMIN, ADMIN, MANAGER, OPERATOR, VIEWER]
+    UserStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, SUSPENDED, PENDING_VERIFICATION]
+    AssetType:
+      type: string
+      enum: [BUILDING, FLOOR, ROOM, EQUIPMENT, SUB_EQUIPMENT]
+    DeviceCategory:
+      type: string
+      enum: [ENERGY_METER, DIESEL_GENERATOR, UPS, HVAC, WATER_PUMP, ENVIRONMENT_SENSOR, OTHER]
+    AlarmSeverity:
+      type: string
+      enum: [INFO, WARNING, CRITICAL]
+
+    # --- RESPONSES ---
+    SuccessMessageResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: "Operation completed successfully."
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            path:
+              type: string
+            timestamp:
+              type: string
+              format: date-time
+
+    PaginatedResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 10
+        total:
+          type: integer
+          example: 42
+        totalPages:
+          type: integer
+          example: 5
+
+    # --- ENTITY MODELS ---
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "usr_123456789"
+        name:
+          type: string
+          example: "Rajesh Padhi"
+        email:
+          type: string
+          format: email
+          example: "rajesh@sochiot.com"
+        role:
+          $ref: '#/components/schemas/UserRole'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        tenantId:
+          type: string
+          nullable: true
+        zoneLocations:
+          type: array
+          items:
+            type: object
+            properties:
+              zoneNodeType:
+                type: string
+                example: "ZONE"
+              zoneNodeId:
+                type: string
+                example: "18"
+        createdAt:
+          type: string
+          format: date-time
+
+    Invitation:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "inv_987654321"
+        email:
+          type: string
+          format: email
+          example: "invitee@example.com"
+        role:
+          $ref: '#/components/schemas/UserRole'
+        token:
+          type: string
+          example: "tok_invite_abc123"
+        invitedBy:
+          type: string
+          example: "Admin User"
+        expiresAt:
+          type: string
+          format: date-time
+        accepted:
+          type: boolean
+          example: false
+
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "tenant_sochiot"
+        name:
+          type: string
+          example: "Sochiot Technologies"
+        email:
+          type: string
+          example: "info@sochiot.com"
+        sochiotOrgId:
+          type: integer
+          example: 7
+
+    Zone:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "zone_noida"
+        name:
+          type: string
+          example: "Noida Region"
+
+    TenantArea:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "area_sector_63"
+        name:
+          type: string
+          example: "Sector 63"
+
+    Site:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 7
+        name:
+          type: string
+          example: "Noida Testing Site"
+
+    Building:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "bld_123456"
+        siteId:
+          type: integer
+          example: 7
+        name:
+          type: string
+          example: "Main Tower A"
+        code:
+          type: string
+          example: "BLD-A"
+        totalFloors:
+          type: integer
+          example: 5
+        description:
+          type: string
+          example: "Primary corporate office tower"
+        isActive:
+          type: boolean
+          example: true
+        displayOrder:
+          type: integer
+          example: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Asset:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "room_101"
+        name:
+          type: string
+          example: "Room 101"
+        assetType:
+          $ref: '#/components/schemas/AssetType'
+
+    Device:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 10
+        bmsDeviceId:
+          type: string
+          example: "BMS-0001"
+        name:
+          type: string
+          example: "EM_LIVEWIZE_178"
+        category:
+          $ref: '#/components/schemas/DeviceCategory'
+
+    # --- REQUEST BODY SCHEMAS ---
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        rememberMe:
+          type: boolean
+
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          example: "Bearer"
+        expiresIn:
+          type: integer
+          example: 900
+        user:
+          $ref: '#/components/schemas/User'
+
+    CreateUserRequest:
+      type: object
+      required: [name, email, role, roleId]
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/UserRole'
+        roleId:
+          type: integer
+        tenantId:
+          type: string
+        zoneLocations:
+          type: array
+          items:
+            type: object
+            properties:
+              zoneNodeType:
+                type: string
+              zoneNodeId:
+                type: string
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+
+    CreateInvitationRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/UserRole'
+        invitedBy:
+          type: string
+
+    CreateTenantRequest:
+      type: object
+      required: [name, sochiotOrgId]
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        address:
+          type: string
+        sochiotOrgId:
+          type: integer
+        subscription:
+          type: string
+
+    CreateZoneRequest:
+      type: object
+      required: [tenantId, name]
+      properties:
+        tenantId:
+          type: string
+        name:
+          type: string
+        region:
+          type: string
+        timezone:
+          type: string
+
+    CreateTenantAreaRequest:
+      type: object
+      required: [tenantId, zoneId, name]
+      properties:
+        tenantId:
+          type: string
+        zoneId:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+
+    CreateSiteRequest:
+      type: object
+      required: [name, sochiotLocationId, organizationId]
+      properties:
+        name:
+          type: string
+        sochiotLocationId:
+          type: integer
+        organizationId:
+          type: integer
+        tenantId:
+          type: string
+        zoneId:
+          type: string
+        areaId:
+          type: string
+
+    CreateBuildingRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+        totalFloors:
+          type: integer
+        description:
+          type: string
+        isActive:
+          type: boolean
+          default: true
+        displayOrder:
+          type: integer
+          default: 0
+
+    UpdateBuildingRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+        totalFloors:
+          type: integer
+        description:
+          type: string
+        isActive:
+          type: boolean
+        displayOrder:
+          type: integer
+
+    CreateAssetRequest:
+      type: object
+      required: [name, assetType, siteId]
+      properties:
+        name:
+          type: string
+        assetType:
+          $ref: '#/components/schemas/AssetType'
+        siteId:
+          type: integer
+        parentAssetId:
+          type: string
+
+    CreateDeviceRequest:
+      type: object
+      required: [name, category, bmsDeviceId]
+      properties:
+        name:
+          type: string
+        serialNumber:
+          type: string
+        category:
+          $ref: '#/components/schemas/DeviceCategory'
+        bmsDeviceId:
+          type: string
+        sochiotDeviceIds:
+          type: array
+          items:
+            type: integer
+
+    SendNotificationRequest:
+      type: object
+      required: [type, channel, subject, message]
+      properties:
+        email:
+          type: string
+        type:
+          type: string
+        channel:
+          type: string
+        subject:
+          type: string
+        message:
+          type: string
+
+    GenerateReportRequest:
+      type: object
+      required: [reportType, startDate, endDate]
+      properties:
+        reportType:
+          type: string
+        siteId:
+          type: integer
+        startDate:
+          type: string
+          format: date-time
+        endDate:
+          type: string
+          format: date-time
+
+    TriggerAlarmRequest:
+      type: object
+      required: [deviceId, fieldKey, value, severity]
+      properties:
+        deviceId:
+          type: integer
+        fieldKey:
+          type: string
+        value:
+          type: number
+        severity:
+          $ref: '#/components/schemas/AlarmSeverity'

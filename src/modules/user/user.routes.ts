@@ -49,19 +49,20 @@ router.post(
 
 /**
  * GET /api/v1/users
- * Get all BMS users for the current site
+ * Get all BMS users with filters
  */
 router.get(
   '/',
   catchAsync(UserController.getAll)
 );
+
 /**
- * GET /api/v1/users/site/:siteId
- * Get all BMS users for the current site
+ * GET /api/v1/users/scope/:scopeType/:scopeId
+ * Get users by scope
  */
 router.get(
-  '/site/:siteId',
-  catchAsync(UserController.getAllUsersOfSite)
+  '/scope/:scopeType/:scopeId',
+  catchAsync(UserController.getByScope)
 );
 
 /**
@@ -85,7 +86,7 @@ router.patch(
 
 /**
  * DELETE /api/v1/users/:userId
- * Delete user (soft delete)
+ * Delete user (hard delete)
  */
 router.delete(
   '/:userId',

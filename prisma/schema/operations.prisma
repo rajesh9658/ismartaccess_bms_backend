@@ -1,0 +1,123 @@
+model Report {
+  id                Int               @id @default(autoincrement())
+  siteId            Int
+  site              Site              @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  title             String
+  reportType        ReportType
+  scope             ReportScope
+  status            ReportStatus      @default(PENDING)
+  scopeEntityId     String
+  functionalSystem  FunctionalSystem?
+  periodStart       DateTime
+  periodEnd         DateTime
+  generatedData     Json?
+  pdfUrl            String?
+  generatedAt       DateTime?
+  errorMessage      String?
+  requestedByUserId String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  devices ReportDevice[]
+
+  @@index([siteId, reportType])
+  @@index([siteId, scope])
+  @@index([status])
+  @@index([periodStart, periodEnd])
+  @@map("reports")
+}
+
+model ReportDevice {
+  reportId Int
+  report   Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  deviceId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([reportId, deviceId])
+  @@index([deviceId])
+  @@map("report_devices")
+}
+
+model Ticket {
+  id               Int            @id @default(autoincrement())
+  siteId           Int
+  site             Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  buildingId       Int?
+  building         Building?      @relation(fields: [buildingId], references: [id])
+  areaId           Int?
+  area             Area?          @relation(fields: [areaId], references: [id])
+  deviceId         Int?
+  device           Device?        @relation(fields: [deviceId], references: [id])
+  title            String
+  description      String
+  status           TicketStatus   @default(OPEN)
+  priority         TicketPriority @default(MEDIUM)
+  reportedByUserId String
+  assignedToUserId String?
+  resolvedByUserId String?
+  slaHours         Int?
+  dueAt            DateTime?
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  comments    TicketComment[]
+  attachments TicketAttachment[]
+
+  @@index([siteId, status])
+  @@index([deviceId])
+  @@index([areaId])
+  @@index([buildingId])
+  @@index([assignedToUserId])
+  @@index([status, priority])
+  @@map("tickets")
+}
+
+model TicketComment {
+  id           Int      @id @default(autoincrement())
+  ticketId     Int
+  ticket       Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorUserId String
+  body         String
+  isInternal   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([ticketId])
+  @@map("ticket_comments")
+}
+
+model TicketAttachment {
+  id               Int      @id @default(autoincrement())
+  ticketId         Int
+  ticket           Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  uploadedByUserId String
+  fileName         String
+  fileUrl          String
+  mimeType         String
+  fileSizeBytes    Int
+  createdAt        DateTime @default(now())
+
+  @@index([ticketId])
+  @@map("ticket_attachments")
+}
+
+model InAppNotification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type      String   // ALARM, TICKET, REPORT, SYSTEM
+  title     String
+  message   String
+  data      Json?    // Additional data
+  read      Boolean  @default(false)
+  
+  createdAt DateTime @default(now())
+  readAt    DateTime?
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("in_app_notifications")
+}

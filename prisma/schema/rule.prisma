@@ -1,0 +1,112 @@
+model DeviceRule {
+  id       Int    @id @default(autoincrement())
+  deviceId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  // Rule identification
+  name        String // "RULE_1", "ON_RULE", "TEMP_ALARM"
+  description String?
+  ruleType    String // "SCHEDULE", "CONDITION", "ALARM", "AUTOMATION"
+
+  // Sochiot mapping (for sync)
+  sochiotModuleId   Int // The module ID from Sochiot (e.g., 4583)
+  sochiotTemplateId Int? // Template ID if applicable
+
+  // Rule status
+  isActive Boolean @default(true)
+  priority Int     @default(0) // Higher = higher priority
+
+  // Execution tracking
+  lastTriggeredAt DateTime?
+  triggerCount    Int       @default(0)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  fields         DeviceRuleField[]
+  deviceRuleLogs DeviceRuleLog[]
+
+  @@unique([deviceId, name])
+  @@index([deviceId])
+  @@index([deviceId, isActive])
+  @@index([sochiotModuleId])
+  @@map("device_rules")
+}
+
+model DeviceRuleField {
+  id     Int        @id @default(autoincrement())
+  ruleId Int
+  rule   DeviceRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  // Field identification
+  fieldName   String // "condition_type", "comparison_type", "condition_value"
+  displayName String // "Condition Type", "Comparison Type"
+  fieldGroup  String? // "CONDITION", "COMPARISON", "CONSEQUENCE" - for grouping
+
+  // Sochiot mapping
+  moduleFieldMappingId Int? // Sochiot's mapping ID (e.g., 28138)
+  settingFieldId       Int? // Sochiot's setting field ID (e.g., 1132)
+  sochiotFieldName     String? // Original Sochiot field name
+
+  // Current value
+  value          String? // Stored as string, parsed based on dataType
+  valueFormatted Json? // For complex types (arrays, objects)
+
+  //last value for the future changes 
+  lastValue          String? // Stored as string, parsed based on dataType
+  lastValueFormatted Json? // For complex types (arrays, objects)
+
+  // Field metadata
+  dataType        String // "TEXT_SHORT", "DATE_TIME", "SINGLE_SELECT_LIST", "MULTI_SELECT_LIST", "NUMERIC"
+  supportedValues Json? // ["MON", "TUE", "WED", ...] for select lists
+  defaultValue    String? // Default value from Sochiot
+
+  // Validation
+  isRequired Boolean @default(false)
+  minValue   Float? // For numeric fields
+  maxValue   Float? // For numeric fields
+
+  // Display
+  displayOrder Int     @default(0)
+  isReadable   Boolean @default(true)
+  isWritable   Boolean @default(true)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([ruleId, fieldName])
+  @@index([ruleId])
+  @@index([moduleFieldMappingId])
+  @@index([fieldName])
+  @@map("device_rule_fields")
+}
+
+// ============================================================
+// RULE EXECUTION LOGS (for tracking)
+// ============================================================
+
+model DeviceRuleLog {
+  id       Int        @id @default(autoincrement())
+  ruleId   Int
+  rule     DeviceRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  deviceId Int
+
+  // Execution details
+  status  String // "SUCCESS", "FAILED", "TRIGGERED"
+  message String?
+
+  // Context
+  triggeredBy String? // "SCHEDULE", "EVENT", "MANUAL"
+  fieldValues Json? // Snapshot of field values at trigger time
+
+  // Timestamps
+  executedAt DateTime @default(now())
+
+  @@index([ruleId])
+  @@index([deviceId])
+  @@index([executedAt])
+  @@map("device_rule_logs")
+}

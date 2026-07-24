@@ -1168,10 +1168,10 @@ export class DeviceService {
 
     async getLiveFields(siteId: number, deviceId: number) {
         const device = await this.findById(siteId, deviceId);
-        const profile = await profileService.findById(device.profileId);
+        const profile = device.profileId ? await profileService.findById(device.profileId) : null;
         const settings = await this.repository.getSettings(deviceId);
 
-        const fieldMappings = profile.fieldMappings as Record<string, any>;
+        const fieldMappings = (profile?.fieldMappings || {}) as Record<string, any>;
         const liveFields = (device.liveFields as Record<string, any>) || {};
 
         // Create a map of settings by sochiotFieldName for quick lookup
@@ -1190,7 +1190,7 @@ export class DeviceService {
 
             const thresholds = resolveThreshold(
                 device.thresholdConfig as Record<string, unknown> | null,
-                profile.defaultThresholds as Record<string, unknown>,
+                (profile?.defaultThresholds || {}) as Record<string, unknown>,
                 fieldKey
             );
 
@@ -1252,7 +1252,7 @@ export class DeviceService {
         userAgent?: string
     ) {
         const device = await this.findById(siteId, deviceId);
-        const profile = await profileService.findById(device.profileId);
+        const profile = device.profileId ? await profileService.findById(device.profileId) : null;
         const settings = await this.repository.getSettings(deviceId);
 
         const settingsMap = new Map();
@@ -1260,7 +1260,7 @@ export class DeviceService {
             settingsMap.set(setting.sochiotFieldName, setting);
         }
 
-        const fieldMappings = profile.fieldMappings as Record<string, any>;
+        const fieldMappings = (profile?.fieldMappings || {}) as Record<string, any>;
 
         // Validate all field keys exist
         for (const fieldKey of Object.keys(data.thresholds)) {

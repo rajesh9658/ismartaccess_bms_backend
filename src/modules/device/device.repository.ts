@@ -50,7 +50,7 @@ export class DeviceRepository {
       await this.createRules(device.id, rules);
     }
 
-    return this.findById(device.id, device.siteId);
+    return this.findById(device.id, device.siteId ?? undefined);
   }
 
   async findById(deviceId: number, siteId?: number) {
@@ -84,7 +84,7 @@ export class DeviceRepository {
     return prisma.device.findFirst({
       where: {
         sochiotDeviceIds: {
-          array_contains: sochiotDeviceId,
+          has: sochiotDeviceId,
         },
       },
       include: {
@@ -631,7 +631,9 @@ export class DeviceRepository {
 
     for (const device of devices) {
       byCategory[device.category] = (byCategory[device.category] || 0) + 1;
-      byFunctionalSystem[device.profile.functionalSystem] = (byFunctionalSystem[device.profile.functionalSystem] || 0) + 1;
+      if (device.profile) {
+        byFunctionalSystem[device.profile.functionalSystem] = (byFunctionalSystem[device.profile.functionalSystem] || 0) + 1;
+      }
 
       if (device.templateName) {
         byTemplate[device.templateName] = (byTemplate[device.templateName] || 0) + 1;
