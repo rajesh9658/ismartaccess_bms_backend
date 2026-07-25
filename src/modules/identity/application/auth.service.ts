@@ -518,12 +518,87 @@ export class AuthService {
         permissions.push('device:read');
     }
 
-    const features = user.features || {};
-    if (features.alarm) permissions.push('alarm:read');
-    if (features.ackAlarm) permissions.push('alarm:ack');
-    if (features.ticket) permissions.push('ticket:read', 'ticket:write');
-    if (features.reports) permissions.push('report:generate');
-    if (features.dpr) permissions.push('dpr:read');
+    const features: Record<string, any> = user.features || {};
+
+    // 1. Process frontend flags (showModule, showModule_read, showModule_write, submodule_showModule_Submodule)
+    Object.entries(features).forEach(([key, value]) => {
+      if (!value) return;
+
+      // Action flags: show<Module>_read or show<Module>_write
+      const actionMatch = key.match(/^show([A-Za-z0-9_]+)_(read|write)$/);
+      if (actionMatch) {
+        const moduleName = actionMatch[1].toLowerCase();
+        const action = actionMatch[2];
+        permissions.push(`${moduleName}:${action}`);
+        return;
+      }
+
+      // Master module flags: show<Module>
+      const moduleMatch = key.match(/^show([A-Za-z0-9_]+)$/);
+      if (moduleMatch) {
+        const moduleName = moduleMatch[1].toLowerCase();
+        if (features[`${key}_read`] !== false) {
+          permissions.push(`${moduleName}:read`);
+        }
+        return;
+      }
+
+      // Submodule flags: submodule_show<Module>_<Submodule>
+      const subMatch = key.match(/^submodule_show([A-Za-z0-9_]+)_(.+)$/);
+      if (subMatch) {
+        const moduleName = subMatch[1].toLowerCase();
+        const subName = subMatch[2].toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        permissions.push(`${moduleName}:${subName}:read`);
+        return;
+      }
+    });
+
+    // 2. Legacy / standard feature parser ({ read, write } or boolean)
+    const checkFeature = (key: string): { read: boolean; write: boolean } => {
+      const val = features[key];
+      if (typeof val === 'boolean') {
+        return { read: val, write: val };
+      }
+      if (typeof val === 'object' && val !== null) {
+        return { read: Boolean(val.read), write: Boolean(val.write) };
+      }
+      return { read: false, write: false };
+    };
+
+    // Alarm permissions
+    const alarm = checkFeature('alarm');
+    if (alarm.read) permissions.push('alarm:read');
+    if (alarm.write || features.ackAlarm) permissions.push('alarm:write', 'alarm:ack');
+
+    // Ticket permissions
+    const ticket = checkFeature('ticket');
+    if (ticket.read) permissions.push('ticket:read');
+    if (ticket.write) permissions.push('ticket:write');
+
+    // Report permissions
+    const report = checkFeature('reports');
+    if (report.read) permissions.push('report:read');
+    if (report.write) permissions.push('report:generate');
+
+    // DPR permissions
+    const dpr = checkFeature('dpr');
+    if (dpr.read) permissions.push('dpr:read');
+    if (dpr.write) permissions.push('dpr:write');
+
+    // Device permissions
+    const device = checkFeature('device');
+    if (device.read) permissions.push('device:read');
+    if (device.write) permissions.push('device:write');
+
+    // User permissions
+    const userPerm = checkFeature('user');
+    if (userPerm.read) permissions.push('user:read');
+    if (userPerm.write) permissions.push('user:write');
+
+    // Asset permissions
+    const asset = checkFeature('asset');
+    if (asset.read) permissions.push('asset:read');
+    if (asset.write) permissions.push('asset:write');
 
     return [...new Set(permissions)];
   }

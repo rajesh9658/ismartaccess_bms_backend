@@ -1485,6 +1485,31 @@ components:
           type: integer
         tenantId:
           type: string
+        features:
+          type: object
+          description: Feature permission flags for the user
+          properties:
+            dashboard:
+              type: boolean
+              example: true
+            reports:
+              type: boolean
+              example: true
+            alarm:
+              type: boolean
+              example: true
+            ackAlarm:
+              type: boolean
+              example: true
+            ticket:
+              type: boolean
+              example: true
+            serviceHistory:
+              type: boolean
+              example: true
+            dpr:
+              type: boolean
+              example: true
         zoneLocations:
           type: array
           items:
@@ -1502,6 +1527,8 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/UserRole'
+        features:
+          type: object
 
     CreateInvitationRequest:
       type: object

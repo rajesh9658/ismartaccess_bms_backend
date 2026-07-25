@@ -14,6 +14,15 @@ export const zoneLocationSchema = z.object({
   zoneNodeId: z.union([z.string(), z.number()]).transform(val => String(val)),
 });
 
+export const featureAccessSchema = z.union([
+  z.boolean(),
+  z.string(),
+  z.object({
+    read: z.boolean().optional().default(false),
+    write: z.boolean().optional().default(false),
+  }).passthrough(),
+]);
+
 // Create user schema (BMS + Sochiot)
 export const createUserSchema = z.object({
   name: z.string().min(1).max(255),
@@ -29,7 +38,7 @@ export const createUserSchema = z.object({
   
   // Access & Features
   access: z.nativeEnum(AccessLevel).default(AccessLevel.BOTH),
-  features: z.record(z.string(), z.boolean()).optional().default({}),
+  features: z.record(z.string(), z.any()).optional().default({}),
   preferredView: z.string().optional(),
   
   // Status
