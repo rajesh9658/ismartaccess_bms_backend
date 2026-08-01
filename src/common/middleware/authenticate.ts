@@ -3,6 +3,10 @@ import { UnauthorizedError } from '../errors/HttpErrors';
 import { getUserMeDetails, BMSUser } from '../utils/api-client';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../utils/logger';
+import { JwtService } from '../../modules/identity/application/jwt.service';
+import { prisma } from '../../config/prisma';
+
+const jwtService = new JwtService();
 
 /**
  * Extended Request with user info
@@ -68,8 +72,35 @@ export async function authenticate(
       return next();
     }
 
-    // Call auth engine to validate token and get user details
-    const user = await getUserMeDetails(token);
+    // 1. Attempt local BMS JWT verification first
+    let user: BMSUser | null = null;
+    const decodedBmsJwt = jwtService.verifyAccessToken(token);
+
+    if (decodedBmsJwt && decodedBmsJwt.sub) {
+      const localUser = await prisma.user.findUnique({ where: { id: decodedBmsJwt.sub } });
+      if (localUser && localUser.status === 'ACTIVE') {
+        user = {
+          id: localUser.id,
+          name: localUser.name,
+          email: localUser.email,
+          roles: [localUser.role],
+          permissions: decodedBmsJwt.permissions || [],
+          isRootUser: localUser.role === 'SUPER_ADMIN',
+          organizationId: localUser.sochiotUserId || 0,
+          organizationName: 'BMS',
+          organizationType: 'SAAS',
+          preferredZoneId: null,
+          preferredZoneType: null,
+          timezone: 'Asia/Kolkata',
+          zoneList: (localUser.zoneLocations as any) || [],
+        };
+      }
+    }
+
+    // 2. If not local BMS token, fallback to Sochiot Auth Engine token verification
+    if (!user) {
+      user = await getUserMeDetails(token);
+    }
 
     if (!user || !user.id) {
       throw new UnauthorizedError('Invalid token or user not found', 'TOKEN_INVALID');
