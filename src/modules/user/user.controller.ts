@@ -21,19 +21,17 @@ export class UserController {
    * Get available roles from Sochiot
    */
   static getRoles = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    // const siteId = req.siteId!;
-    const roles = await userService.getAvailableRoles( req.token);
+    const roles = await userService.getAvailableRoles(req.token);
     sendSuccess(res, roles);
   });
 
   /**
    * GET /api/v1/users/all
    * Get all users from Sochiot (for admin)
-   * Uses the admin's token to fetch users from Sochiot
    */
   static getAllSochiotUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
-    const siteId = isSuperAdmin && !req.query.siteId ? undefined : (Number(req.query.siteId) || req.siteId!);
+    const siteId = isSuperAdmin && !req.query.siteId ? undefined : (Number(req.query.siteId) || req.siteId);
     
     const { search, roleId, enabled, page, pageSize } = req.query;
     
@@ -60,11 +58,10 @@ export class UserController {
     const validated = createUserSchema.parse(req.body);
     const siteId = validated.siteId || req.siteId;
     
-    if(!siteId){
-        res.status(400).json({error:"Provide siteId in request body"});
-        return;
+    if (!siteId) {
+      res.status(400).json({ error: 'Provide siteId in request body' });
+      return;
     }
-    console.log(siteId,"from user controller")
 
     const user = await userService.createUser(
       siteId,
@@ -78,14 +75,14 @@ export class UserController {
 
   /**
    * GET /api/v1/users
-   * Get all BMS users for the current site
+   * Get all BMS users with filters
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
-    const { search, roleId, enabled, siteId: querySiteId } = userQuerySchema.parse(req.query);
+    const { search, role, status, scopeType, scopeId, siteId: querySiteId } = userQuerySchema.parse(req.query);
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
-    const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId!);
+    const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
 
     const { data, total } = await userService.getUsers(
       siteId,
@@ -93,8 +90,10 @@ export class UserController {
       pageSize,
       {
         search,
-        roleId: roleId ? Number(roleId) : undefined,
-        enabled,
+        role,
+        status,
+        scopeType,
+        scopeId,
       }
     );
 
@@ -103,11 +102,21 @@ export class UserController {
   });
 
   /**
+   * GET /api/v1/users/:userId
+   * Get user by ID
+   */
+  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+    const user = await userService.getUserById(userId, req.user, req.siteId);
+    sendSuccess(res, user);
+  });
+
+  /**
    * GET /api/v1/users/me
    * Get current user profile
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.user.id);
+    const userId = req.user.id;
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
     let featurePermissions: Record<string, boolean> = {};
@@ -123,17 +132,15 @@ export class UserController {
     } else if (req.siteId) {
       try {
         const localUser = await userService.getUserById(userId, req.user, req.siteId);
-        featurePermissions = localUser.featurePermissions as Record<string, boolean>;
+        featurePermissions = ((localUser as any)?.features || {}) as Record<string, boolean>;
       } catch (error) {
         // Not locally found
       }
     }
 
-    // Rename permissions back to 'authorities' to match Sochiot
     const { permissions, ...restUser } = req.user;
     const authorities = [...permissions];
     
-    // Add BMS superadmin permission
     if (isSuperAdmin && !authorities.includes('PERM_MANAGE_ALL')) {
       authorities.push('PERM_MANAGE_ALL');
     }
@@ -148,13 +155,17 @@ export class UserController {
   });
 
   /**
-   * GET /api/v1/users/:userId
-   * Get user by ID
+   * GET /api/v1/users/scope/:scopeType/:scopeId
+   * Get users by scope
    */
-  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
-    const user = await userService.getUserById(userId, req.user, req.siteId);
-    sendSuccess(res, user);
+  static getByScope = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const scopeType = req.params.scopeType as string;
+    const scopeId = req.params.scopeId as string;
+    const users = await userService.getUsersByScope(
+      scopeType as any,
+      scopeId
+    );
+    sendSuccess(res, users);
   });
 
   /**
@@ -162,7 +173,7 @@ export class UserController {
    * Update user
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
     const validated = updateUserSchema.parse(req.body);
 
     const user = await userService.updateUser(
@@ -178,10 +189,10 @@ export class UserController {
 
   /**
    * DELETE /api/v1/users/:userId
-   * Delete user (soft delete)
+   * Delete user (hard delete)
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
 
     await userService.deleteUser(userId, req.token, req.user, req.siteId);
     sendSuccess(res, { message: 'User deleted successfully' });
@@ -192,7 +203,7 @@ export class UserController {
    * Sync user from Sochiot
    */
   static sync = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
 
     const user = await userService.syncUserFromSochiot(userId, req.token);
     sendSuccess(res, user);
@@ -203,7 +214,7 @@ export class UserController {
    * Update user's feature permissions
    */
   static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
     const { permissions } = req.body;
 
     const user = await userService.updateFeaturePermissions(
@@ -215,18 +226,7 @@ export class UserController {
 
     sendSuccess(res, user);
   });
-
-  /**
-   * GET /api/v1/users/site/:siteId
-   * Get all BMS users for a site
-   */
-  static getAllUsersOfSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId);
-    
-    // Authorization check
-    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
-    if (!isSuperAdmin && req.siteId !== siteId) {
-      res.status(403).json({ 
+}     res.status(403).json({ 
         success: false, 
         error: { message: 'Access denied: You can only view users for your own site', code: 'ACCESS_DENIED' } 
       });
