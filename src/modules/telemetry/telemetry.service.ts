@@ -6,6 +6,7 @@ import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
 import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../scheduler/telemetryRollup';
 import { env } from '../../config/env';
+import { prisma } from '../../config/prisma';
 import { ResyncTelemetryInput } from './telemetry.dto';
 import logger from '../../common/utils/logger';
 
@@ -250,12 +251,16 @@ export class TelemetryService {
       fromIST.setUTCMinutes(Math.floor(fromIST.getUTCMinutes() / 15) * 15, 0, 0);
       fromDate.setTime(fromIST.getTime() - IST_OFFSET_MS);
     }
-    
-    const toDate = to ? new Date(to) : now;
-    // Align toDate up to nearest 15 minutes boundary in IST
+
+    const requestedToDate = to ? new Date(to) : now;
+    // Never create aggregation windows beyond the current time, even when a
+    // future `to` value is supplied by the caller.
+    const toDate = new Date(Math.min(requestedToDate.getTime(), now.getTime()));
+    // Only aggregate completed 15-minute windows. Rounding up would give the
+    // current partial window a windowEnd in the future.
     {
       const toIST = new Date(toDate.getTime() + IST_OFFSET_MS);
-      toIST.setUTCMinutes(Math.ceil(toIST.getUTCMinutes() / 15) * 15, 0, 0);
+      toIST.setUTCMinutes(Math.floor(toIST.getUTCMinutes() / 15) * 15, 0, 0);
       toDate.setTime(toIST.getTime() - IST_OFFSET_MS);
     }
 
@@ -278,6 +283,13 @@ export class TelemetryService {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
       daysDiff: Math.round(daysDiff * 10) / 10,
+    });
+
+    // Clean up any premature/future snapshots where windowEnd is beyond now
+    await prisma.telemetrySnapshot.deleteMany({
+      where: {
+        windowEnd: { gt: now },
+      },
     });
 
     // Pre-fetch device-field pairs once
@@ -311,11 +323,6 @@ export class TelemetryService {
         );
         succeeded += rollupResult.succeeded;
         failed += rollupResult.failed;
-        
-        // Paused for now since telemetry aggregate is not used
-        // const aggResult = await this.aggregationService.aggregate15MinWindow(intervalStart, intervalEnd, targetDeviceId);
-        // succeeded += aggResult.succeeded;
-        // failed += aggResult.failed;
       } catch (err) {
         logger.error(`Error during telemetry resync interval batch ${i}`, err);
         failed++;
@@ -325,27 +332,27 @@ export class TelemetryService {
     }
 
     try {
-      // Align hourly windows to IST boundaries
+      // Align hourly windows to IST boundaries - ONLY completed 1-hour windows
       let hourlyStart = new Date(fromDate);
       {
         const hIST = new Date(hourlyStart.getTime() + IST_OFFSET_MS);
         hIST.setUTCMinutes(0, 0, 0);
         hourlyStart.setTime(hIST.getTime() - IST_OFFSET_MS);
       }
-      while (hourlyStart.getTime() < toDate.getTime()) {
+      while (hourlyStart.getTime() + 60 * 60 * 1000 <= toDate.getTime()) {
         const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
         await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId, deviceFieldPairs);
         hourlyStart = hourlyEnd;
       }
 
-      // Align daily windows to IST midnight
+      // Align daily windows to IST midnight - ONLY completed 24-hour days
       let dailyStart = new Date(fromDate);
       {
         const dIST = new Date(dailyStart.getTime() + IST_OFFSET_MS);
         dIST.setUTCHours(0, 0, 0, 0);
         dailyStart.setTime(dIST.getTime() - IST_OFFSET_MS);
       }
-      while (dailyStart.getTime() < toDate.getTime()) {
+      while (dailyStart.getTime() + 24 * 60 * 60 * 1000 <= toDate.getTime()) {
         const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
         await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId, deviceFieldPairs);
         dailyStart = dailyEnd;
