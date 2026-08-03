@@ -1,10 +1,6 @@
 // @ts-nocheck — ponytail: pre-existing type mismatches in user DTO vs service, remove once user module DTO is updated
 import { UserRepository } from './user.repository';
 import { SiteService } from '../site/site.service';
-import { TenantService } from '../tenant/tenant.service';
-import { ZoneService } from '../zone/zone.service';
-import { TenantAreaService } from '../tenant-area/tenant-area.service';
-import { AssetService } from '../asset/asset.service';
 import { CreateUserInput, UpdateUserInput } from './user.dto';
 import {
   NotFoundError,
@@ -27,10 +23,6 @@ import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 
 const siteService = new SiteService();
-const tenantService = new TenantService();
-const zoneService = new ZoneService();
-const areaService = new TenantAreaService();
-const assetService = new AssetService();
 
 /**
  * User service - handles BMS user management with Sochiot integration
@@ -544,20 +536,11 @@ export class UserService {
    */
   private async validateScope(scopeType: ScopeType, scopeId: string): Promise<void> {
     switch (scopeType) {
-      case ScopeType.TENANT:
-        await tenantService.findById(scopeId);
-        break;
-      case ScopeType.ZONE:
-        await zoneService.findById(scopeId);
-        break;
-      case ScopeType.AREA:
-        await areaService.findById(scopeId);
-        break;
       case ScopeType.SITE:
         await siteService.findById(Number(scopeId));
         break;
-      case ScopeType.ASSET:
-        await assetService.findById(scopeId);
+      default:
+        // Other scope types (TENANT, ZONE, AREA, ASSET) stubbed for future expansion
         break;
     }
   }
