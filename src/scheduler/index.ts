@@ -1,6 +1,6 @@
-import cron from 'node-cron';
-import { runTelemetryRollup } from './telemetryRollup';
-import { startRawTelemetryScheduler } from './raw-telemetry-scheduler';
+import cron, { ScheduledTask } from 'node-cron';
+import { runTelemetryRollup, checkAndAutoResync } from './telemetryRollup';
+import { startRawTelemetryScheduler, stopRawTelemetryScheduler } from './raw-telemetry-scheduler';
 import logger from '../common/utils/logger';
 import { SnapshotInterval } from '../generated/prisma/client';
 // import { AggregationService } from '../services/aggregation.service';
@@ -18,6 +18,10 @@ import { SnapshotInterval } from '../generated/prisma/client';
  * - Daily rollup: At 18:40 UTC (00:10 IST) — just after IST midnight
  */
 
+let fifteenMinJob: ScheduledTask | null = null;
+let hourlyJob: ScheduledTask | null = null;
+let dailyJob: ScheduledTask | null = null;
+let autoResyncJob: ScheduledTask | null = null;
 let isSchedulerInitialized = false;
 
 /**
@@ -41,29 +45,19 @@ export function startScheduler(): void {
   // ============================================
 
   // 15-min rollup - runs at */15 * * * *
-  const fifteenMinJob = cron.schedule('*/15 * * * *', async () => {
+  fifteenMinJob = cron.schedule('*/15 * * * *', async () => {
     logger.info('Running 15-min telemetry rollup...');
     try {
       // Run old rollup (updates telemetry_snapshots)
       await runTelemetryRollup(SnapshotInterval.MIN_15);
       logger.info('15-min telemetry rollup completed');
-      
-      // Run new aggregate engine (updates telemetry_aggregates) - paused for now
-      // logger.info('Running new 15-min telemetry aggregation engine...');
-      // const now = new Date();
-      // const roundedMinutes = Math.floor(now.getMinutes() / 15) * 15;
-      // const windowEnd = new Date(now);
-      // windowEnd.setMinutes(roundedMinutes, 0, 0);
-      // const windowStart = new Date(windowEnd.getTime() - 15 * 60 * 1000);
-      // await aggregationService.aggregate15MinWindow(windowStart, windowEnd);
-      // logger.info('New 15-min telemetry aggregation engine completed');
     } catch (error) {
       logger.error('15-min telemetry rollup/aggregation failed:', error);
     }
   });
 
   // Hourly rollup - runs at 5 minutes past each hour (5 * * * *)
-  const hourlyJob = cron.schedule('5 * * * *', async () => {
+  hourlyJob = cron.schedule('5 * * * *', async () => {
     logger.info('Running hourly telemetry rollup...');
     try {
       await runTelemetryRollup(SnapshotInterval.HOURLY);
@@ -74,7 +68,7 @@ export function startScheduler(): void {
   });
 
   // Daily rollup - runs at 18:40 UTC = 00:10 IST (just after IST midnight)
-  const dailyJob = cron.schedule('40 18 * * *', async () => {
+  dailyJob = cron.schedule('40 18 * * *', async () => {
     logger.info('Running daily telemetry rollup...');
     try {
       await runTelemetryRollup(SnapshotInterval.DAILY);
@@ -84,17 +78,22 @@ export function startScheduler(): void {
     }
   });
 
+  // ============================================
+  // 3. Auto-resync: detect memory-card events and backfill
+  // ============================================
+  // Runs at 2,17,32,47 past each hour (2 min after each 15-min rollup)
+  autoResyncJob = cron.schedule('2,17,32,47 * * * *', async () => {
+    logger.info('Running auto-resync check for memory-card events...');
+    try {
+      await checkAndAutoResync();
+      logger.info('Auto-resync check completed');
+    } catch (error) {
+      logger.error('Auto-resync check failed:', error);
+    }
+  });
+
   isSchedulerInitialized = true;
   logger.info('All scheduler jobs started successfully');
-
-  // Graceful shutdown for cron jobs
-  process.on('SIGTERM', () => {
-    logger.info('Stopping all scheduler jobs...');
-    fifteenMinJob.stop();
-    hourlyJob.stop();
-    dailyJob.stop();
-    isSchedulerInitialized = false;
-  });
 }
 
 /**
@@ -104,8 +103,29 @@ export function stopScheduler(): void {
   if (!isSchedulerInitialized) {
     return;
   }
-  logger.info('Stopping scheduler...');
+  logger.info('Stopping scheduler jobs...');
+  
+  stopRawTelemetryScheduler();
+
+  if (fifteenMinJob) {
+    fifteenMinJob.stop();
+    fifteenMinJob = null;
+  }
+  if (hourlyJob) {
+    hourlyJob.stop();
+    hourlyJob = null;
+  }
+  if (dailyJob) {
+    dailyJob.stop();
+    dailyJob = null;
+  }
+  if (autoResyncJob) {
+    autoResyncJob.stop();
+    autoResyncJob = null;
+  }
+  
   isSchedulerInitialized = false;
+  logger.info('Scheduler jobs stopped');
 }
 
 /**

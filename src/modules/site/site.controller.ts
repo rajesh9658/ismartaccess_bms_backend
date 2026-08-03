@@ -4,6 +4,8 @@ import { createSiteSchema, updateSiteSchema } from './site.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
+import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { apiRequest } from '../../common/utils/api-client';
 
 const siteService = new SiteService();
 
@@ -23,18 +25,35 @@ export class SiteController {
 
   /**
    * GET /api/v1/sites
-   * Get all sites with pagination
+   * Get all sites accessible to the logged-in user
    */
-  static getAll = catchAsync(async (req: Request, res: Response) => {
+  static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const token = req.token;
+    const isSuperAdmin = req.user?.permissions?.includes('PERM_SUPER_ADMIN') || req.user?.isRootUser;
+
+    let sites: any[] = [];
+
+    if (token) {
+      try {
+        const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
+        sites = await siteService.getAccessibleSites(meResponse);
+      } catch (error) {
+        // Fallback if /me call fails
+      }
+    }
+
+    // Only fallback to all sites if the user is a superadmin and no specific site list was retrieved
+    if (sites.length === 0 && isSuperAdmin) {
+      const { page, pageSize } = parsePagination(req.query);
+      const { isActive } = req.query;
+      const isActiveBool = isActive === 'true' ? true : isActive === 'false' ? false : undefined;
+      const { data } = await siteService.findAll(page, pageSize, isActiveBool);
+      sites = data;
+    }
+
     const { page, pageSize } = parsePagination(req.query);
-    const { isActive } = req.query;
-    
-    const isActiveBool = isActive === 'true' ? true : isActive === 'false' ? false : undefined;
-    
-    const { data, total } = await siteService.findAll(page, pageSize, isActiveBool);
-    const meta = buildMeta(total, page, pageSize);
-    
-    sendSuccess(res, data, meta);
+    const meta = buildMeta(sites.length, page, pageSize);
+    sendSuccess(res, sites, meta);
   });
 
   /**

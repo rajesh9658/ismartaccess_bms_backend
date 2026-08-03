@@ -15,7 +15,6 @@ import {
   getUserFromSochiot,
   updateUserInSochiot,
   deleteUserFromSochiot,
-  extractZoneLocations,
   SochiotRole,
   BMSUser,
 } from '../../common/utils/api-client';
@@ -34,14 +33,12 @@ export class UserService {
   }
 
   /**
-   * Get available roles from Sochiot for a site's organization
+   * Get available roles from Sochiot
    */
   async getAvailableRoles(token: string): Promise<SochiotRole[]> {
-    // const site = await siteService.findById(siteId);
-
     try {
       const { list: roles } = await getAllRoles(token);
-      return roles
+      return roles;
     } catch (error) {
       logger.error('Failed to fetch roles from Sochiot', { error });
       throw new BadRequestError('Failed to fetch available roles', 'ROLE_FETCH_FAILED');
@@ -50,7 +47,6 @@ export class UserService {
 
   /**
    * Get all users from Sochiot for the current site
-   * Uses the admin's token to fetch users
    */
   async getSochiotUsers(
     siteId: number | undefined,
@@ -64,12 +60,9 @@ export class UserService {
     }
   ): Promise<any> {
     try {
-      // Fetch users from Sochiot
       const response = await apiRequest('GET', '/api/auth-engine/user/all', null, { token });
-
       let users = response.list || [];
 
-      // Filter users by organization if siteId is provided
       if (siteId !== undefined) {
         const site = await siteService.findById(siteId);
         users = users.filter((user: any) =>
@@ -77,7 +70,6 @@ export class UserService {
         );
       }
 
-      // Apply filters
       if (filters?.search) {
         const searchLower = filters.search.toLowerCase();
         users = users.filter((user: any) =>
@@ -94,17 +86,14 @@ export class UserService {
         users = users.filter((user: any) => user.enabled === filters.enabled);
       }
 
-      // Check which users exist in BMS
-      const bmsUsers = await this.repository.findAll(siteId, 0, 1000, {});
+      const bmsUsers = await this.repository.findAll(undefined, 0, 1000);
       const bmsUserIds = new Set(bmsUsers.data.map(u => u.sochiotUserId));
 
-      // Add BMS sync status to each user
       const usersWithStatus = users.map((user: any) => ({
         ...user,
         syncedToBMS: bmsUserIds.has(user.id),
       }));
 
-      // Pagination
       const page = filters?.page || 1;
       const pageSize = filters?.pageSize || 20;
       const startIndex = (page - 1) * pageSize;
@@ -117,7 +106,6 @@ export class UserService {
         totalPages: Math.ceil(usersWithStatus.length / pageSize),
         list: paginatedUsers,
       };
-
     } catch (error) {
       logger.error('Failed to fetch users from Sochiot', { error, siteId });
       throw new BadRequestError('Failed to fetch users from Sochiot', 'USER_FETCH_FAILED');
@@ -131,28 +119,26 @@ export class UserService {
     siteId: number,
     data: CreateUserInput,
     token: string,
-    createdByUserId?: string
+    createdByUserId?: string | number
   ) {
-    console.log(siteId)
     const site = await siteService.findById(siteId);
 
-    // Check if user already exists in BMS
-    const existing = await this.repository.findByEmail(data.email, siteId);
+    // Check if user already exists
+    const existing = await this.repository.findByEmail(data.email);
     if (existing) {
       throw new ConflictError(
-        `User with email ${data.email} already exists in this site`,
+        `User with email ${data.email} already exists`,
         'USER_ALREADY_EXISTS'
       );
     }
 
-    // Validate role belongs to this organization
+    // Validate role
     const role = await getRoleById(data.roleId, token);
     if (!role) {
       throw new BadRequestError(`Invalid role ID: ${data.roleId}`, 'INVALID_ROLE');
     }
 
-    // Create user in Sochiot auth engine
-    // Determine roleType for Sochiot API endpoint: /api/auth-engine/user/{roleType}
+    // Determine roleType for Sochiot
     const roleType = data.user_type || role.roleType || 'SYSTEM';
 
     let sochiotUserId: number;
@@ -164,7 +150,7 @@ export class UserService {
           organizationId: site.organizationId,
           user_type: roleType,
           roleId: data.roleId,
-          enabled: data.enabled,
+          enabled: data.enabled !== undefined ? data.enabled : true,
           zoneLocations: data.zoneLocations || [],
         },
         token,
@@ -188,7 +174,7 @@ export class UserService {
       );
     }
 
-    // Create user in BMS database
+    // Create user in BMS
     const bmsUser = await this.repository.create({
       siteId,
       sochiotUserId,
@@ -197,10 +183,10 @@ export class UserService {
       roleId: data.roleId,
       roleName: role.name,
       organizationId: site.organizationId,
-      organizationType: site.organizationType ?? undefined,
-      featurePermissions: data.featurePermissions || {},
-      enabled: data.enabled,
+      organizationType: site.organizationType || undefined,
       userType: roleType,
+      featurePermissions: data.featurePermissions,
+      enabled: data.enabled,
     });
 
     logger.info('User created in BMS', {
@@ -217,7 +203,7 @@ export class UserService {
   }
 
   /**
-   * Get all BMS users for a site
+   * Get all BMS users with filters
    */
   async getUsers(
     siteId: number | undefined,
@@ -229,75 +215,28 @@ export class UserService {
       enabled?: boolean;
     }
   ) {
-    if (siteId !== undefined) {
-      await siteService.findById(siteId);
-    }
     const skip = (page - 1) * pageSize;
     return this.repository.findAll(siteId, skip, pageSize, filters);
   }
 
   /**
-   * Get user by ID (globally with site boundary checks)
+   * Get user by ID
    */
-  async getUserById(userId: number, executor: BMSUser, executorSiteId?: number) {
+  async getUserById(
+    userId: number,
+    executor?: BMSUser,
+    executorSiteId?: number
+  ) {
     const user = await this.repository.findById(userId);
     if (!user) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    const isExecutorSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
-    
-    // Non-superadmins can only view users within their own site
-    if (!isExecutorSuperAdmin && executorSiteId !== user.siteId) {
-      throw new ForbiddenError(
-        `Access denied: You can only view users within your own site`,
-        'ACCESS_DENIED'
-      );
+    if (executor) {
+      this.checkUserManagementAccess(executor, executorSiteId, user, 'view');
     }
 
     return user;
-  }
-
-  /**
-   * Helper to validate user management operations (deletes, updates, permission changes)
-   */
-  private checkUserManagementAccess(
-    executor: BMSUser,
-    executorSiteId: number | undefined,
-    targetUser: { siteId: number; roleName: string; id: number },
-    operation: string
-  ): void {
-    const isExecutorSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
-
-    // 1. Superadmin can manage anyone in any site
-    if (isExecutorSuperAdmin) {
-      return;
-    }
-
-    // 2. Non-superadmins (site admins) must belong to the same site
-    if (executorSiteId !== targetUser.siteId) {
-      throw new ForbiddenError(
-        `Access denied: You can only manage users within your own site`,
-        'ACCESS_DENIED'
-      );
-    }
-
-    // 3. Site admins cannot delete or modify other admins or superadmins
-    const isTargetAdminOrSuper = /admin/i.test(targetUser.roleName || '');
-    if (isTargetAdminOrSuper) {
-      throw new ForbiddenError(
-        `Access denied: You cannot ${operation} an admin or superadmin`,
-        'ACCESS_DENIED'
-      );
-    }
-
-    // 4. Cannot modify or delete self
-    if (Number(executor.id) === targetUser.id) {
-      throw new BadRequestError(
-        `Access denied: You cannot ${operation} your own user account`,
-        'SELF_MANAGEMENT_DENIED'
-      );
-    }
   }
 
   /**
@@ -307,7 +246,7 @@ export class UserService {
     userId: number,
     data: UpdateUserInput,
     token: string,
-    executor: BMSUser,
+    executor?: BMSUser,
     executorSiteId?: number
   ) {
     const targetUser = await this.repository.findById(userId);
@@ -315,89 +254,64 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
+    if (executor) {
+      this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
+    }
 
-    const updatePayload: {
-      name?: string;
-      email?: string;
-      roleId?: number;
-      roleName?: string;
-      enabled?: boolean;
-      featurePermissions?: any;
-    } = {
+    const sochiotUserId = targetUser.sochiotUserId || targetUser.id;
+    if (sochiotUserId && (data.roleId !== undefined || data.enabled !== undefined || data.name || data.email)) {
+      try {
+        const sochiotUser = await getUserFromSochiot(sochiotUserId, token);
+        const roleType = data.user_type || targetUser.userType || 'SYSTEM';
+
+        const updatePayload: any = {
+          name: data.name || targetUser.name,
+          email: data.email || targetUser.email,
+          organizationId: sochiotUser?.organizationId,
+          user_type: roleType,
+          enabled: data.enabled !== undefined ? data.enabled : targetUser.enabled,
+          version: sochiotUser?.version,
+        };
+
+        if (data.roleId !== undefined) {
+          updatePayload.roleId = data.roleId;
+        }
+
+        await updateUserInSochiot(sochiotUserId, updatePayload, token, roleType);
+        logger.info('User updated in Sochiot', { sochiotUserId, userId });
+      } catch (error: any) {
+        logger.error('Failed to update user in Sochiot', {
+          error: error.message,
+          userId,
+          sochiotUserId,
+        });
+        throw new BadRequestError(
+          `Failed to update user in Sochiot: ${error.message}`,
+          'SOCHIOT_USER_UPDATE_FAILED'
+        );
+      }
+    }
+
+    let roleName = targetUser.roleName;
+    if (data.roleId && data.roleId !== targetUser.roleId) {
+      const role = await getRoleById(data.roleId, token);
+      if (role) {
+        roleName = role.name;
+      }
+    }
+
+    const updatedUser = await this.repository.update(userId, {
       name: data.name,
       email: data.email,
       roleId: data.roleId,
+      roleName,
       enabled: data.enabled,
       featurePermissions: data.featurePermissions,
-    };
-
-    // If updating role, validate it
-    if (data.roleId) {
-      const role = await getRoleById(data.roleId, token);
-      if (!role) {
-        throw new BadRequestError(`Invalid role ID: ${data.roleId}`, 'INVALID_ROLE');
-      }
-      updatePayload.roleName = role.name;
-    }
-
-    // Determine roleType: use from request body, fall back to stored userType, then default to SYSTEM
-    const roleType = data.user_type || targetUser.userType || 'SYSTEM';
-
-    // Fetch user from Sochiot to get version, organizationId, user_type, and current zoneLocations
-    const sochiotUser = await getUserFromSochiot(targetUser.sochiotUserId, token, roleType);
-    if (!sochiotUser) {
-      throw new NotFoundError(
-        `User with Sochiot ID ${targetUser.sochiotUserId} not found in Sochiot`,
-        'SOCHIOT_USER_NOT_FOUND'
-      );
-    }
-
-    const updatedName = data.name !== undefined ? data.name : sochiotUser.name;
-    const updatedEmail = data.email !== undefined ? data.email : sochiotUser.email;
-    const updatedRoleId = data.roleId !== undefined ? data.roleId : sochiotUser.role?.id;
-    const updatedEnabled = data.enabled !== undefined ? data.enabled : sochiotUser.enabled;
-    const updatedZoneLocations = data.zoneLocations !== undefined ? data.zoneLocations : extractZoneLocations(sochiotUser);
-
-    // Update user in Sochiot auth engine
-    try {
-      await updateUserInSochiot(
-        targetUser.sochiotUserId,
-        {
-          name: updatedName,
-          email: updatedEmail,
-          organizationId: sochiotUser.organizationId,
-          user_type: roleType,
-          roleId: updatedRoleId,
-          enabled: updatedEnabled,
-          version: sochiotUser.version,
-          zoneLocations: updatedZoneLocations,
-        },
-        token,
-        roleType
-      );
-      logger.info('User updated in Sochiot', {
-        sochiotUserId: targetUser.sochiotUserId,
-        userId,
-      });
-    } catch (error: any) {
-      logger.error('Failed to update user in Sochiot', {
-        error: error.message,
-        userId,
-        sochiotUserId: targetUser.sochiotUserId,
-      });
-      throw new BadRequestError(
-        `Failed to update user in Sochiot: ${error.message}`,
-        'SOCHIOT_USER_UPDATE_FAILED'
-      );
-    }
-
-    const updatedUser = await this.repository.update(userId, updatePayload);
+    });
 
     logger.info('User updated in BMS', {
       userId,
-      siteId: targetUser.siteId,
-      updatedBy: executor.id,
+      updatedBy: executor?.id,
       changes: Object.keys(data),
     });
 
@@ -405,50 +319,54 @@ export class UserService {
   }
 
   /**
-   * Delete user (hard delete from database)
+   * Delete user
    */
-  async deleteUser(userId: number, token: string, executor: BMSUser, executorSiteId?: number) {
+  async deleteUser(
+    userId: number,
+    token: string,
+    executor?: BMSUser,
+    executorSiteId?: number
+  ) {
     const targetUser = await this.repository.findById(userId);
     if (!targetUser) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
-
-    // First delete user from Sochiot
-    try {
-      // Use stored userType to determine which Sochiot endpoint to call
-      const roleType = targetUser.userType || 'SYSTEM';
-      await deleteUserFromSochiot(targetUser.sochiotUserId, token, roleType);
-      logger.info('User deleted from Sochiot', {
-        sochiotUserId: targetUser.sochiotUserId,
-        userId,
-      });
-    } catch (error: any) {
-      logger.error('Failed to delete user from Sochiot', {
-        error: error.message,
-        userId,
-        sochiotUserId: targetUser.sochiotUserId,
-      });
-      throw new BadRequestError(
-        `Failed to delete user from Sochiot: ${error.message}`,
-        'SOCHIOT_USER_DELETE_FAILED'
-      );
+    if (executor) {
+      this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
     }
 
-    const deleted = await this.repository.hardDelete(userId, targetUser.siteId);
+    const sochiotUserId = targetUser.sochiotUserId || targetUser.id;
+    if (sochiotUserId) {
+      try {
+        const roleType = targetUser.userType || 'SYSTEM';
+        await deleteUserFromSochiot(sochiotUserId, token, roleType);
+        logger.info('User deleted from Sochiot', { sochiotUserId, userId });
+      } catch (error: any) {
+        logger.error('Failed to delete user from Sochiot', {
+          error: error.message,
+          userId,
+          sochiotUserId,
+        });
+        throw new BadRequestError(
+          `Failed to delete user from Sochiot: ${error.message}`,
+          'SOCHIOT_USER_DELETE_FAILED'
+        );
+      }
+    }
 
-    logger.info('User hard deleted from database', {
+    const deleted = await this.repository.hardDelete(userId);
+
+    logger.info('User deleted from BMS', {
       userId,
-      siteId: targetUser.siteId,
-      deletedBy: executor.id,
+      deletedBy: executor?.id,
     });
 
     return deleted;
   }
 
   /**
-   * Sync user from Sochiot (update BMS user with latest Sochiot data)
+   * Sync user from Sochiot
    */
   async syncUserFromSochiot(userId: number, token: string) {
     const bmsUser = await this.repository.findById(userId);
@@ -456,8 +374,13 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
+    const sochiotUserId = bmsUser.sochiotUserId || bmsUser.id;
+    if (!sochiotUserId) {
+      throw new BadRequestError('User does not have a Sochiot user ID', 'SOCHIOT_USER_ID_MISSING');
+    }
+
     try {
-      const sochiotUser = await getUserFromSochiot(bmsUser.sochiotUserId, token);
+      const sochiotUser = await getUserFromSochiot(sochiotUserId, token);
       if (!sochiotUser) {
         throw new Error('User not found in Sochiot');
       }
@@ -465,12 +388,12 @@ export class UserService {
       const updatedUser = await this.repository.update(userId, {
         name: sochiotUser.name,
         email: sochiotUser.email,
-        enabled: sochiotUser.enabled,
         roleId: sochiotUser.role?.id,
         roleName: sochiotUser.role?.name,
+        enabled: sochiotUser.enabled,
       });
 
-      logger.info('User synced from Sochiot', { userId, sochiotUserId: bmsUser.sochiotUserId });
+      logger.info('User synced from Sochiot', { userId, sochiotUserId });
 
       return updatedUser;
     } catch (error) {
@@ -485,7 +408,7 @@ export class UserService {
   async updateFeaturePermissions(
     userId: number,
     permissions: Record<string, boolean>,
-    executor: BMSUser,
+    executor?: BMSUser,
     executorSiteId?: number
   ) {
     const targetUser = await this.repository.findById(userId);
@@ -493,7 +416,9 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'change permissions on');
+    if (executor) {
+      this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'change permissions on');
+    }
 
     const updatedUser = await this.repository.update(userId, {
       featurePermissions: permissions,
@@ -501,11 +426,39 @@ export class UserService {
 
     logger.info('User feature permissions updated', {
       userId,
-      siteId: targetUser.siteId,
-      updatedBy: executor.id,
+      updatedBy: executor?.id,
       permissions,
     });
 
     return updatedUser;
+  }
+
+  /**
+   * Check user management access
+   */
+  private checkUserManagementAccess(
+    executor: BMSUser,
+    executorSiteId: number | undefined,
+    targetUser: any,
+    operation: string
+  ): void {
+    const isSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
+
+    if (isSuperAdmin) return;
+
+    if (executorSiteId !== undefined && targetUser.siteId !== undefined && executorSiteId !== targetUser.siteId) {
+      throw new ForbiddenError(
+        `Access denied: You can only manage users within your own site`,
+        'ACCESS_DENIED'
+      );
+    }
+
+    // Cannot manage self
+    if (Number(executor.id) === targetUser.id || Number(executor.id) === targetUser.sochiotUserId) {
+      throw new BadRequestError(
+        `Access denied: You cannot ${operation} your own user account`,
+        'SELF_MANAGEMENT_DENIED'
+      );
+    }
   }
 }

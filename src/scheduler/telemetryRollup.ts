@@ -1,5 +1,6 @@
 import { SnapshotInterval, AlarmState } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
+import { env } from '../config/env';
 import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
 import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import logger from '../common/utils/logger';
@@ -20,6 +21,23 @@ function toIST(utcDate: Date): Date {
 /** Shift an IST-offset Date back to UTC */
 function toUTC(istDate: Date): Date {
   return new Date(istDate.getTime() - IST_OFFSET_MS);
+}
+
+/**
+ * Parse generated_at (epoch ms, UTC). Falls back to created_at_timestamp / createdAt.
+ * Handles seconds-vs-ms ambiguity.
+ */
+function parseGeneratedAt(event: any): Date {
+  const val = event.generated_at ?? event.created_at_timestamp ?? event.createdAt;
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  if (typeof val === 'number') {
+    // Heuristic: < year-3000 in ms → treat as seconds
+    if (val < 32503680000) return new Date(val * 1000);
+    return new Date(val);
+  }
+  if (typeof val === 'string') return new Date(val);
+  return new Date();
 }
 
 /**
@@ -77,7 +95,7 @@ export async function getActiveDevicesWithGraphableFields() {
         for (const sochiotDeviceId of sochiotDeviceIds) {
           deviceFieldPairs.push({
             deviceId: device.id,
-            siteId: device.siteId,
+            siteId: device.siteId || 0,
             sochiotDeviceId: sochiotDeviceId,
             fieldKey: setting.sochiotFieldName,
             fieldDef: setting,
@@ -225,11 +243,9 @@ function aggregateNumericValuesInMemory(
     return { numericValues, statusCounts, eventsByTimestamp };
   }
 
-  // Sort events by timestamp (createdAt) to identify first and last values correctly
+  // Sort events by generated_at (device timestamp) to identify first and last values correctly
   const sortedEvents = [...moduleEvents].sort((a, b) => {
-    const tA = new Date(a.createdAt || a.created_at_timestamp || a.generated_at).getTime();
-    const tB = new Date(b.createdAt || b.created_at_timestamp || b.generated_at).getTime();
-    return tA - tB;
+    return parseGeneratedAt(a).getTime() - parseGeneratedAt(b).getTime();
   });
 
   for (const event of sortedEvents) {
@@ -244,7 +260,7 @@ function aggregateNumericValuesInMemory(
       const numericValue = parseFloat(String(fieldValue));
       if (!isNaN(numericValue)) {
         numericValues.push(numericValue);
-        const timestamp = new Date(eventAny.createdAt || eventAny.created_at_timestamp || eventAny.generated_at);
+        const timestamp = parseGeneratedAt(eventAny);
         eventsByTimestamp.set(timestamp, {
           value: numericValue,
           status,
@@ -498,11 +514,12 @@ export async function runTelemetryRollup(
     );
 
     // Fetch all events for these modules in the time window in a single query
+    // Query by generated_at (device timestamp, epoch ms) — the actual measurement time
     let events: any[] = [];
     if (moduleIds.length > 0) {
       events = await DeviceEventModel.find({
         module_id: { $in: moduleIds },
-        createdAt: { $gte: windowStart, $lt: windowEnd },
+        generated_at: { $gte: windowStart.getTime(), $lt: windowEnd.getTime() },
       } as any).lean();
     }
 
@@ -584,5 +601,118 @@ export async function runTelemetryRollup(
     stats.durationMs = Date.now() - startTime;
     logger.error(`Fatal error during telemetry rollup for ${interval}`, { error });
     throw error;
+  }
+}
+
+/**
+ * Auto-resync: detect recently-arrived memory-card events (eventSync=1)
+ * and re-rollup the time windows their generated_at timestamps cover.
+ *
+ * Runs on a schedule (e.g. every 15 min). Only looks at memory-card events
+ * that were *received* in the last polling window (created_at_timestamp)
+ * but whose *device timestamp* (generated_at) falls in the past.
+ *
+ * Caps lookback at AUTO_RESYNC_WINDOW_DAYS from env.
+ */
+export async function checkAndAutoResync(): Promise<void> {
+  const maxLookbackMs = env.AUTO_RESYNC_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  // Only look at memory-card events that arrived in the last 20 minutes
+  // (slight overlap with 15-min schedule to avoid gaps)
+  const recentCutoff = now - 20 * 60 * 1000;
+
+  try {
+    const memoryCardEvents = await DeviceEventModel.find({
+      eventSync: 1,
+      created_at_timestamp: { $gte: recentCutoff },
+    } as any)
+      .select({ generated_at: 1, module_id: 1, _id: 0 })
+      .lean();
+
+    if (memoryCardEvents.length === 0) {
+      logger.debug('Auto-resync: no recent memory-card events found');
+      return;
+    }
+
+    // Compute the time range spanned by these events' generated_at
+    let minGenerated = Infinity;
+    let maxGenerated = -Infinity;
+    for (const evt of memoryCardEvents) {
+      const ga = (evt as any).generated_at;
+      if (typeof ga === 'number' && ga > 0) {
+        if (ga < minGenerated) minGenerated = ga;
+        if (ga > maxGenerated) maxGenerated = ga;
+      }
+    }
+
+    if (minGenerated === Infinity) {
+      logger.warn('Auto-resync: memory-card events found but none had valid generated_at');
+      return;
+    }
+
+    // Cap lookback
+    const oldestAllowed = now - maxLookbackMs;
+    if (minGenerated < oldestAllowed) {
+      logger.warn(`Auto-resync: capping lookback from ${new Date(minGenerated).toISOString()} to ${new Date(oldestAllowed).toISOString()} (${env.AUTO_RESYNC_WINDOW_DAYS} day limit)`);
+      minGenerated = oldestAllowed;
+    }
+
+    // Align to IST 15-min boundaries
+    const rangeStartIST = toIST(new Date(minGenerated));
+    rangeStartIST.setUTCMinutes(Math.floor(rangeStartIST.getUTCMinutes() / 15) * 15, 0, 0);
+    const alignedStart = toUTC(rangeStartIST);
+
+    const rangeEndIST = toIST(new Date(maxGenerated));
+    rangeEndIST.setUTCMinutes(Math.ceil(rangeEndIST.getUTCMinutes() / 15) * 15, 0, 0);
+    const alignedEnd = toUTC(rangeEndIST);
+
+    logger.info(`Auto-resync: re-rolling ${memoryCardEvents.length} memory-card events covering ${alignedStart.toISOString()} - ${alignedEnd.toISOString()}`);
+
+    const deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+
+    // Re-rollup 15-min windows
+    const batchMs = 15 * 60 * 1000;
+    let cursor = new Date(alignedStart);
+    while (cursor.getTime() < alignedEnd.getTime()) {
+      const batchEnd = new Date(Math.min(cursor.getTime() + batchMs, alignedEnd.getTime()));
+      try {
+        await runTelemetryRollup(SnapshotInterval.MIN_15, cursor, batchEnd, undefined, deviceFieldPairs);
+      } catch (err) {
+        logger.error(`Auto-resync: 15-min rollup failed for ${cursor.toISOString()}`, err);
+      }
+      cursor = batchEnd;
+    }
+
+    // Re-rollup hourly windows
+    const hourlyStartIST = toIST(new Date(alignedStart));
+    hourlyStartIST.setUTCMinutes(0, 0, 0);
+    let hourlyCursor = toUTC(hourlyStartIST);
+    while (hourlyCursor.getTime() < alignedEnd.getTime()) {
+      const hourlyEnd = new Date(hourlyCursor.getTime() + 60 * 60 * 1000);
+      try {
+        await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyCursor, hourlyEnd, undefined, deviceFieldPairs);
+      } catch (err) {
+        logger.error(`Auto-resync: hourly rollup failed for ${hourlyCursor.toISOString()}`, err);
+      }
+      hourlyCursor = hourlyEnd;
+    }
+
+    // Re-rollup daily windows
+    const dailyStartIST = toIST(new Date(alignedStart));
+    dailyStartIST.setUTCHours(0, 0, 0, 0);
+    let dailyCursor = toUTC(dailyStartIST);
+    while (dailyCursor.getTime() < alignedEnd.getTime()) {
+      const dailyEnd = new Date(dailyCursor.getTime() + 24 * 60 * 60 * 1000);
+      try {
+        await runTelemetryRollup(SnapshotInterval.DAILY, dailyCursor, dailyEnd, undefined, deviceFieldPairs);
+      } catch (err) {
+        logger.error(`Auto-resync: daily rollup failed for ${dailyCursor.toISOString()}`, err);
+      }
+      dailyCursor = dailyEnd;
+    }
+
+    logger.info('Auto-resync: completed successfully');
+  } catch (error) {
+    logger.error('Auto-resync: fatal error', { error });
   }
 }
