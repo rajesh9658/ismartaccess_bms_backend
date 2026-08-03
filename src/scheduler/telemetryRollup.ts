@@ -683,11 +683,12 @@ export async function checkAndAutoResync(): Promise<void> {
       cursor = batchEnd;
     }
 
-    // Re-rollup hourly windows
+    // Re-rollup hourly windows - ONLY completed 1-hour windows
+    const maxEndMs = Math.min(alignedEnd.getTime(), now);
     const hourlyStartIST = toIST(new Date(alignedStart));
     hourlyStartIST.setUTCMinutes(0, 0, 0);
     let hourlyCursor = toUTC(hourlyStartIST);
-    while (hourlyCursor.getTime() < alignedEnd.getTime()) {
+    while (hourlyCursor.getTime() + 60 * 60 * 1000 <= maxEndMs) {
       const hourlyEnd = new Date(hourlyCursor.getTime() + 60 * 60 * 1000);
       try {
         await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyCursor, hourlyEnd, undefined, deviceFieldPairs);
@@ -697,11 +698,11 @@ export async function checkAndAutoResync(): Promise<void> {
       hourlyCursor = hourlyEnd;
     }
 
-    // Re-rollup daily windows
+    // Re-rollup daily windows - ONLY completed 24-hour days
     const dailyStartIST = toIST(new Date(alignedStart));
     dailyStartIST.setUTCHours(0, 0, 0, 0);
     let dailyCursor = toUTC(dailyStartIST);
-    while (dailyCursor.getTime() < alignedEnd.getTime()) {
+    while (dailyCursor.getTime() + 24 * 60 * 60 * 1000 <= maxEndMs) {
       const dailyEnd = new Date(dailyCursor.getTime() + 24 * 60 * 60 * 1000);
       try {
         await runTelemetryRollup(SnapshotInterval.DAILY, dailyCursor, dailyEnd, undefined, deviceFieldPairs);

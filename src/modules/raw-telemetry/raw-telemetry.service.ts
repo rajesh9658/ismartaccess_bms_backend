@@ -327,7 +327,8 @@ export class RawTelemetryService {
 
     const now = new Date();
     const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
-    const toDate = to ? new Date(to) : now;
+    const requestedTo = to ? new Date(to) : now;
+    const toDate = new Date(Math.min(requestedTo.getTime(), now.getTime()));
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
     if (daysDiff > env.MAX_BACKFILL_DAYS) {
@@ -430,7 +431,8 @@ export class RawTelemetryService {
 
     const now = new Date();
     const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
-    const toDate = to ? new Date(to) : now;
+    const requestedTo = to ? new Date(to) : now;
+    const toDate = new Date(Math.min(requestedTo.getTime(), now.getTime()));
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
     if (daysDiff > env.MAX_BACKFILL_DAYS) {
