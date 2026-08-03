@@ -1,4 +1,3 @@
-// @ts-nocheck — ponytail: pre-existing type mismatches in user DTO vs service, remove once user module DTO is updated
 import { UserRepository } from './user.repository';
 import { SiteService } from '../site/site.service';
 import { CreateUserInput, UpdateUserInput } from './user.dto';
@@ -19,7 +18,6 @@ import {
   SochiotRole,
   BMSUser,
 } from '../../common/utils/api-client';
-import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 
 const siteService = new SiteService();
@@ -88,7 +86,7 @@ export class UserService {
         users = users.filter((user: any) => user.enabled === filters.enabled);
       }
 
-      const bmsUsers = await this.repository.findAll(0, 1000, {});
+      const bmsUsers = await this.repository.findAll(undefined, 0, 1000);
       const bmsUserIds = new Set(bmsUsers.data.map(u => u.sochiotUserId));
 
       const usersWithStatus = users.map((user: any) => ({
@@ -121,7 +119,7 @@ export class UserService {
     siteId: number,
     data: CreateUserInput,
     token: string,
-    createdByUserId?: string
+    createdByUserId?: string | number
   ) {
     const site = await siteService.findById(siteId);
 
@@ -140,11 +138,6 @@ export class UserService {
       throw new BadRequestError(`Invalid role ID: ${data.roleId}`, 'INVALID_ROLE');
     }
 
-    // Validate scope if provided
-    if (data.scopeType && data.scopeId) {
-      await this.validateScope(data.scopeType, data.scopeId);
-    }
-
     // Determine roleType for Sochiot
     const roleType = data.user_type || role.roleType || 'SYSTEM';
 
@@ -157,7 +150,7 @@ export class UserService {
           organizationId: site.organizationId,
           user_type: roleType,
           roleId: data.roleId,
-          enabled: data.status === UserStatus.ACTIVE,
+          enabled: data.enabled !== undefined ? data.enabled : true,
           zoneLocations: data.zoneLocations || [],
         },
         token,
@@ -181,34 +174,19 @@ export class UserService {
       );
     }
 
-    // Determine scope
-    let scopeType = data.scopeType;
-    let scopeId = data.scopeId;
-
-    if (!scopeType && site.tenantId) {
-      // Default to tenant scope if no scope provided
-      scopeType = ScopeType.TENANT;
-      scopeId = site.tenantId;
-    }
-
     // Create user in BMS
     const bmsUser = await this.repository.create({
-      tenantId: site.tenantId || undefined,
+      siteId,
       sochiotUserId,
       name: data.name,
       email: data.email,
-      phone: data.phone ?? undefined,
-      employeeId: data.employeeId ?? undefined,
-      role: data.role,
-      scopeType,
-      scopeId,
-      scopedRoles: data.scopedRoles,
-      access: data.access,
-      features: data.features,
-      zoneLocations: data.zoneLocations,
-      preferredView: data.preferredView,
-      status: data.status,
-      createdBy: createdByUserId,
+      roleId: data.roleId,
+      roleName: role.name,
+      organizationId: site.organizationId,
+      organizationType: site.organizationType || undefined,
+      userType: roleType,
+      featurePermissions: data.featurePermissions,
+      enabled: data.enabled,
     });
 
     logger.info('User created in BMS', {
@@ -233,32 +211,19 @@ export class UserService {
     pageSize: number,
     filters?: {
       search?: string;
-      role?: UserRole;
-      status?: UserStatus;
-      scopeType?: ScopeType;
-      scopeId?: string;
+      roleId?: number;
+      enabled?: boolean;
     }
   ) {
     const skip = (page - 1) * pageSize;
-
-    // If siteId is provided, filter by scope
-    if (siteId !== undefined) {
-      await siteService.findById(siteId);
-      return this.repository.findAll(skip, pageSize, {
-        ...filters,
-        scopeType: ScopeType.SITE,
-        scopeId: String(siteId),
-      });
-    }
-
-    return this.repository.findAll(skip, pageSize, filters);
+    return this.repository.findAll(siteId, skip, pageSize, filters);
   }
 
   /**
    * Get user by ID
    */
   async getUserById(
-    userId: string,
+    userId: number,
     executor?: BMSUser,
     executorSiteId?: number
   ) {
@@ -267,36 +232,18 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    // Check access permissions
     if (executor) {
-      const isSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
-      if (!isSuperAdmin && executorSiteId !== undefined) {
-        const userSiteId = user.scopeId ? Number(user.scopeId) : undefined;
-        if (userSiteId !== undefined && userSiteId !== executorSiteId) {
-          throw new ForbiddenError(
-            'Access denied: You can only view users within your own site',
-            'ACCESS_DENIED'
-          );
-        }
-      }
+      this.checkUserManagementAccess(executor, executorSiteId, user, 'view');
     }
 
     return user;
   }
 
   /**
-   * Get users by scope
-   */
-  async getUsersByScope(scopeType: ScopeType, scopeId: string) {
-    await this.validateScope(scopeType, scopeId);
-    return this.repository.findByScope(scopeType, scopeId);
-  }
-
-  /**
    * Update user
    */
   async updateUser(
-    userId: string,
+    userId: number,
     data: UpdateUserInput,
     token: string,
     executor?: BMSUser,
@@ -307,29 +254,22 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    // Check access permissions
     if (executor) {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
     }
 
-    // Validate new scope if provided
-    if (data.scopeType && data.scopeId) {
-      await this.validateScope(data.scopeType, data.scopeId);
-    }
-
-    // Update in Sochiot if roleId or status changed
-    const sochiotUserId = targetUser.sochiotUserId || Number(targetUser.id);
-    if (sochiotUserId && (data.roleId !== undefined || data.status !== undefined)) {
+    const sochiotUserId = targetUser.sochiotUserId || targetUser.id;
+    if (sochiotUserId && (data.roleId !== undefined || data.enabled !== undefined || data.name || data.email)) {
       try {
         const sochiotUser = await getUserFromSochiot(sochiotUserId, token);
-        const roleType = (targetUser as any).userType || 'SYSTEM';
+        const roleType = data.user_type || targetUser.userType || 'SYSTEM';
 
         const updatePayload: any = {
           name: data.name || targetUser.name,
           email: data.email || targetUser.email,
           organizationId: sochiotUser?.organizationId,
           user_type: roleType,
-          enabled: data.status !== undefined ? data.status === UserStatus.ACTIVE : targetUser.status === UserStatus.ACTIVE,
+          enabled: data.enabled !== undefined ? data.enabled : targetUser.enabled,
           version: sochiotUser?.version,
         };
 
@@ -352,19 +292,21 @@ export class UserService {
       }
     }
 
+    let roleName = targetUser.roleName;
+    if (data.roleId && data.roleId !== targetUser.roleId) {
+      const role = await getRoleById(data.roleId, token);
+      if (role) {
+        roleName = role.name;
+      }
+    }
+
     const updatedUser = await this.repository.update(userId, {
       name: data.name,
       email: data.email,
-      phone: data.phone ?? undefined,
-      employeeId: data.employeeId ?? undefined,
-      role: data.role,
-      scopeType: data.scopeType,
-      scopeId: data.scopeId,
-      scopedRoles: data.scopedRoles,
-      access: data.access,
-      features: data.features,
-      preferredView: data.preferredView,
-      status: data.status,
+      roleId: data.roleId,
+      roleName,
+      enabled: data.enabled,
+      featurePermissions: data.featurePermissions,
     });
 
     logger.info('User updated in BMS', {
@@ -380,7 +322,7 @@ export class UserService {
    * Delete user
    */
   async deleteUser(
-    userId: string,
+    userId: number,
     token: string,
     executor?: BMSUser,
     executorSiteId?: number
@@ -394,11 +336,10 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
     }
 
-    // Delete from Sochiot
-    const sochiotUserId = targetUser.sochiotUserId || Number(targetUser.id);
+    const sochiotUserId = targetUser.sochiotUserId || targetUser.id;
     if (sochiotUserId) {
       try {
-        const roleType = (targetUser as any).userType || 'SYSTEM';
+        const roleType = targetUser.userType || 'SYSTEM';
         await deleteUserFromSochiot(sochiotUserId, token, roleType);
         logger.info('User deleted from Sochiot', { sochiotUserId, userId });
       } catch (error: any) {
@@ -427,13 +368,13 @@ export class UserService {
   /**
    * Sync user from Sochiot
    */
-  async syncUserFromSochiot(userId: string, token: string) {
+  async syncUserFromSochiot(userId: number, token: string) {
     const bmsUser = await this.repository.findById(userId);
     if (!bmsUser) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    const sochiotUserId = bmsUser.sochiotUserId || Number(bmsUser.id);
+    const sochiotUserId = bmsUser.sochiotUserId || bmsUser.id;
     if (!sochiotUserId) {
       throw new BadRequestError('User does not have a Sochiot user ID', 'SOCHIOT_USER_ID_MISSING');
     }
@@ -447,8 +388,9 @@ export class UserService {
       const updatedUser = await this.repository.update(userId, {
         name: sochiotUser.name,
         email: sochiotUser.email,
-        role: sochiotUser.role?.name as UserRole || bmsUser.role,
-        status: sochiotUser.enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE,
+        roleId: sochiotUser.role?.id,
+        roleName: sochiotUser.role?.name,
+        enabled: sochiotUser.enabled,
       });
 
       logger.info('User synced from Sochiot', { userId, sochiotUserId });
@@ -464,7 +406,7 @@ export class UserService {
    * Update user's feature permissions
    */
   async updateFeaturePermissions(
-    userId: string,
+    userId: number,
     permissions: Record<string, boolean>,
     executor?: BMSUser,
     executorSiteId?: number
@@ -479,7 +421,7 @@ export class UserService {
     }
 
     const updatedUser = await this.repository.update(userId, {
-      features: permissions,
+      featurePermissions: permissions,
     });
 
     logger.info('User feature permissions updated', {
@@ -504,44 +446,19 @@ export class UserService {
 
     if (isSuperAdmin) return;
 
-    // Non-superadmins must be in the same site
-    const targetSiteId = targetUser.scopeId ? Number(targetUser.scopeId) : undefined;
-    if (executorSiteId !== undefined && targetSiteId !== undefined && executorSiteId !== targetSiteId) {
+    if (executorSiteId !== undefined && targetUser.siteId !== undefined && executorSiteId !== targetUser.siteId) {
       throw new ForbiddenError(
         `Access denied: You can only manage users within your own site`,
         'ACCESS_DENIED'
       );
     }
 
-    // Cannot manage admin/superadmin
-    const roleStr = String(targetUser.role || '');
-    if (/admin/i.test(roleStr)) {
-      throw new ForbiddenError(
-        `Access denied: You cannot ${operation} an admin`,
-        'ACCESS_DENIED'
-      );
-    }
-
     // Cannot manage self
-    if (String(executor.id) === String(targetUser.id) || Number(executor.id) === targetUser.sochiotUserId) {
+    if (Number(executor.id) === targetUser.id || Number(executor.id) === targetUser.sochiotUserId) {
       throw new BadRequestError(
         `Access denied: You cannot ${operation} your own user account`,
         'SELF_MANAGEMENT_DENIED'
       );
-    }
-  }
-
-  /**
-   * Validate scope exists
-   */
-  private async validateScope(scopeType: ScopeType, scopeId: string): Promise<void> {
-    switch (scopeType) {
-      case ScopeType.SITE:
-        await siteService.findById(Number(scopeId));
-        break;
-      default:
-        // Other scope types (TENANT, ZONE, AREA, ASSET) stubbed for future expansion
-        break;
     }
   }
 }

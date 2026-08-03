@@ -1,4 +1,3 @@
-// @ts-nocheck — ponytail: pre-existing type mismatches in user DTO, remove once user module DTO is updated
 import { Response } from 'express';
 import { UserService } from './user.service';
 import {
@@ -80,7 +79,7 @@ export class UserController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
-    const { search, role, status, scopeType, scopeId, siteId: querySiteId } = userQuerySchema.parse(req.query);
+    const { search, roleId, enabled, siteId: querySiteId } = userQuerySchema.parse(req.query);
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
@@ -91,10 +90,8 @@ export class UserController {
       pageSize,
       {
         search,
-        role,
-        status,
-        scopeType,
-        scopeId,
+        roleId,
+        enabled,
       }
     );
 
@@ -107,7 +104,7 @@ export class UserController {
    * Get user by ID
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
+    const userId = Number(req.params.userId);
     const user = await userService.getUserById(userId, req.user, req.siteId);
     sendSuccess(res, user);
   });
@@ -117,7 +114,7 @@ export class UserController {
    * Get current user profile
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.user.id;
+    const userId = Number(req.user.id);
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
     let featurePermissions: Record<string, boolean> = {};
@@ -133,7 +130,7 @@ export class UserController {
     } else if (req.siteId) {
       try {
         const localUser = await userService.getUserById(userId, req.user, req.siteId);
-        featurePermissions = ((localUser as any)?.features || {}) as Record<string, boolean>;
+        featurePermissions = ((localUser as any)?.featurePermissions || {}) as Record<string, boolean>;
       } catch (error) {
         // Not locally found
       }
@@ -160,13 +157,18 @@ export class UserController {
    * Get users by scope
    */
   static getByScope = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const scopeType = req.params.scopeType as string;
-    const scopeId = req.params.scopeId as string;
-    const users = await userService.getUsersByScope(
-      scopeType as any,
-      scopeId
-    );
-    sendSuccess(res, users);
+    const { page, pageSize } = parsePagination(req.query);
+    const { search, roleId, enabled } = userQuerySchema.parse(req.query);
+    const siteId = req.params.scopeType === 'SITE' ? Number(req.params.scopeId) : req.siteId;
+
+    const { data, total } = await userService.getUsers(siteId, page, pageSize, {
+      search,
+      roleId,
+      enabled,
+    });
+
+    const meta = buildMeta(total, page, pageSize);
+    sendSuccess(res, data, meta);
   });
 
   /**
@@ -174,7 +176,7 @@ export class UserController {
    * Update user
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
+    const userId = Number(req.params.userId);
     const validated = updateUserSchema.parse(req.body);
 
     const user = await userService.updateUser(
@@ -193,7 +195,7 @@ export class UserController {
    * Delete user (hard delete)
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
+    const userId = Number(req.params.userId);
 
     await userService.deleteUser(userId, req.token, req.user, req.siteId);
     sendSuccess(res, { message: 'User deleted successfully' });
@@ -204,7 +206,7 @@ export class UserController {
    * Sync user from Sochiot
    */
   static sync = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
+    const userId = Number(req.params.userId);
 
     const user = await userService.syncUserFromSochiot(userId, req.token);
     sendSuccess(res, user);
@@ -215,7 +217,7 @@ export class UserController {
    * Update user's feature permissions
    */
   static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
+    const userId = Number(req.params.userId);
     const { permissions } = req.body;
 
     const user = await userService.updateFeaturePermissions(
@@ -228,4 +230,3 @@ export class UserController {
     sendSuccess(res, user);
   });
 }
-
