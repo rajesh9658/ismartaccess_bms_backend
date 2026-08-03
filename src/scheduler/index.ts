@@ -1,5 +1,5 @@
 import cron, { ScheduledTask } from 'node-cron';
-import { runTelemetryRollup } from './telemetryRollup';
+import { runTelemetryRollup, checkAndAutoResync } from './telemetryRollup';
 import { startRawTelemetryScheduler, stopRawTelemetryScheduler } from './raw-telemetry-scheduler';
 import logger from '../common/utils/logger';
 import { SnapshotInterval } from '../generated/prisma/client';
@@ -21,6 +21,7 @@ import { SnapshotInterval } from '../generated/prisma/client';
 let fifteenMinJob: ScheduledTask | null = null;
 let hourlyJob: ScheduledTask | null = null;
 let dailyJob: ScheduledTask | null = null;
+let autoResyncJob: ScheduledTask | null = null;
 let isSchedulerInitialized = false;
 
 /**
@@ -77,6 +78,20 @@ export function startScheduler(): void {
     }
   });
 
+  // ============================================
+  // 3. Auto-resync: detect memory-card events and backfill
+  // ============================================
+  // Runs at 2,17,32,47 past each hour (2 min after each 15-min rollup)
+  autoResyncJob = cron.schedule('2,17,32,47 * * * *', async () => {
+    logger.info('Running auto-resync check for memory-card events...');
+    try {
+      await checkAndAutoResync();
+      logger.info('Auto-resync check completed');
+    } catch (error) {
+      logger.error('Auto-resync check failed:', error);
+    }
+  });
+
   isSchedulerInitialized = true;
   logger.info('All scheduler jobs started successfully');
 }
@@ -103,6 +118,10 @@ export function stopScheduler(): void {
   if (dailyJob) {
     dailyJob.stop();
     dailyJob = null;
+  }
+  if (autoResyncJob) {
+    autoResyncJob.stop();
+    autoResyncJob = null;
   }
   
   isSchedulerInitialized = false;

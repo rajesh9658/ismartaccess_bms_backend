@@ -42,6 +42,11 @@ const envSchema = z.object({
 
   // Reports
   REPORT_OUTPUT_DIR: z.string().default('./reports'),
+
+  // Auto-resync & backfill limits
+  AUTO_RESYNC_WINDOW_DAYS: z.string().default('15').transform(Number),
+  MAX_BACKFILL_DAYS: z.string().default('365').transform(Number),
+  BACKFILL_BATCH_DAYS: z.string().default('1').transform(Number),
 });
 
 const result = envSchema.safeParse(process.env);

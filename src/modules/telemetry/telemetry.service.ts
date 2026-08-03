@@ -5,7 +5,7 @@ import { AreaService } from '../area/area.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
 import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../scheduler/telemetryRollup';
-// import { AggregationService } from '../../services/aggregation.service';
+import { env } from '../../config/env';
 import { ResyncTelemetryInput } from './telemetry.dto';
 import logger from '../../common/utils/logger';
 
@@ -243,7 +243,7 @@ export class TelemetryService {
     }
 
     const now = new Date();
-    const fromDate = from ? new Date(from) : new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
+    const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
     // Align fromDate down to nearest 15 minutes boundary in IST
     {
       const fromIST = new Date(fromDate.getTime() + IST_OFFSET_MS);
@@ -260,9 +260,9 @@ export class TelemetryService {
     }
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysDiff > 15) {
+    if (daysDiff > env.MAX_BACKFILL_DAYS) {
       throw new BadRequestError(
-        'Date range cannot exceed 15 days',
+        `Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`,
         'RESYNC_DATE_RANGE_EXCEEDED'
       );
     }
