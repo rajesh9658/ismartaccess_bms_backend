@@ -13,6 +13,67 @@ export class SiteService {
   }
 
   /**
+   * Get accessible sites from the Sochiot /me response
+   */
+  async getAccessibleSites(meResponse: any) {
+    const locations = this.parseAccessibleLocations(meResponse);
+    const locationIds = locations.map(l => l.locationId).filter((id): id is number => typeof id === 'number');
+    const orgId = meResponse?.organizationId || meResponse?.userZoneLocationVO?.organizationId;
+
+    if (locationIds.length > 0) {
+      return this.repository.findBySochiotLocationIds(locationIds);
+    }
+
+    if (orgId) {
+      return this.repository.findByOrganizationId(Number(orgId));
+    }
+
+    return [];
+  }
+
+  /**
+   * Parse /me response to collect all locations accessible to the user
+   */
+  parseAccessibleLocations(meResponse: any) {
+    const locations: any[] = [];
+
+    function traverse(node: any) {
+      if (!node) return;
+      
+      if (Array.isArray(node.companyList)) node.companyList.forEach(traverse);
+      if (Array.isArray(node.clientList)) node.clientList.forEach(traverse);
+      if (Array.isArray(node.consumers)) node.consumers.forEach(traverse);
+      if (Array.isArray(node.zoneVOS)) node.zoneVOS.forEach(traverse);
+      if (Array.isArray(node.zoneList)) node.zoneList.forEach(traverse);
+      if (Array.isArray(node.subZones)) node.subZones.forEach(traverse);
+      if (Array.isArray(node.locationList)) node.locationList.forEach(traverse);
+      
+      if (Array.isArray(node.locations)) {
+        node.locations.forEach((loc: any) => {
+          if (loc && loc.id !== undefined) {
+            locations.push({
+              locationId: loc.id,
+              name: loc.name,
+              organizationId: meResponse?.organizationId || node.organizationId,
+              address: loc.address,
+              city: loc.city,
+              state: loc.state
+            });
+          }
+        });
+      }
+    }
+
+    if (meResponse?.userZoneLocationVO) {
+      traverse(meResponse.userZoneLocationVO);
+    }
+    if (meResponse?.zoneList) {
+      traverse({ zoneList: meResponse.zoneList });
+    }
+    return locations;
+  }
+
+  /**
    * Create a new site
    * @throws ConflictError if sochiotLocationId already exists
    */
