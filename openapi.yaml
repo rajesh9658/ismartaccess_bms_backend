@@ -121,6 +121,8 @@ paths:
       tags: [Auth]
       summary: Logout User
       description: Revokes current refresh token and clears auth cookies.
+      security:
+        - BearerAuth: []
       responses:
         '200':
           description: Logged out successfully
@@ -128,6 +130,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessMessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /auth/forgot-password:
     post:
@@ -1456,19 +1460,55 @@ components:
         rememberMe:
           type: boolean
 
+    AuthUser:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "Super Admin"
+        email:
+          type: string
+          format: email
+          example: "sa@ismartaccess.com"
+        role:
+          $ref: '#/components/schemas/UserRole'
+        permissions:
+          type: array
+          items:
+            type: string
+          example: ["*"]
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+        zoneLocations:
+          type: array
+          items:
+            type: object
+        scopeType:
+          type: string
+          example: "TENANT"
+        scopeId:
+          type: string
+          example: "cmsfq874j0002bsiaumzb92j7"
+
     AuthResponse:
       type: object
       properties:
-        accessToken:
-          type: string
-        tokenType:
-          type: string
-          example: "Bearer"
-        expiresIn:
-          type: integer
-          example: 900
-        user:
-          $ref: '#/components/schemas/User'
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/AuthUser'
+            accessToken:
+              type: string
+              example: "eyJhbGciOiJIUzI1Ni..."
+            expiresIn:
+              type: integer
+              example: 900
 
     CreateUserRequest:
       type: object
