@@ -17,18 +17,22 @@ export class EmailService {
 
   private initialize(): void {
     try {
+      const smtpUser = (env.SMTP_USER || '').replace(/^["']|["']$/g, '').trim();
+      const smtpPass = (env.SMTP_PASS || '').replace(/^["']|["']$/g, '').trim();
+      const smtpFrom = (env.SMTP_FROM || '').replace(/^["']|["']$/g, '').trim();
+
       // Load config from environment
       this.config = {
         host: env.SMTP_HOST || 'smtp.gmail.com',
         port: parseInt(env.SMTP_PORT || '587'),
         secure: env.SMTP_SECURE === 'true',
         auth: {
-          user: env.SMTP_USER || '',
-          pass: env.SMTP_PASS || '',
+          user: smtpUser,
+          pass: smtpPass,
         },
-        from: (env.SMTP_FROM && env.SMTP_FROM.includes('<'))
-          ? env.SMTP_FROM
-          : `"${env.SMTP_FROM_NAME || 'iSmartAccess BMS'}" <${env.SMTP_FROM || env.SMTP_USER || 'noreply@bms-platform.com'}>`,
+        from: (smtpFrom && smtpFrom.includes('<'))
+          ? smtpFrom
+          : `"${env.SMTP_FROM_NAME || 'iSmartAccess BMS'}" <${smtpFrom || smtpUser || 'noreply@bms-platform.com'}>`,
         replyTo: env.SMTP_REPLY_TO,
         tls: env.SMTP_TLS !== 'false',
       };

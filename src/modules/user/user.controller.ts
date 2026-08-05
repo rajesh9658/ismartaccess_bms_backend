@@ -56,11 +56,16 @@ export class UserController {
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const validated = createUserSchema.parse(req.body);
-    const siteId = validated.siteId || req.siteId;
+    let siteId = validated.siteId || req.siteId;
     
-    if (!siteId) {
-      res.status(400).json({ error: 'Provide siteId in request body' });
-      return;
+    // Auto-extract siteId from zoneLocations if not explicitly provided
+    if (!siteId && validated.zoneLocations) {
+      const siteNode = validated.zoneLocations.find(
+        (z: any) => z.zoneNodeType === 'SITE'
+      );
+      if (siteNode && siteNode.zoneNodeId && !isNaN(Number(siteNode.zoneNodeId))) {
+        siteId = Number(siteNode.zoneNodeId);
+      }
     }
 
     const user = await userService.createUser(

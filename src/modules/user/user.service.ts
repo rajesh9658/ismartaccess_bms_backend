@@ -14,7 +14,6 @@ import {
 import {
   apiRequest,
   getAllRoles,
-  getRoleById,
   createUserInSochiot,
   getUserFromSochiot,
   updateUserInSochiot,
@@ -23,13 +22,35 @@ import {
   BMSUser,
 } from '../../common/utils/api-client';
 import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
+import { PasswordService } from '../identity/application/password.service';
+import { NotificationService } from '../notifications/application/notification.service';
+import { prisma } from '../../config/prisma';
+import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
+
+const passwordService = new PasswordService();
+const notificationService = new NotificationService();
 
 const siteService = new SiteService();
 const tenantService = new TenantService();
 const zoneService = new ZoneService();
 const areaService = new TenantAreaService();
 const assetService = new AssetService();
+
+/**
+ * Sanitize user object to remove sensitive auth fields before returning in API response
+ */
+export function sanitizeUser<T extends Record<string, any>>(user: T | null): any {
+  if (!user) return user;
+  const {
+    passwordHash,
+    salt,
+    mfaSecret,
+    mfaBackupCodes,
+    ...cleanUser
+  } = user;
+  return cleanUser;
+}
 
 /**
  * User service - handles BMS user management with Sochiot integration
@@ -122,15 +143,18 @@ export class UserService {
   }
 
   /**
-   * Create a user in BMS and Sochiot
+   * Create a user in BMS
    */
   async createUser(
-    siteId: number,
+    siteId: number | undefined,
     data: CreateUserInput,
-    token: string,
+    token?: string,
     createdByUserId?: string
   ) {
-    const site = await siteService.findById(siteId);
+    let site: any = null;
+    if (siteId) {
+      site = await siteService.findById(siteId);
+    }
 
     // Check if user already exists
     const existing = await this.repository.findByEmail(data.email);
@@ -141,71 +165,61 @@ export class UserService {
       );
     }
 
-    // Validate role
-    const role = await getRoleById(data.roleId, token);
-    if (!role) {
-      throw new BadRequestError(`Invalid role ID: ${data.roleId}`, 'INVALID_ROLE');
-    }
-
     // Validate scope if provided
     if (data.scopeType && data.scopeId) {
       await this.validateScope(data.scopeType, data.scopeId);
     }
 
-    // Determine roleType for Sochiot
-    const roleType = data.user_type || role.roleType || 'SYSTEM';
-
-    let sochiotUserId: number;
-    try {
-      sochiotUserId = await createUserInSochiot(
-        {
-          name: data.name,
-          email: data.email,
-          organizationId: site.organizationId,
-          user_type: roleType,
-          roleId: data.roleId,
-          enabled: data.status === UserStatus.ACTIVE,
-          zoneLocations: data.zoneLocations || [],
-        },
-        token,
-        roleType
-      );
-
-      logger.info('User created in Sochiot', {
-        sochiotUserId,
-        email: data.email,
-        siteId,
-      });
-    } catch (error: any) {
-      logger.error('Failed to create user in Sochiot', {
-        error: error.message,
-        email: data.email,
-        siteId,
-      });
-      throw new BadRequestError(
-        `Failed to create user in Sochiot: ${error.message}`,
-        'SOCHIOT_USER_CREATE_FAILED'
-      );
-    }
-
     // Determine scope
     let scopeType = data.scopeType;
     let scopeId = data.scopeId;
+    const tenantId = data.tenantId || site?.tenantId || undefined;
 
-    if (!scopeType && site.tenantId) {
+    if (!scopeType && tenantId) {
       // Default to tenant scope if no scope provided
       scopeType = ScopeType.TENANT;
-      scopeId = site.tenantId;
+      scopeId = tenantId;
+    }
+
+    // Hash password if provided
+    let passwordHash: string | undefined;
+    if (data.password) {
+      passwordHash = await passwordService.hash(data.password);
+    }
+
+    // Optional Sochiot sync (runs asynchronously in background if roleId is provided)
+    if (data.roleId && token && site?.organizationId) {
+      const roleType = data.user_type || 'SYSTEM';
+      const syncData = {
+        name: data.name,
+        email: data.email,
+        organizationId: site.organizationId,
+        user_type: roleType,
+        roleId: data.roleId,
+        enabled: data.status === UserStatus.ACTIVE,
+        zoneLocations: data.zoneLocations || [],
+      };
+      
+      createUserInSochiot(syncData, token, roleType)
+        .then((sochiotUserId) => {
+          logger.info('User synchronized to Sochiot', { sochiotUserId, email: data.email });
+        })
+        .catch((error: any) => {
+          logger.warn('Skipped/Failed Sochiot user sync, user created in BMS local auth', {
+            error: error.message,
+            email: data.email,
+          });
+        });
     }
 
     // Create user in BMS
     const bmsUser = await this.repository.create({
-      tenantId: site.tenantId || undefined,
-      sochiotUserId,
+      tenantId,
       name: data.name,
       email: data.email,
       phone: data.phone ?? undefined,
       employeeId: data.employeeId ?? undefined,
+      passwordHash,
       role: data.role,
       scopeType,
       scopeId,
@@ -220,15 +234,40 @@ export class UserService {
 
     logger.info('User created in BMS', {
       userId: bmsUser.id,
-      sochiotUserId,
       siteId,
       createdBy: createdByUserId,
     });
 
-    return {
-      ...bmsUser,
-      sochiotUserId,
-    };
+    // Generate password reset token in DB and send welcome email in background (non-blocking)
+    const resetToken = passwordService.generateToken(32);
+    const resetCode = passwordService.generateToken(6).toUpperCase();
+    const expiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24 hours
+
+    prisma.passwordReset.create({
+      data: {
+        userId: bmsUser.id,
+        token: resetToken,
+        resetCode,
+        expiresAt,
+      },
+    }).then(() => {
+      const setupPasswordUrl = `${env.FRONTEND_URL}/reset-password?token=${resetToken}`;
+      return notificationService.sendInvitation(
+        bmsUser.email,
+        bmsUser.name || 'User',
+        setupPasswordUrl,
+        'System Administrator',
+        bmsUser.role,
+        'Welcome to iSmartAccess BMS! Please click the link below to set up your password.'
+      );
+    }).catch((emailErr: any) => {
+      logger.error('Failed to send welcome/password setup email to new user', {
+        error: emailErr.message,
+        userId: bmsUser.id,
+      });
+    });
+
+    return sanitizeUser(bmsUser);
   }
 
   /**
@@ -249,16 +288,22 @@ export class UserService {
     const skip = (page - 1) * pageSize;
 
     // If siteId is provided, filter by scope
+    let result;
     if (siteId !== undefined) {
       await siteService.findById(siteId);
-      return this.repository.findAll(skip, pageSize, {
+      result = await this.repository.findAll(skip, pageSize, {
         ...filters,
         scopeType: ScopeType.SITE,
         scopeId: String(siteId),
       });
+    } else {
+      result = await this.repository.findAll(skip, pageSize, filters);
     }
 
-    return this.repository.findAll(skip, pageSize, filters);
+    return {
+      data: result.data.map(sanitizeUser),
+      total: result.total,
+    };
   }
 
   /**
@@ -288,7 +333,7 @@ export class UserService {
       }
     }
 
-    return user;
+    return sanitizeUser(user);
   }
 
   /**
@@ -296,7 +341,8 @@ export class UserService {
    */
   async getUsersByScope(scopeType: ScopeType, scopeId: string) {
     await this.validateScope(scopeType, scopeId);
-    return this.repository.findByScope(scopeType, scopeId);
+    const users = await this.repository.findByScope(scopeType, scopeId);
+    return users.map(sanitizeUser);
   }
 
   /**
@@ -380,7 +426,7 @@ export class UserService {
       changes: Object.keys(data),
     });
 
-    return updatedUser;
+    return sanitizeUser(updatedUser);
   }
 
   /**

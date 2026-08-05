@@ -23,10 +23,11 @@ export const featureAccessSchema = z.union([
   }).passthrough(),
 ]);
 
-// Create user schema (BMS + Sochiot)
+// Create user schema
 export const createUserSchema = z.object({
   name: z.string().min(1).max(255),
   email: z.string().email(),
+  password: z.string().min(6).optional(),
   phone: z.string().optional().nullable(),
   employeeId: z.string().optional().nullable(),
   
@@ -44,9 +45,9 @@ export const createUserSchema = z.object({
   // Status
   status: z.nativeEnum(UserStatus).default(UserStatus.ACTIVE),
   
-  // Sochiot integration
-  roleId: z.number().int().positive('Role ID is required'),
-  user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM'),
+  // Optional Sochiot integration
+  roleId: z.number().int().positive().optional(),
+  user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM').optional(),
   zoneLocations: z.array(zoneLocationSchema).optional().default([]),
   
   // BMS specific

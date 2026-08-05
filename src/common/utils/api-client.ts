@@ -481,27 +481,41 @@ export async function getUserFromSochiot(userId: number, token: string, roleType
 }
 
 /**
+ * Helper to check if user is a Super Admin (via isRootUser, SUPER_ADMIN role, or PERM_SUPER_ADMIN permission)
+ */
+export function isSuperAdminUser(user: BMSUser): boolean {
+  if (!user) return false;
+  return (
+    user.isRootUser === true ||
+    Boolean(user.roles && user.roles.some(r => r === 'SUPER_ADMIN' || r === 'PERM_SUPER_ADMIN')) ||
+    Boolean(user.permissions && user.permissions.some(p => p === 'PERM_SUPER_ADMIN' || p === 'SUPER_ADMIN'))
+  );
+}
+
+/**
  * Check if user has specific permission
  * Handles both direct permission check and super admin override
  */
 export function hasPermission(user: BMSUser, requiredPermission: string): boolean {
+  if (!user) return false;
   // Super admin has all permissions
-  if (user.permissions.includes('PERM_SUPER_ADMIN')) {
+  if (isSuperAdminUser(user)) {
     return true;
   }
   
   // Check specific permission
-  return user.permissions.includes(requiredPermission);
+  return Boolean(user.permissions && user.permissions.includes(requiredPermission));
 }
 
 /**
  * Check if user has any of the required permissions
  */
 export function hasAnyPermission(user: BMSUser, requiredPermissions: string[]): boolean {
-  if (user.permissions.includes('PERM_SUPER_ADMIN')) {
+  if (!user) return false;
+  if (isSuperAdminUser(user)) {
     return true;
   }
-  return requiredPermissions.some(p => user.permissions.includes(p));
+  return Boolean(user.permissions && requiredPermissions.some(p => user.permissions.includes(p)));
 }
 
 /**
@@ -595,8 +609,8 @@ export async function getLocationHierarchy(locationId: number): Promise<any> {
 export function extractAccessibleLocationIds(user: BMSUser): number[] {
   const locationIds: number[] = [];
   
-  // For root users, they have access to all locations
-  if (user.isRootUser) {
+  // For root / super admin users, they have access to all locations
+  if (isSuperAdminUser(user)) {
     return [];
   }
   
