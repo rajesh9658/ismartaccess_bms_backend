@@ -1,9 +1,12 @@
 import { TenantRepository } from './tenant.repository';
 import { CreateTenantInput, UpdateTenantInput } from './tenant.dto';
+import { CompanyService } from '../company/company.service';
 import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+
+const companyService = new CompanyService();
 
 export class TenantService {
   private repository: TenantRepository;
@@ -16,6 +19,14 @@ export class TenantService {
    * Create a new tenant with default zone and area
    */
   async create(data: CreateTenantInput, userId?: string) {
+    // Ensure companyId is resolved
+    if (!data.companyId) {
+      const defaultCompany = await companyService.getOrCreateDefaultCompany();
+      data.companyId = defaultCompany.id;
+    } else {
+      await companyService.findById(data.companyId);
+    }
+
     // Check if tenant with same Sochiot org ID exists
     if (data.sochiotOrgId) {
       const existing = await this.repository.findBySochiotOrgId(data.sochiotOrgId);

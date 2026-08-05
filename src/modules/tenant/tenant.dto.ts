@@ -5,6 +5,7 @@ import { SubscriptionType, SubscriptionPeriod, TenantStatus, BMSServiceTemplate 
  * Create Tenant DTO
  */
 export const createTenantSchema = z.object({
+  companyId: z.string().optional().nullable(),
   name: z.string().min(1, 'Name is required').max(255),
   email: z.string().email('Invalid email format'),
   phone: z.string().optional().nullable(),

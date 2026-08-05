@@ -58,14 +58,32 @@ async function main() {
   console.log(`  ✅ Super Admin created: ${superAdmin.email}`);
 
   // ============================================================
+  // 1.5. Create SAAS Company
+  // ============================================================
+  console.log('\n🏢 Creating SAAS Company...');
+
+  const company = await prisma.company.upsert({
+    where: { code: 'SAAS_HQ' },
+    update: {},
+    create: {
+      name: 'SAAS Headquarters',
+      code: 'SAAS_HQ',
+      email: 'hq@saascompany.com',
+      status: 'ACTIVE',
+    },
+  });
+  console.log(`  ✅ SAAS Company created: ${company.name}`);
+
+  // ============================================================
   // 2. Create Organization/Tenant
   // ============================================================
   console.log('\n🏢 Creating Organization/Tenant...');
 
   const tenant = await prisma.tenant.upsert({
     where: { sochiotOrgId: 7 },
-    update: {},
+    update: { companyId: company.id },
     create: {
+      companyId: company.id,
       name: 'sochiot',
       email: 'info@sochiot.com',
       phone: '+91-1234567890',

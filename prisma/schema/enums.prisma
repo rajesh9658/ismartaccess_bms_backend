@@ -153,6 +153,12 @@ enum OrganizationStatus {
   SUSPENDED
 }
 
+enum CompanyStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
 enum TenantStatus {
   ACTIVE
   INACTIVE
@@ -236,6 +242,7 @@ enum UserRole {
 }
 
 enum ScopeType {
+  COMPANY
   TENANT
   ZONE
   AREA

@@ -1,5 +1,26 @@
+model Company {
+  id           String        @id @default(cuid())
+  name         String
+  code         String?       @unique
+  email        String?
+  phone        String?
+  address      String?
+  sochiotOrgId Int?          @unique
+  status       CompanyStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  deletedAt    DateTime?
+
+  tenants      Tenant[]
+  users        User[]
+
+  @@map("companies")
+}
+
 model Tenant {
   id                String   @id @default(cuid())
+  companyId         String?
+  company           Company? @relation(fields: [companyId], references: [id])
   name              String
   email             String
   phone             String?
@@ -33,6 +54,7 @@ model Tenant {
   sites             Site[]
   users             User[]
 
+  @@index([companyId])
   @@map("tenants")
 }
 
@@ -214,7 +236,9 @@ model Asset {
 model User {
   id                String   @id @default(cuid())
   
-  // Tenant (organization level)
+  // SAAS Company & Tenant (organization level)
+  companyId         String?
+  company           Company? @relation(fields: [companyId], references: [id])
   tenantId          String?
   tenant            Tenant?  @relation(fields: [tenantId], references: [id])
   
@@ -268,6 +292,7 @@ model User {
   passwordResets    PasswordReset[]
   inAppNotifications InAppNotification[]
   
+  @@index([companyId])
   @@index([tenantId])
   @@index([email])
   @@index([scopeType, scopeId])

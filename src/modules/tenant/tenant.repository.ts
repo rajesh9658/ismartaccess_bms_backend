@@ -9,6 +9,7 @@ export class TenantRepository {
   async create(data: CreateTenantInput) {
     return prisma.tenant.create({
       data: {
+        companyId: data.companyId,
         name: data.name,
         email: data.email,
         phone: data.phone,
@@ -134,11 +135,13 @@ export class TenantRepository {
     skip: number,
     take: number,
     filters?: {
+      companyId?: string;
       status?: TenantStatus;
       search?: string;
     }
   ) {
     const where: Prisma.TenantWhereInput = {
+      ...(filters?.companyId && { companyId: filters.companyId }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.search && {
         OR: [

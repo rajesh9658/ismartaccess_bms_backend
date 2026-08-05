@@ -28,6 +28,7 @@ import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from './modules/user/user.routes';
 import aqiDeviationRoutes from './modules/aqi-deviation/aqi-deviation.routes';
 import deviceRuleRoutes from './modules/device role/device_rule.routes';
+import companyRoutes from './modules/company/company.routes';
 import tenantRoutes from './modules/tenant/tenant.routes';
 import zoneRoutes from './modules/zone/zone.routes';
 import tenantAreaRoutes from './modules/tenant-area/tenant-area.routes';
@@ -74,6 +75,7 @@ export function createApp() {
   // API routes
   const apiRouter = express.Router();
   apiRouter.use('/auth', authRoutes);
+  apiRouter.use('/companies', companyRoutes);
   apiRouter.use('/tenants', tenantRoutes);
   apiRouter.use('/users', userRoutes);
   apiRouter.use('/sites', siteRoutes);

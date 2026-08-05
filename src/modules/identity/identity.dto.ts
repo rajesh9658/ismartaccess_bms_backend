@@ -62,7 +62,7 @@ export const authResponseSchema = z.object({
   tokenType: z.string().default('Bearer'),
   expiresIn: z.number(),
   user: z.object({
-    id: z.string(),
+    // id: z.string(),
     name: z.string(),
     email: z.string(),
     role: z.nativeEnum(UserRole),
