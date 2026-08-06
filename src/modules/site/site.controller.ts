@@ -34,7 +34,7 @@ export class SiteController {
     const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
 
     // Call getAccessibleSites()
-    const sites = await siteService.getAccessibleSites(meResponse);
+    const sites = await siteService.getAccessibleSites(meResponse, req.user);
 
     const { page, pageSize } = parsePagination(req.query);
     const meta = buildMeta(sites.length, page, pageSize);

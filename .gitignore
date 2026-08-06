@@ -22,3 +22,5 @@ T&H (1).xlsx
 src/scratch/check_roles.ts
 scratch
 .env.production
+.agent
+

@@ -535,4 +535,105 @@ export class SiteRepository {
     const activeAlarms = Number(alarmResult[0]?.count || 0);
     return { devices, buildings, areas, activeAlarms };
   }
+
+  /**
+   * Get all active sites (for super admin)
+   */
+  async findAllActive() {
+    return prisma.site.findMany({
+      where: { isActive: true },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find sites matching any of the given tenantIds, zoneIds, areaIds, siteIds, or sochiotLocationIds
+   */
+  async findAccessibleSites(params: {
+    tenantIds: string[];
+    zoneIds: string[];
+    areaIds: string[];
+    siteIds: number[];
+    sochiotLocationIds: number[];
+  }) {
+    const orConditions: Prisma.SiteWhereInput[] = [];
+
+    if (params.tenantIds.length > 0) {
+      orConditions.push({ tenantId: { in: params.tenantIds } });
+    }
+    if (params.zoneIds.length > 0) {
+      orConditions.push({ zoneId: { in: params.zoneIds } });
+    }
+    if (params.areaIds.length > 0) {
+      orConditions.push({ areaId: { in: params.areaIds } });
+    }
+    if (params.siteIds.length > 0) {
+      orConditions.push({ id: { in: params.siteIds } });
+    }
+    if (params.sochiotLocationIds.length > 0) {
+      orConditions.push({ sochiotLocationId: { in: params.sochiotLocationIds } });
+    }
+
+    if (orConditions.length === 0) {
+      return [];
+    }
+
+    return prisma.site.findMany({
+      where: {
+        isActive: true,
+        OR: orConditions,
+      },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
 }

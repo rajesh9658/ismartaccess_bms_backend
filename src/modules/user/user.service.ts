@@ -165,6 +165,17 @@ export class UserService {
       );
     }
 
+    // Validate tenantId if provided
+    const tenantId = data.tenantId || site?.tenantId || undefined;
+    if (data.tenantId) {
+      await tenantService.findById(data.tenantId);
+    }
+
+    // Validate all nodes in zoneLocations if provided
+    if (data.zoneLocations && data.zoneLocations.length > 0) {
+      await this.validateZoneLocations(data.zoneLocations);
+    }
+
     // Validate scope if provided
     if (data.scopeType && data.scopeId) {
       await this.validateScope(data.scopeType, data.scopeId);
@@ -173,12 +184,29 @@ export class UserService {
     // Determine scope
     let scopeType = data.scopeType;
     let scopeId = data.scopeId;
-    const tenantId = data.tenantId || site?.tenantId || undefined;
 
-    if (!scopeType && tenantId) {
-      // Default to tenant scope if no scope provided
-      scopeType = ScopeType.TENANT;
-      scopeId = tenantId;
+    if (!scopeType) {
+      if (data.zoneLocations && data.zoneLocations.length > 0) {
+        const zoneNode = data.zoneLocations.find((z: any) => (z.zoneNodeType || '').toUpperCase() === 'ZONE');
+        const siteNode = data.zoneLocations.find((z: any) => ['SITE', 'LOCATION'].includes((z.zoneNodeType || '').toUpperCase()));
+        const tenantNode = data.zoneLocations.find((z: any) => ['TENANT', 'COMPANY', 'CLIENT'].includes((z.zoneNodeType || '').toUpperCase()));
+
+        if (zoneNode && zoneNode.zoneNodeId) {
+          scopeType = ScopeType.ZONE;
+          scopeId = zoneNode.zoneNodeId;
+        } else if (siteNode && siteNode.zoneNodeId) {
+          scopeType = ScopeType.SITE;
+          scopeId = String(siteNode.zoneNodeId);
+        } else if (tenantNode && tenantNode.zoneNodeId) {
+          scopeType = ScopeType.TENANT;
+          scopeId = tenantNode.zoneNodeId;
+        }
+      }
+
+      if (!scopeType && tenantId) {
+        scopeType = ScopeType.TENANT;
+        scopeId = tenantId;
+      }
     }
 
     // Hash password if provided
@@ -368,6 +396,16 @@ export class UserService {
     // Validate new scope if provided
     if (data.scopeType && data.scopeId) {
       await this.validateScope(data.scopeType, data.scopeId);
+    }
+
+    // Validate new zoneLocations if provided
+    if (data.zoneLocations && data.zoneLocations.length > 0) {
+      await this.validateZoneLocations(data.zoneLocations);
+    }
+
+    // Validate new tenantId if provided
+    if (data.tenantId) {
+      await tenantService.findById(data.tenantId);
     }
 
     // Update in Sochiot if roleId or status changed
@@ -604,6 +642,43 @@ export class UserService {
       case ScopeType.ASSET:
         await assetService.findById(scopeId);
         break;
+    }
+  }
+
+  /**
+   * Validate that all entities referenced in zoneLocations exist
+   */
+  private async validateZoneLocations(
+    zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>
+  ): Promise<void> {
+    if (!zoneLocations || !Array.isArray(zoneLocations)) return;
+
+    for (const location of zoneLocations) {
+      if (!location || !location.zoneNodeId) continue;
+      const type = (location.zoneNodeType || '').toUpperCase();
+      switch (type) {
+        case 'ZONE':
+          await zoneService.findById(location.zoneNodeId);
+          break;
+        case 'SITE':
+        case 'LOCATION':
+          const siteId = Number(location.zoneNodeId);
+          if (!isNaN(siteId) && siteId > 0) {
+            await siteService.findById(siteId);
+          }
+          break;
+        case 'TENANT':
+        case 'COMPANY':
+        case 'CLIENT':
+          await tenantService.findById(location.zoneNodeId);
+          break;
+        case 'AREA':
+          await areaService.findById(location.zoneNodeId);
+          break;
+        case 'ASSET':
+          await assetService.findById(location.zoneNodeId);
+          break;
+      }
     }
   }
 }

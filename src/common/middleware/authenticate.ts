@@ -140,16 +140,29 @@ export async function authenticate(
  * Extract siteId from user's zone locations
  * Finds the first location ID from user's zone hierarchy
  */
-function extractSiteIdFromUser(user: BMSUser): number | null {
-  // Check if user has zone locations
-  if (!user.zoneList || user.zoneList.length === 0) {
-    return null;
+function extractSiteIdFromUser(user: BMSUser | any): number | null {
+  // 1. Check zoneLocations array (e.g., from local BMS user or request payload)
+  const zoneLocations = user.zoneLocations || user.zoneList;
+  if (Array.isArray(zoneLocations)) {
+    const siteNode = zoneLocations.find((z: any) => {
+      const type = (z.zoneNodeType || z.type || '').toUpperCase();
+      return type === 'SITE' || type === 'LOCATION';
+    });
+    if (siteNode) {
+      const idStr = siteNode.zoneNodeId || siteNode.id;
+      const num = Number(idStr);
+      if (!isNaN(num) && num > 0) {
+        return num;
+      }
+    }
   }
 
-  // Find the first location from zones
-  for (const zone of user.zoneList) {
-    if (zone.locations && zone.locations.length > 0) {
-      return zone.locations[0].id;
+  // 2. Find the first location from Sochiot zone hierarchy
+  if (user.zoneList && Array.isArray(user.zoneList)) {
+    for (const zone of user.zoneList) {
+      if (zone.locations && zone.locations.length > 0) {
+        return zone.locations[0].id;
+      }
     }
   }
 

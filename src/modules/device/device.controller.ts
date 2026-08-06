@@ -98,7 +98,7 @@ export class DeviceController {
     // Check if user has access to this site
     const token = req.token;
     const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
-    const accessibleSites = await siteService.getAccessibleSites(meResponse);
+    const accessibleSites = await siteService.getAccessibleSites(meResponse, req.user);
     
     if (!accessibleSites.find((s: any) => s.id === siteId)) {
       const { page, pageSize } = parsePagination(req.query);

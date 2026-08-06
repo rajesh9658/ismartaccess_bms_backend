@@ -23,17 +23,116 @@ export class SiteService {
   }
 
   /**
-   * Get accessible sites from the /me response
+   * Get accessible sites for a user based on Sochiot response and/or user's BMS scope & zoneLocations
    */
-  async getAccessibleSites(meResponse: any) {
-    const locations = this.parseAccessibleLocations(meResponse);
-    const locationIds = locations.map(l => l.locationId);
-    
-    if (locationIds.length === 0) {
+  async getAccessibleSites(meResponse: any, user?: any) {
+    const isSuperAdmin =
+      user?.isRootUser ||
+      user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      user?.roles?.includes('SUPER_ADMIN') ||
+      meResponse?.userZoneLocationVO?.rootUser;
+
+    if (isSuperAdmin) {
+      return this.repository.findAllActive();
+    }
+
+    const locationsFromMe = meResponse ? this.parseAccessibleLocations(meResponse) : [];
+    const sochiotLocationIds = locationsFromMe.map(l => l.locationId);
+
+    const tenantIds = new Set<string>();
+    const zoneIds = new Set<string>();
+    const areaIds = new Set<string>();
+    const siteIds = new Set<number>();
+    const extraSochiotLocIds = new Set<number>(sochiotLocationIds);
+
+    const processUserObj = (u: any) => {
+      if (!u) return;
+
+      if (u.tenantId) {
+        tenantIds.add(u.tenantId);
+      }
+
+      if (u.scopeType && u.scopeId) {
+        const scopeStr = String(u.scopeType).toUpperCase();
+        switch (scopeStr) {
+          case 'TENANT':
+            tenantIds.add(u.scopeId);
+            break;
+          case 'ZONE':
+            zoneIds.add(u.scopeId);
+            break;
+          case 'AREA':
+            areaIds.add(u.scopeId);
+            break;
+          case 'SITE':
+            const sid = Number(u.scopeId);
+            if (!isNaN(sid)) {
+              siteIds.add(sid);
+              extraSochiotLocIds.add(sid);
+            }
+            break;
+        }
+      }
+
+      const rawZoneLocations = u.zoneLocations || u.zoneList;
+      if (Array.isArray(rawZoneLocations)) {
+        for (const item of rawZoneLocations) {
+          if (!item) continue;
+          const type = (item.zoneNodeType || item.type || '').toUpperCase();
+          const nodeId = item.zoneNodeId || item.id;
+          if (!nodeId) continue;
+
+          if (type === 'TENANT' || type === 'CLIENT' || type === 'COMPANY') {
+            tenantIds.add(String(nodeId));
+          } else if (type === 'ZONE') {
+            zoneIds.add(String(nodeId));
+          } else if (type === 'AREA') {
+            areaIds.add(String(nodeId));
+          } else if (type === 'SITE' || type === 'LOCATION') {
+            const sid = Number(nodeId);
+            if (!isNaN(sid)) {
+              siteIds.add(sid);
+              extraSochiotLocIds.add(sid);
+            }
+          }
+        }
+      }
+    };
+
+    processUserObj(user);
+
+    if (user?.id || user?.email || user?.sochiotUserId) {
+      const dbUser = await prisma.user.findFirst({
+        where: {
+          OR: [
+            ...(user.id ? [{ id: user.id }] : []),
+            ...(user.email ? [{ email: user.email }] : []),
+            ...(user.sochiotUserId ? [{ sochiotUserId: Number(user.sochiotUserId) }] : []),
+          ],
+        },
+      });
+      if (dbUser) {
+        processUserObj(dbUser);
+      }
+    }
+
+    if (
+      tenantIds.size === 0 &&
+      zoneIds.size === 0 &&
+      areaIds.size === 0 &&
+      siteIds.size === 0 &&
+      extraSochiotLocIds.size === 0
+    ) {
       return [];
     }
-    
-    return this.repository.findBySochiotLocationIds(locationIds);
+
+    return this.repository.findAccessibleSites({
+      tenantIds: Array.from(tenantIds),
+      zoneIds: Array.from(zoneIds),
+      areaIds: Array.from(areaIds),
+      siteIds: Array.from(siteIds),
+      sochiotLocationIds: Array.from(extraSochiotLocIds),
+    });
   }
 
   /**
