@@ -68,15 +68,19 @@ export function startScheduler(): void {
   });
 
   // Daily rollup - runs at 18:40 UTC = 00:10 IST (just after IST midnight)
-  dailyJob = cron.schedule('40 18 * * *', async () => {
-    logger.info('Running daily telemetry rollup...');
-    try {
-      await runTelemetryRollup(SnapshotInterval.DAILY);
-      logger.info('Daily telemetry rollup completed');
-    } catch (error) {
-      logger.error('Daily telemetry rollup failed:', error);
-    }
-  });
+  dailyJob = cron.schedule(
+    '40 18 * * *',
+    async () => {
+      logger.info('Running daily telemetry rollup...');
+      try {
+        await runTelemetryRollup(SnapshotInterval.DAILY);
+        logger.info('Daily telemetry rollup completed');
+      } catch (error) {
+        logger.error('Daily telemetry rollup failed:', error);
+      }
+    },
+    { timezone: 'UTC' }
+  );
 
   // ============================================
   // 3. Auto-resync: detect memory-card events and backfill
@@ -94,6 +98,11 @@ export function startScheduler(): void {
 
   isSchedulerInitialized = true;
   logger.info('All scheduler jobs started successfully');
+
+  // Startup catch-up: run daily rollup once on boot to ensure completed day snapshots exist
+  runTelemetryRollup(SnapshotInterval.DAILY).catch((error) => {
+    logger.error('Startup daily telemetry rollup catch-up failed:', error);
+  });
 }
 
 /**
