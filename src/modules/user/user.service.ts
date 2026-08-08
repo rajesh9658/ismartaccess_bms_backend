@@ -393,6 +393,17 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
     }
 
+    // Validate email uniqueness if email is changed
+    if (data.email && data.email !== targetUser.email) {
+      const existing = await this.repository.findByEmail(data.email);
+      if (existing && existing.id !== userId) {
+        throw new ConflictError(
+          `User with email ${data.email} already exists`,
+          'USER_ALREADY_EXISTS'
+        );
+      }
+    }
+
     // Validate new scope if provided
     if (data.scopeType && data.scopeId) {
       await this.validateScope(data.scopeType, data.scopeId);
