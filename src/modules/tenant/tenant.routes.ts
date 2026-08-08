@@ -12,6 +12,7 @@ router.use(authenticate);
 /**
  * POST /api/v1/tenants
  * Create a new tenant (Super Admin only)
+ * this needs to change to admin also admin create only the tenant of its own
  */
 router.post(
   '/',
