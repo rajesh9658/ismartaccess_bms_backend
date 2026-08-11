@@ -9,14 +9,14 @@ import { SnapshotInterval } from '../../generated/prisma/client';
 export const snapshotQuerySchema = z.object({
   fieldKey: z.string().min(1, 'fieldKey is required'),
   interval: z.nativeEnum(SnapshotInterval).default(SnapshotInterval.HOURLY),
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
 });
 
 // Energy summary query params
 export const energySummaryQuerySchema = z.object({
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
 });
 
 // Area summary params
@@ -37,8 +37,8 @@ export const systemSummaryParamsSchema = z.object({
 
 // Resync query params
 export const resyncTelemetrySchema = z.object({
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
   excludeModuleIds: z.array(z.number().int()).optional().default([]),
   limit: z.number().int().min(1).max(10000).optional().default(1000),
 });
@@ -47,8 +47,8 @@ export const resyncTelemetrySchema = z.object({
 export const rawTelemetryQuerySchema = z.object({
   deviceId: z.number().int().optional(),
   moduleId: z.number().int().optional(),
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
   page: z.string().optional(),
   pageSize: z.string().optional(),
 });
