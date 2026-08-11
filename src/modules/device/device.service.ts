@@ -494,6 +494,34 @@ export class DeviceService {
             throw new NotFoundError(`Device with id ${deviceId} not found`, 'DEVICE_NOT_FOUND');
         }
 
+        // Process settings or template_settings update if provided
+        const rawSettings = data.template_settings || data.settings;
+        if (rawSettings && Array.isArray(rawSettings)) {
+            const settingsToUpdate: DeviceSettingInput[] = rawSettings.map(setting => ({
+                fieldId: setting.fieldId || null,
+                moduleId: setting.moduleId,
+                sochiotFieldName: setting.sochiotFieldName,
+                displayName: setting.displayName,
+                dataType: setting.dataType,
+                unit: setting.unit || null,
+                enumValues: setting.enumValues || [],
+                warningHigh: setting.defaultThresholds?.warningHigh ?? setting.warningHigh ?? null,
+                criticalHigh: setting.defaultThresholds?.criticalHigh ?? setting.criticalHigh ?? null,
+                warningLow: setting.defaultThresholds?.warningLow ?? setting.warningLow ?? null,
+                criticalLow: setting.defaultThresholds?.criticalLow ?? setting.criticalLow ?? null,
+                isCommand: setting.isCommand || false,
+                commandAlias: setting.commandAlias || null,
+                isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
+                isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
+                graphable: setting.graphable !== undefined ? setting.graphable : true,
+                displayOrder: setting.displayOrder || 0,
+                moduleName: setting.moduleName || null,
+                meta: setting.meta || {},
+            }));
+
+            await this.repository.updateSettings(deviceId, settingsToUpdate);
+        }
+
         // Log changes
         const changes: string[] = [];
         if (data.name && data.name !== oldDevice.name) changes.push(`name: ${oldDevice.name} -> ${data.name}`);

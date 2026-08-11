@@ -124,7 +124,11 @@ export const createDeviceSchema = z.object({
 });
 
 // Update Device request schema
-export const updateDeviceSchema = createDeviceSchema.partial();
+export const updateDeviceSchema = createDeviceSchema.partial().extend({
+  template_settings: z.array(deviceSettingSchema).optional(),
+  default_values: deviceDefaultValuesSchema.optional(),
+  rules: z.array(z.unknown()).optional(),
+});
 
 // Update thresholds request schema
 export const updateThresholdsSchema = z.object({
