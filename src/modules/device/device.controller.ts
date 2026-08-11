@@ -124,7 +124,7 @@ export class DeviceController {
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
-    const deviceId = Number(req.params.deviceId);
+    const deviceId = Number(String(req.params.deviceId).replace(/^:/, ''));
     const validated = updateDeviceSchema.parse(req.body);
     const device = await deviceService.update(
       siteId, 

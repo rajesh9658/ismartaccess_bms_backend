@@ -82,10 +82,15 @@ router.get(
 );
 
 /**
- * PATCH /api/v1/sites/:siteId/devices/:deviceId
+ * PATCH / PUT /api/v1/sites/:siteId/devices/:deviceId
  * Update device
  */
 router.patch(
+    '/:deviceId',
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.update)
+);
+router.put(
     '/:deviceId',
     requirePermission('PERM_INST_MANAGE_DEVICE'),
     catchAsync(DeviceController.update)
