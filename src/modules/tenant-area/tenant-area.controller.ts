@@ -123,4 +123,14 @@ export class TenantAreaController {
     const stats = await tenantAreaService.getStats(areaId);
     sendSuccess(res, stats);
   });
+
+  /**
+   * POST /api/v1/areas/:areaId/reactivate
+   * Reactivate area
+   */
+  static reactivate = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const areaId = req.params.areaId as string;
+    const area = await tenantAreaService.reactivate(areaId, req.user?.id);
+    sendSuccess(res, area);
+  });
 }

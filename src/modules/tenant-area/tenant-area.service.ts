@@ -121,6 +121,10 @@ export class TenantAreaService {
       }
     }
 
+    if (data.status === 'ACTIVE') {
+      (data as any).deletedAt = null;
+    }
+
     const updated = await this.repository.update(areaId, data);
 
     // Invalidate cache
@@ -169,6 +173,40 @@ export class TenantAreaService {
     });
 
     return deleted;
+  }
+
+  /**
+   * Reactivate area (clears deletedAt, sets status to ACTIVE, and restores sites)
+   */
+  async reactivate(areaId: string, userId?: string) {
+    const area = await prisma.tenantArea.findUnique({
+      where: { id: areaId },
+    });
+
+    if (!area) {
+      throw new NotFoundError(`Area ${areaId} not found`, 'AREA_NOT_FOUND');
+    }
+
+    const reactivated = await prisma.tenantArea.update({
+      where: { id: areaId },
+      data: { deletedAt: null, status: 'ACTIVE' },
+    });
+
+    // Reactivate associated sites
+    await prisma.site.updateMany({
+      where: { areaId },
+      data: { isActive: true },
+    });
+
+    await this.invalidateCache(areaId);
+
+    logger.info(`Area reactivated: ${reactivated.name} (${reactivated.id})`, {
+      tenantId: area.tenantId,
+      zoneId: area.zoneId,
+      userId,
+    });
+
+    return reactivated;
   }
 
   /**

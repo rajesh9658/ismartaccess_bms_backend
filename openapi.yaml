@@ -891,6 +891,102 @@ paths:
               schema:
                 $ref: '#/components/schemas/TenantArea'
 
+  /areas/{id}:
+    get:
+      tags: [TenantAreas]
+      summary: Get Area Details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Area details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantArea'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [TenantAreas]
+      summary: Update Area
+      description: Update area details such as name, description, features, dashboardTemplate, or status.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantAreaRequest'
+            example:
+              name: "Sector 63 Updated"
+              description: "Updated Sector 63 description"
+      responses:
+        '200':
+          description: Area updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantArea'
+    delete:
+      tags: [TenantAreas]
+      summary: Soft Delete Area
+      description: Soft deletes the area (sets status to INACTIVE and sets deletedAt timestamp) and soft-deletes associated sites.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Area soft-deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantArea'
+
+  /areas/{id}/reactivate:
+    post:
+      tags: [TenantAreas]
+      summary: Reactivate Area
+      description: Reactivates a soft-deleted area by clearing deletedAt, setting status to ACTIVE, and restoring associated sites.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Area reactivated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantArea'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /areas/{id}/hierarchy:
+    get:
+      tags: [TenantAreas]
+      summary: Get Area Hierarchy
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Area hierarchy (area -> sites -> devices)
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /areas/{id}/stats:
+    get:
+      tags: [TenantAreas]
+      summary: Get Area Statistics
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Area statistics summary
+          content:
+            application/json:
+              schema:
+                type: object
+
   # ============================================================
   # F. SITES SERVICE
   # ============================================================
@@ -2012,7 +2108,7 @@ components:
 
     CreateTenantAreaRequest:
       type: object
-      required: [tenantId, zoneId, name]
+      required: [name]
       properties:
         tenantId:
           type: string
@@ -2022,6 +2118,30 @@ components:
           type: string
         description:
           type: string
+        features:
+          type: object
+        dashboardTemplate:
+          type: string
+          default: V1
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+          default: ACTIVE
+
+    UpdateTenantAreaRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        features:
+          type: object
+        dashboardTemplate:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
 
     CreateSiteRequest:
       type: object

@@ -84,4 +84,14 @@ router.get(
   catchAsync(TenantAreaController.getStats)
 );
 
+/**
+ * POST /api/v1/areas/:areaId/reactivate
+ * Reactivate area
+ */
+router.post(
+  '/:areaId/reactivate',
+  requirePermission('ADMIN'),
+  catchAsync(TenantAreaController.reactivate)
+);
+
 export default router;
