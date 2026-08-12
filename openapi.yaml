@@ -556,7 +556,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Create Organization / Tenant
-      description: Creates a new tenant/organization in BMS.
+      description: Creates a new tenant/organization in BMS (Super Admin required).
       requestBody:
         required: true
         content:
@@ -570,7 +570,7 @@ paths:
               phone: "+91-1234567890"
               address: "Sector 63, Noida"
               sochiotOrgId: 7
-              subscription: "PREMIUM"
+              subscription: "BASIC"
       responses:
         '201':
           description: Tenant created successfully
@@ -578,18 +578,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Tenant'
-
-  /tenants/dashboard:
-    get:
-      tags: [Tenants]
-      summary: Get Tenant Overview Dashboard
-      responses:
-        '200':
-          description: High-level dashboard metrics across sites and devices
-          content:
-            application/json:
-              schema:
-                type: object
 
   /tenants/{id}:
     get:
@@ -604,9 +592,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Tenant'
-    put:
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
       tags: [Tenants]
       summary: Update Tenant
+      description: Update tenant details (Super Admin required).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantRequest'
+            example:
+              name: "Sochiot Technologies Ltd"
+              phone: "+91-9876543210"
+      responses:
+        '200':
+          description: Tenant updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+    delete:
+      tags: [Tenants]
+      summary: Soft Delete Tenant
+      description: Soft deletes tenant by setting status to INACTIVE (Super Admin required).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Tenant soft-deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /tenants/{id}/features:
+    patch:
+      tags: [Tenants]
+      summary: Update Tenant Features
+      description: Update feature permission flags for a tenant (Super Admin required).
       parameters:
         - $ref: '#/components/parameters/IdPath'
       requestBody:
@@ -616,17 +644,68 @@ paths:
             schema:
               type: object
               properties:
-                name:
-                  type: string
-                address:
-                  type: string
+                features:
+                  type: object
+            example:
+              features:
+                alarm: true
+                reports: true
+                dpr: true
       responses:
         '200':
-          description: Tenant updated
+          description: Tenant features updated successfully
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Tenant'
+
+  /tenants/{id}/subscription:
+    patch:
+      tags: [Tenants]
+      summary: Update Tenant Subscription
+      description: Update subscription type, period, or license validity (Super Admin required).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subscription:
+                  type: string
+                  enum: [BASIC, PREMIUM, ENTERPRISE]
+                subscriptionPeriod:
+                  type: string
+                  enum: [MONTHLY, QUARTERLY, ANNUALLY]
+                licenseValidity:
+                  type: string
+                  format: date-time
+            example:
+              subscription: "PREMIUM"
+              subscriptionPeriod: "ANNUALLY"
+      responses:
+        '200':
+          description: Tenant subscription updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+
+  /tenants/{id}/dashboard:
+    get:
+      tags: [Tenants]
+      summary: Get Tenant Overview Dashboard
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: High-level tenant dashboard metrics across sites and devices
+          content:
+            application/json:
+              schema:
+                type: object
 
   # ============================================================
   # D. ZONES SERVICE
@@ -1758,10 +1837,61 @@ components:
           type: string
         address:
           type: string
-        sochiotOrgId:
-          type: integer
         subscription:
           type: string
+          enum: [BASIC, PREMIUM, ENTERPRISE]
+          default: BASIC
+        subscriptionPeriod:
+          type: string
+          enum: [MONTHLY, QUARTERLY, ANNUALLY]
+          default: MONTHLY
+        licenseValidity:
+          type: string
+          format: date-time
+        sochiotOrgId:
+          type: integer
+        features:
+          type: object
+        dashboardTemplate:
+          type: string
+          default: V1
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE, SUSPENDED]
+          default: ACTIVE
+
+    UpdateTenantRequest:
+      type: object
+      properties:
+        companyId:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        subscription:
+          type: string
+          enum: [BASIC, PREMIUM, ENTERPRISE]
+        subscriptionPeriod:
+          type: string
+          enum: [MONTHLY, QUARTERLY, ANNUALLY]
+        licenseValidity:
+          type: string
+          format: date-time
+        sochiotOrgId:
+          type: integer
+        features:
+          type: object
+        dashboardTemplate:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE, SUSPENDED]
 
     CreateZoneRequest:
       type: object
