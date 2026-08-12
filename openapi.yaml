@@ -803,6 +803,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Site'
+    patch:
+      tags: [Sites]
+      summary: Update Site
+      description: Update site details such as name, address, city, state, timezone, multi-tenant hierarchy mapping, or active status.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSiteRequest'
+            example:
+              name: "Noida Testing Site Updated"
+              city: "Noida"
+              state: "Uttar Pradesh"
+              isActive: true
+      responses:
+        '200':
+          description: Site updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+    delete:
+      tags: [Sites]
+      summary: Soft Delete Site
+      description: Soft deletes the site by disabling it (setting isActive = false) and disabling all associated active devices (setting isActive = false).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Site soft-deleted and disabled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
 
   /sites/{id}/stats:
     get:
@@ -1762,6 +1799,41 @@ components:
           type: integer
         organizationId:
           type: integer
+        tenantId:
+          type: string
+        zoneId:
+          type: string
+        areaId:
+          type: string
+
+    UpdateSiteRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        sochiotLocationId:
+          type: integer
+        organizationId:
+          type: integer
+        organizationType:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        state:
+          type: string
+        pincode:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        timezone:
+          type: string
+        isActive:
+          type: boolean
+          description: Active status of the site. Setting to false soft-deletes/disables the site.
         tenantId:
           type: string
         zoneId:
