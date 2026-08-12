@@ -66,6 +66,7 @@ export class UserRepository {
     }
   ) {
     const where: Prisma.UserWhereInput = {
+      deletedAt: null,
       ...(filters?.tenantId && { tenantId: filters.tenantId }),
       ...(filters?.role && { role: filters.role }),
       ...(filters?.status && { status: filters.status }),
@@ -96,8 +97,8 @@ export class UserRepository {
    * Find user by ID
    */
   async findById(userId: string) {
-    return prisma.user.findUnique({
-      where: { id: userId },
+    return prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
     });
   }
 
@@ -105,8 +106,8 @@ export class UserRepository {
    * Find user by Sochiot user ID
    */
   async findBySochiotUserId(sochiotUserId: number) {
-    return prisma.user.findUnique({
-      where: { sochiotUserId },
+    return prisma.user.findFirst({
+      where: { sochiotUserId, deletedAt: null },
     });
   }
 
@@ -114,8 +115,8 @@ export class UserRepository {
    * Find user by email
    */
   async findByEmail(email: string) {
-    return prisma.user.findUnique({
-      where: { email },
+    return prisma.user.findFirst({
+      where: { email, deletedAt: null },
     });
   }
 
@@ -128,6 +129,7 @@ export class UserRepository {
         scopeType,
         scopeId,
         status: UserStatus.ACTIVE,
+        deletedAt: null,
       },
     });
   }
@@ -148,10 +150,25 @@ export class UserRepository {
   /**
    * Delete user (soft delete)
    */
-  async softDelete(userId: string) {
+  async softDelete(userId: string, email?: string) {
+    let newEmail = email;
+    if (!newEmail) {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { email: true },
+      });
+      if (user) {
+        newEmail = `${user.email}_deleted_${Date.now()}`;
+      }
+    }
     return prisma.user.update({
       where: { id: userId },
-      data: { status: UserStatus.INACTIVE, deletedAt: new Date() },
+      data: {
+        status: UserStatus.INACTIVE,
+        deletedAt: new Date(),
+        sochiotUserId: null,
+        ...(newEmail && { email: newEmail }),
+      },
     });
   }
 
@@ -172,6 +189,7 @@ export class UserRepository {
       where: {
         role,
         status: UserStatus.ACTIVE,
+        deletedAt: null,
       },
     });
   }
@@ -184,6 +202,7 @@ export class UserRepository {
       where: {
         tenantId,
         status: UserStatus.ACTIVE,
+        deletedAt: null,
       },
     });
   }
@@ -197,6 +216,7 @@ export class UserRepository {
         scopeType,
         scopeId,
         status: UserStatus.ACTIVE,
+        deletedAt: null,
       },
     });
   }

@@ -104,6 +104,7 @@ export class SiteService {
     if (user?.id || user?.email || user?.sochiotUserId) {
       const dbUser = await prisma.user.findFirst({
         where: {
+          deletedAt: null,
           OR: [
             ...(user.id ? [{ id: user.id }] : []),
             ...(user.email ? [{ email: user.email }] : []),

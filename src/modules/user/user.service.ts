@@ -516,9 +516,10 @@ export class UserService {
       }
     }
 
-    const deleted = await this.repository.hardDelete(userId);
+    const updatedEmail = `${targetUser.email}_deleted_${Date.now()}`;
+    const deleted = await this.repository.softDelete(userId, updatedEmail);
 
-    logger.info('User deleted from BMS', {
+    logger.info('User soft deleted from BMS', {
       userId,
       deletedBy: executor?.id,
     });
