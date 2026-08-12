@@ -5,6 +5,7 @@ import { ZoneStatus, BMSServiceTemplate } from '../../generated/prisma/client';
  * Create Zone DTO
  */
 export const createZoneSchema = z.object({
+  tenantId: z.string().optional(),
   name: z.string().min(1, 'Name is required').max(255),
   region: z.string().optional().nullable(),
   timezone: z.string().default('Asia/Kolkata'),

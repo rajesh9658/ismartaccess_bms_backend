@@ -5,6 +5,8 @@ import { AreaStatus, BMSServiceTemplate } from '../../generated/prisma/client';
  * Create Area DTO
  */
 export const createTenantAreaSchema = z.object({
+  tenantId: z.string().optional(),
+  zoneId: z.string().optional(),
   name: z.string().min(1, 'Name is required').max(255),
   description: z.string().optional().nullable(),
   

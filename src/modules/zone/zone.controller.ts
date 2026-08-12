@@ -6,15 +6,20 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
+import { BadRequestError } from '../../common/errors/HttpErrors';
+
 const zoneService = new ZoneService();
 
 export class ZoneController {
   /**
-   * POST /api/v1/tenants/:tenantId/zones
+   * POST /api/v1/tenants/:tenantId/zones or POST /api/v1/zones
    * Create a new zone
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const tenantId = req.params.tenantId as string;
+    const tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
+    if (!tenantId) {
+      throw new BadRequestError('tenantId is required to create a zone', 'TENANT_ID_REQUIRED');
+    }
     const validated = createZoneSchema.parse(req.body);
     const zone = await zoneService.create(tenantId, validated, req.user?.id);
     sendSuccess(res, zone);

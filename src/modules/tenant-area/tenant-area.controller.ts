@@ -6,16 +6,30 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
+import { BadRequestError } from '../../common/errors/HttpErrors';
+import { ZoneService } from '../zone/zone.service';
+
 const tenantAreaService = new TenantAreaService();
+const zoneService = new ZoneService();
 
 export class TenantAreaController {
   /**
-   * POST /api/v1/zones/:zoneId/areas
+   * POST /api/v1/zones/:zoneId/areas or POST /api/v1/areas
    * Create a new area
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const tenantId = req.params.tenantId as string;
-    const zoneId = req.params.zoneId as string;
+    const zoneId = (req.params.zoneId || req.body.zoneId) as string;
+    let tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
+
+    if (!zoneId) {
+      throw new BadRequestError('zoneId is required to create an area', 'ZONE_ID_REQUIRED');
+    }
+
+    if (!tenantId) {
+      const zone = await zoneService.findById(zoneId);
+      tenantId = zone.tenantId;
+    }
+
     const validated = createTenantAreaSchema.parse(req.body);
     const area = await tenantAreaService.create(tenantId, zoneId, validated, req.user?.id);
     sendSuccess(res, area);

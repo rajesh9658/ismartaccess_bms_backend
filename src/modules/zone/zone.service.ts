@@ -1,6 +1,6 @@
 import { ZoneRepository } from './zone.repository';
 import { CreateZoneInput, UpdateZoneInput } from './zone.dto';
-import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
+import { NotFoundError, ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
@@ -21,6 +21,9 @@ export class ZoneService {
    * Create a new zone
    */
   async create(tenantId: string, data: CreateZoneInput, userId?: string) {
+    if (!tenantId) {
+      throw new BadRequestError('tenantId is required to create a zone', 'TENANT_ID_REQUIRED');
+    }
     // Validate tenant exists
     await tenantService.findById(tenantId);
 
