@@ -787,6 +787,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Zone'
+    patch:
+      tags: [Zones]
+      summary: Update Zone
+      description: Update zone details such as name, region, timezone, country, description, or status.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateZoneRequest'
+            example:
+              name: "Noida Region Updated"
+              region: "North India"
+              timezone: "Asia/Kolkata"
+      responses:
+        '200':
+          description: Zone updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+    delete:
+      tags: [Zones]
+      summary: Soft Delete Zone
+      description: Soft deletes the zone (sets status to INACTIVE and sets deletedAt timestamp) and soft-deletes associated areas.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Zone soft-deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+
+  /zones/{id}/reactivate:
+    post:
+      tags: [Zones]
+      summary: Reactivate Zone
+      description: Reactivates a soft-deleted zone by clearing deletedAt, setting status to ACTIVE, and restoring associated areas.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Zone reactivated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   # ============================================================
   # E. TENANT AREAS SERVICE
@@ -1922,6 +1975,40 @@ components:
           type: string
         timezone:
           type: string
+        country:
+          type: string
+        description:
+          type: string
+        features:
+          type: object
+        dashboardTemplate:
+          type: string
+          default: V1
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+          default: ACTIVE
+
+    UpdateZoneRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        region:
+          type: string
+        timezone:
+          type: string
+        country:
+          type: string
+        description:
+          type: string
+        features:
+          type: object
+        dashboardTemplate:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
 
     CreateTenantAreaRequest:
       type: object

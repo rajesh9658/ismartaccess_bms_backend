@@ -75,4 +75,14 @@ router.get(
   catchAsync(ZoneController.getStats)
 );
 
+/**
+ * POST /api/v1/zones/:zoneId/reactivate
+ * Reactivate zone
+ */
+router.post(
+  '/:zoneId/reactivate',
+  requirePermission('ADMIN'),
+  catchAsync(ZoneController.reactivate)
+);
+
 export default router;

@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma';
 import { CreateZoneInput, UpdateZoneInput } from './zone.dto';
 import { Prisma, ZoneStatus } from '../../generated/prisma/client';
+import { BMSUser } from '../../common/utils/api-client';
 
 export class ZoneRepository {
   /**
@@ -99,20 +100,45 @@ export class ZoneRepository {
   }
 
   /**
-   * Get all zones for a tenant with pagination
+   * Get all zones with pagination and user scoping
    */
   async findAll(
-    tenantId: string,
+    tenantId: string | undefined,
     skip: number,
     take: number,
     filters?: {
       status?: ZoneStatus;
       search?: string;
-    }
+    },
+    user?: BMSUser
   ) {
+    const isSuperAdmin =
+      user?.isRootUser ||
+      user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      user?.roles?.includes('SUPER_ADMIN');
+
+    let scopedTenantIds: string[] | undefined;
+    if (!isSuperAdmin && user && !tenantId) {
+      scopedTenantIds = [];
+      if (user.tenantId) scopedTenantIds.push(user.tenantId);
+      if (user.id) {
+        const dbUser = await prisma.user.findUnique({
+          where: { id: user.id },
+          select: { tenantId: true, scopeType: true, scopeId: true },
+        });
+        if (dbUser?.tenantId && !scopedTenantIds.includes(dbUser.tenantId)) {
+          scopedTenantIds.push(dbUser.tenantId);
+        }
+        if (dbUser?.scopeType === 'TENANT' && dbUser?.scopeId && !scopedTenantIds.includes(dbUser.scopeId)) {
+          scopedTenantIds.push(dbUser.scopeId);
+        }
+      }
+    }
+
     const where: Prisma.ZoneWhereInput = {
-      tenantId,
       deletedAt: null,
+      ...(tenantId && { tenantId }),
+      ...(scopedTenantIds && scopedTenantIds.length > 0 && { tenantId: { in: scopedTenantIds } }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.search && {
         OR: [
@@ -130,6 +156,12 @@ export class ZoneRepository {
         take,
         orderBy: { createdAt: 'desc' },
         include: {
+          tenant: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
           _count: {
             select: {
               tenantAreas: { where: { status: 'ACTIVE' } },

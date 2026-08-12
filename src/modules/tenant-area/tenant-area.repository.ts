@@ -95,20 +95,22 @@ export class TenantAreaRepository {
   }
 
   /**
-   * Get all areas for a zone with pagination
+   * Get all areas with pagination
    */
   async findAll(
-    zoneId: string,
+    zoneId: string | undefined,
     skip: number,
     take: number,
     filters?: {
       status?: AreaStatus;
       search?: string;
+      tenantId?: string;
     }
   ) {
     const where: Prisma.TenantAreaWhereInput = {
-      zoneId,
       deletedAt: null,
+      ...(zoneId && { zoneId }),
+      ...(filters?.tenantId && { tenantId: filters.tenantId }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.search && {
         OR: [

@@ -6,6 +6,8 @@ import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 
+import { BMSUser } from '../../common/utils/api-client';
+
 const tenantService = new TenantService();
 
 export class ZoneService {
@@ -75,12 +77,20 @@ export class ZoneService {
   }
 
   /**
-   * Get all zones for a tenant
+   * Get zones with optional tenantId filtering and user scoping
    */
-  async findAll(tenantId: string, page: number, pageSize: number, filters?: any) {
-    await tenantService.findById(tenantId);
+  async findAll(
+    tenantId: string | undefined,
+    page: number,
+    pageSize: number,
+    filters?: any,
+    user?: BMSUser
+  ) {
+    if (tenantId) {
+      await tenantService.findById(tenantId);
+    }
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(tenantId, skip, pageSize, filters);
+    return this.repository.findAll(tenantId, skip, pageSize, filters, user);
   }
 
   /**
@@ -104,6 +114,10 @@ export class ZoneService {
           'DUPLICATE_ZONE_NAME'
         );
       }
+    }
+
+    if (data.status === 'ACTIVE') {
+      (data as any).deletedAt = null;
     }
 
     const updated = await this.repository.update(zoneId, data);
@@ -152,6 +166,39 @@ export class ZoneService {
     });
 
     return deleted;
+  }
+
+  /**
+   * Reactivate zone (clears deletedAt, sets status to ACTIVE, and restores areas)
+   */
+  async reactivate(zoneId: string, userId?: string) {
+    const zone = await prisma.zone.findUnique({
+      where: { id: zoneId },
+    });
+
+    if (!zone) {
+      throw new NotFoundError(`Zone ${zoneId} not found`, 'ZONE_NOT_FOUND');
+    }
+
+    const reactivated = await prisma.zone.update({
+      where: { id: zoneId },
+      data: { deletedAt: null, status: 'ACTIVE' },
+    });
+
+    // Reactivate associated areas
+    await prisma.tenantArea.updateMany({
+      where: { zoneId },
+      data: { status: 'ACTIVE' },
+    });
+
+    await this.invalidateCache(zoneId);
+
+    logger.info(`Zone reactivated: ${reactivated.name} (${reactivated.id})`, {
+      tenantId: zone.tenantId,
+      userId,
+    });
+
+    return reactivated;
   }
 
   /**

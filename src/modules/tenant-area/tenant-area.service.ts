@@ -79,10 +79,12 @@ export class TenantAreaService {
   }
 
   /**
-   * Get all areas for a zone
+   * Get all areas with optional zoneId
    */
-  async findAll(zoneId: string, page: number, pageSize: number, filters?: any) {
-    await zoneService.findById(zoneId);
+  async findAll(zoneId: string | undefined, page: number, pageSize: number, filters?: any) {
+    if (zoneId) {
+      await zoneService.findById(zoneId);
+    }
     const skip = (page - 1) * pageSize;
     return this.repository.findAll(zoneId, skip, pageSize, filters);
   }

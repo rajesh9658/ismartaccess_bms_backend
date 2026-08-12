@@ -22,17 +22,19 @@ export class TenantAreaController {
   });
 
   /**
-   * GET /api/v1/zones/:zoneId/areas
-   * Get all areas for a zone
+   * GET /api/v1/zones/:zoneId/areas or GET /api/v1/areas
+   * Get areas
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const zoneId = req.params.zoneId as string;
+    const zoneId = (req.params.zoneId || req.query.zoneId) as string | undefined;
+    const tenantId = (req.params.tenantId || req.query.tenantId) as string | undefined;
     const { page, pageSize } = parsePagination(req.query);
     const { status, search } = req.query;
     
     const { data, total } = await tenantAreaService.findAll(zoneId, page, pageSize, {
       status: status as any,
       search: search as string,
+      tenantId,
     });
     const meta = buildMeta(total, page, pageSize);
     
