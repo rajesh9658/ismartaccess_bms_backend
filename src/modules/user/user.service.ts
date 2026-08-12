@@ -445,11 +445,17 @@ export class UserService {
       }
     }
 
+    let passwordHash: string | undefined;
+    if (data.password) {
+      passwordHash = await passwordService.hash(data.password);
+    }
+
     const updatedUser = await this.repository.update(userId, {
       name: data.name,
       email: data.email,
       phone: data.phone ?? undefined,
       employeeId: data.employeeId ?? undefined,
+      ...(passwordHash && { passwordHash }),
       role: data.role,
       scopeType: data.scopeType,
       scopeId: data.scopeId,
@@ -464,6 +470,35 @@ export class UserService {
       userId,
       updatedBy: executor?.id,
       changes: Object.keys(data),
+    });
+
+    return sanitizeUser(updatedUser);
+  }
+
+  /**
+   * Admin change user password
+   */
+  async adminChangePassword(
+    userId: string,
+    newPassword: string,
+    executor?: BMSUser,
+    executorSiteId?: number
+  ) {
+    const targetUser = await this.repository.findById(userId);
+    if (!targetUser) {
+      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
+    }
+
+    if (executor) {
+      this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
+    }
+
+    const passwordHash = await passwordService.hash(newPassword);
+    const updatedUser = await this.repository.update(userId, { passwordHash });
+
+    logger.info('Admin changed user password', {
+      userId,
+      changedBy: executor?.id,
     });
 
     return sanitizeUser(updatedUser);

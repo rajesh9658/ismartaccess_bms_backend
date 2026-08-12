@@ -9,6 +9,7 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { BadRequestError } from '../../common/errors/HttpErrors';
 
 const userService = new UserService();
 
@@ -230,5 +231,28 @@ export class UserController {
     );
 
     sendSuccess(res, user);
+  });
+
+  /**
+   * POST /api/v1/users/:userId/change-password
+   * Admin change user password
+   */
+  static changePassword = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+    const { password, newPassword } = req.body;
+    const targetPassword = password || newPassword;
+
+    if (!targetPassword || typeof targetPassword !== 'string' || targetPassword.length < 6) {
+      throw new BadRequestError('Password must be at least 6 characters long', 'INVALID_PASSWORD');
+    }
+
+    const user = await userService.adminChangePassword(
+      userId,
+      targetPassword,
+      req.user,
+      req.siteId
+    );
+
+    sendSuccess(res, { message: 'Password updated successfully', user });
   });
 }

@@ -114,4 +114,14 @@ router.patch(
   catchAsync(UserController.updatePermissions)
 );
 
+/**
+ * POST /api/v1/users/:userId/change-password
+ * Admin change user password
+ */
+router.post(
+  '/:userId/change-password',
+  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  catchAsync(UserController.changePassword)
+);
+
 export default router;
