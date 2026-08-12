@@ -87,4 +87,14 @@ router.get(
   catchAsync(TenantController.getDashboard)
 );
 
+/**
+ * POST /api/v1/tenants/:tenantId/reactivate
+ * Reactivate tenant (Super Admin only)
+ */
+router.post(
+  '/:tenantId/reactivate',
+  requirePermission('SUPER_ADMIN'),
+  catchAsync(TenantController.reactivate)
+);
+
 export default router;

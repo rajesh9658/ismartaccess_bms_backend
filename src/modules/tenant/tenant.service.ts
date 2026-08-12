@@ -179,6 +179,10 @@ export class TenantService {
       }
     }
 
+    if (data.status === 'ACTIVE') {
+      (data as any).deletedAt = null;
+    }
+
     const updated = await this.repository.update(id, data);
 
     // Invalidate cache
@@ -224,6 +228,45 @@ export class TenantService {
     logger.info(`Tenant deleted: ${tenant.name} (${tenant.id})`, { userId });
 
     return deleted;
+  }
+
+  /**
+   * Reactivate tenant (clears deletedAt, sets status to ACTIVE, and restores zones & areas)
+   */
+  async reactivate(id: string, userId?: string) {
+    const tenant = await prisma.tenant.findUnique({
+      where: { id },
+    });
+
+    if (!tenant) {
+      throw new NotFoundError(`Tenant ${id} not found`, 'TENANT_NOT_FOUND');
+    }
+
+    const reactivated = await prisma.tenant.update({
+      where: { id },
+      data: { deletedAt: null, status: 'ACTIVE' },
+    });
+
+    // Reactivate associated zones and areas
+    const zones = await prisma.zone.findMany({
+      where: { tenantId: id },
+    });
+    for (const zone of zones) {
+      await prisma.zone.update({
+        where: { id: zone.id },
+        data: { status: 'ACTIVE' },
+      });
+      await prisma.tenantArea.updateMany({
+        where: { zoneId: zone.id },
+        data: { status: 'ACTIVE' },
+      });
+    }
+
+    await this.invalidateCache(id);
+
+    logger.info(`Tenant reactivated: ${reactivated.name} (${reactivated.id})`, { userId });
+
+    return reactivated;
   }
 
   /**

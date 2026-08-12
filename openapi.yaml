@@ -707,6 +707,23 @@ paths:
               schema:
                 type: object
 
+  /tenants/{id}/reactivate:
+    post:
+      tags: [Tenants]
+      summary: Reactivate Tenant
+      description: Reactivates a soft-deleted tenant by clearing deletedAt, setting status to ACTIVE, and restoring associated zones and areas (Super Admin required).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Tenant reactivated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   # ============================================================
   # D. ZONES SERVICE
   # ============================================================

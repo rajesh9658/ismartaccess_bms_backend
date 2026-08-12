@@ -111,4 +111,14 @@ export class TenantController {
     const dashboard = await tenantService.getDashboard(tenantId);
     sendSuccess(res, dashboard);
   });
+
+  /**
+   * POST /api/v1/tenants/:tenantId/reactivate
+   * Reactivate tenant
+   */
+  static reactivate = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const tenantId = req.params.tenantId as string;
+    const tenant = await tenantService.reactivate(tenantId, req.user?.id);
+    sendSuccess(res, tenant);
+  });
 }
