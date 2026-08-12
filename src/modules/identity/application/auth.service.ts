@@ -147,7 +147,7 @@ export class AuthService {
       userAgent,
     });
 
-    // Return only access token (refresh token is in cookie)
+    // Return access token and refresh token
     return {
       user: {
         name: user.name,
@@ -160,6 +160,7 @@ export class AuthService {
         scopeId: user.scopeId,
       },
       accessToken: tokenPair.accessToken,
+      refreshToken: tokenPair.refreshToken,
       expiresIn: tokenPair.expiresIn,
     };
   }
@@ -247,6 +248,7 @@ export class AuthService {
 
     return {
       accessToken,
+      refreshToken: rotation.newRawToken,
       expiresIn: jwtService.getAccessTokenExpiry(),
     };
   }
