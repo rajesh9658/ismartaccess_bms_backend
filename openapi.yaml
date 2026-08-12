@@ -110,6 +110,9 @@ paths:
                       accessToken:
                         type: string
                         example: "eyJhbGciOiJIUzI1Ni..."
+                      refreshToken:
+                        type: string
+                        example: "7f9a8b1c2d3e4f5a6b7c8d9e0f..."
                       expiresIn:
                         type: integer
                         example: 900
@@ -307,9 +310,10 @@ paths:
                 $ref: '#/components/schemas/User'
         '404':
           $ref: '#/components/responses/NotFound'
-    put:
+    patch:
       tags: [Users]
       summary: Update User
+      description: Updates user details, such as name, email, password, role, status, scope, or feature permissions.
       parameters:
         - $ref: '#/components/parameters/IdPath'
       requestBody:
@@ -320,6 +324,7 @@ paths:
               $ref: '#/components/schemas/UpdateUserRequest'
             example:
               name: "Rajesh Padhi Updated"
+              password: "NewUserPassword123!"
               role: "SUPER_ADMIN"
       responses:
         '200':
@@ -330,7 +335,8 @@ paths:
                 $ref: '#/components/schemas/User'
     delete:
       tags: [Users]
-      summary: Delete User
+      summary: Soft Delete User
+      description: Soft deletes the user by setting status to INACTIVE, setting deletedAt timestamp, clearing sochiotUserId, and appending a timestamp to the email address (e.g. user@example.com_deleted_1723456789) to avoid unique constraint conflicts on future re-creation.
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
@@ -340,6 +346,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessMessageResponse'
+
+  /users/{id}/change-password:
+    post:
+      tags: [Users]
+      summary: Admin Change User Password
+      description: Allows an admin to forcefully change or reset another user's password.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Target User ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  minLength: 6
+                  description: New password for the user
+            example:
+              password: "NewUserPassword123!"
+      responses:
+        '200':
+          description: Password updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: "Password updated successfully"
+                  data:
+                    $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   # ============================================================
   # B1. INVITATIONS SERVICE
@@ -447,6 +502,7 @@ paths:
     get:
       tags: [Tenants]
       summary: List Organizations / Tenants
+      description: Retrieve paginated list of tenants/organizations. Super Admins receive all tenants; regular users receive only their assigned tenant/organization.
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/LimitQuery'
@@ -1193,6 +1249,12 @@ components:
         default: 10
 
   responses:
+    BadRequest:
+      description: Invalid request payload or parameters
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     Unauthorized:
       description: Authentication failed or token missing
       content:
@@ -1506,6 +1568,9 @@ components:
             accessToken:
               type: string
               example: "eyJhbGciOiJIUzI1Ni..."
+            refreshToken:
+              type: string
+              example: "7f9a8b1c2d3e4f5a6b7c8d9e0f..."
             expiresIn:
               type: integer
               example: 900
@@ -1565,10 +1630,34 @@ components:
       properties:
         name:
           type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 6
+          description: New password for the user
+        phone:
+          type: string
+        employeeId:
+          type: string
         role:
           $ref: '#/components/schemas/UserRole'
+        roleId:
+          type: integer
+        status:
+          $ref: '#/components/schemas/UserStatus'
         features:
           type: object
+        zoneLocations:
+          type: array
+          items:
+            type: object
+            properties:
+              zoneNodeType:
+                type: string
+              zoneNodeId:
+                type: string
 
     CreateInvitationRequest:
       type: object
