@@ -23,6 +23,7 @@ import {
 } from '../../common/utils/api-client';
 import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
 import { PasswordService } from '../identity/application/password.service';
+import { accountLockout } from '../identity/infrastructure/account-lockout.service';
 import { NotificationService } from '../notifications/application/notification.service';
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
@@ -499,6 +500,40 @@ export class UserService {
     logger.info('Admin changed user password', {
       userId,
       changedBy: executor?.id,
+    });
+
+    return sanitizeUser(updatedUser);
+  }
+
+  /**
+   * Unlock user account (clears Redis lockout & sets status to ACTIVE)
+   */
+  async unlockUser(
+    userId: string,
+    executor?: BMSUser,
+    executorSiteId?: number
+  ) {
+    const targetUser = await this.repository.findById(userId);
+    if (!targetUser) {
+      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
+    }
+
+    if (executor) {
+      this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
+    }
+
+    // Reset Redis account lockout
+    await accountLockout.reset(targetUser.email);
+
+    // Update status to ACTIVE if inactive
+    let updatedUser = targetUser;
+    if (targetUser.status !== UserStatus.ACTIVE) {
+      updatedUser = await this.repository.update(userId, { status: UserStatus.ACTIVE });
+    }
+
+    logger.info('User account unlocked', {
+      userId,
+      unlockedBy: executor?.id,
     });
 
     return sanitizeUser(updatedUser);

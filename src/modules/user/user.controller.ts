@@ -255,4 +255,20 @@ export class UserController {
 
     sendSuccess(res, { message: 'Password updated successfully', user });
   });
+
+  /**
+   * POST /api/v1/users/:userId/unlock
+   * Admin unlock user account
+   */
+  static unlock = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+
+    const user = await userService.unlockUser(
+      userId,
+      req.user,
+      req.siteId
+    );
+
+    sendSuccess(res, { message: 'User account unlocked successfully', user });
+  });
 }

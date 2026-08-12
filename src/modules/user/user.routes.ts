@@ -124,4 +124,14 @@ router.post(
   catchAsync(UserController.changePassword)
 );
 
+/**
+ * POST /api/v1/users/:userId/unlock
+ * Admin unlock user account (resets Redis lockout & status)
+ */
+router.post(
+  '/:userId/unlock',
+  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  catchAsync(UserController.unlock)
+);
+
 export default router;

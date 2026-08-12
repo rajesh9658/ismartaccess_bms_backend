@@ -4,6 +4,7 @@ import { ConflictError, NotFoundError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { TenantAreaService } from '../tenant-area/tenant-area.service';
+import { CompanyService } from '../company/company.service';
 import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
@@ -11,6 +12,7 @@ import logger from '../../common/utils/logger';
 const tenantService = new TenantService();
 const zoneService = new ZoneService();
 const areaService = new TenantAreaService();
+const companyService = new CompanyService();
 
 /**
  * Site service - business logic layer
@@ -195,7 +197,9 @@ export class SiteService {
     if (data.autoCreateHierarchy) {
       // Auto-create tenant if not provided
       if (!tenantId) {
+        const defaultCompany = await companyService.getOrCreateDefaultCompany();
         const tenant = await tenantService.create({
+          companyId: defaultCompany.id,
           name: `${data.name} Tenant`,
           email: `tenant-${data.sochiotLocationId}@bms.local`,
           sochiotOrgId: data.organizationId,
