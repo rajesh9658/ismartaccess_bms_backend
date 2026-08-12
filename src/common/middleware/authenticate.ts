@@ -86,6 +86,7 @@ export async function authenticate(
           roles: [localUser.role],
           permissions: decodedBmsJwt.permissions || [],
           isRootUser: localUser.role === 'SUPER_ADMIN',
+          tenantId: localUser.tenantId || undefined,
           organizationId: localUser.sochiotUserId || 0,
           organizationName: 'BMS',
           organizationType: 'SAAS',

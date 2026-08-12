@@ -151,13 +151,12 @@ export class UserService {
     token?: string,
     createdByUserId?: string
   ) {
-    let site: any = null;
-    if (siteId) {
-      site = await siteService.findById(siteId);
-    }
+    // Parallelize initial check (site lookup) and email uniqueness check
+    const [site, existing] = await Promise.all([
+      siteId ? siteService.findById(siteId) : Promise.resolve(null),
+      this.repository.findByEmail(data.email),
+    ]);
 
-    // Check if user already exists
-    const existing = await this.repository.findByEmail(data.email);
     if (existing) {
       throw new ConflictError(
         `User with email ${data.email} already exists`,
@@ -165,21 +164,19 @@ export class UserService {
       );
     }
 
-    // Validate tenantId if provided
     const tenantId = data.tenantId || site?.tenantId || undefined;
-    if (data.tenantId) {
-      await tenantService.findById(data.tenantId);
-    }
 
-    // Validate all nodes in zoneLocations if provided
-    if (data.zoneLocations && data.zoneLocations.length > 0) {
-      await this.validateZoneLocations(data.zoneLocations);
-    }
-
-    // Validate scope if provided
-    if (data.scopeType && data.scopeId) {
-      await this.validateScope(data.scopeType, data.scopeId);
-    }
+    // Parallelize validations and password hashing concurrently
+    const [, , , passwordHash] = await Promise.all([
+      data.tenantId ? tenantService.findById(data.tenantId) : Promise.resolve(null),
+      data.zoneLocations && data.zoneLocations.length > 0
+        ? this.validateZoneLocations(data.zoneLocations)
+        : Promise.resolve(null),
+      data.scopeType && data.scopeId
+        ? this.validateScope(data.scopeType, data.scopeId)
+        : Promise.resolve(null),
+      data.password ? passwordService.hash(data.password) : Promise.resolve(undefined),
+    ]);
 
     // Determine scope
     let scopeType = data.scopeType;
@@ -207,12 +204,6 @@ export class UserService {
         scopeType = ScopeType.TENANT;
         scopeId = tenantId;
       }
-    }
-
-    // Hash password if provided
-    let passwordHash: string | undefined;
-    if (data.password) {
-      passwordHash = await passwordService.hash(data.password);
     }
 
     // Optional Sochiot sync (runs asynchronously in background if roleId is provided)
@@ -658,39 +649,41 @@ export class UserService {
   }
 
   /**
-   * Validate that all entities referenced in zoneLocations exist
+   * Validate that all entities referenced in zoneLocations exist (parallelized)
    */
   private async validateZoneLocations(
     zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>
   ): Promise<void> {
-    if (!zoneLocations || !Array.isArray(zoneLocations)) return;
+    if (!zoneLocations || !Array.isArray(zoneLocations) || zoneLocations.length === 0) return;
 
-    for (const location of zoneLocations) {
-      if (!location || !location.zoneNodeId) continue;
-      const type = (location.zoneNodeType || '').toUpperCase();
-      switch (type) {
-        case 'ZONE':
-          await zoneService.findById(location.zoneNodeId);
-          break;
-        case 'SITE':
-        case 'LOCATION':
-          const siteId = Number(location.zoneNodeId);
-          if (!isNaN(siteId) && siteId > 0) {
-            await siteService.findById(siteId);
-          }
-          break;
-        case 'TENANT':
-        case 'COMPANY':
-        case 'CLIENT':
-          await tenantService.findById(location.zoneNodeId);
-          break;
-        case 'AREA':
-          await areaService.findById(location.zoneNodeId);
-          break;
-        case 'ASSET':
-          await assetService.findById(location.zoneNodeId);
-          break;
-      }
-    }
+    await Promise.all(
+      zoneLocations.map(async (location) => {
+        if (!location || !location.zoneNodeId) return;
+        const type = (location.zoneNodeType || '').toUpperCase();
+        switch (type) {
+          case 'ZONE':
+            await zoneService.findById(location.zoneNodeId);
+            break;
+          case 'SITE':
+          case 'LOCATION':
+            const siteId = Number(location.zoneNodeId);
+            if (!isNaN(siteId) && siteId > 0) {
+              await siteService.findById(siteId);
+            }
+            break;
+          case 'TENANT':
+          case 'COMPANY':
+          case 'CLIENT':
+            await tenantService.findById(location.zoneNodeId);
+            break;
+          case 'AREA':
+            await areaService.findById(location.zoneNodeId);
+            break;
+          case 'ASSET':
+            await assetService.findById(location.zoneNodeId);
+            break;
+        }
+      })
+    );
   }
 }

@@ -22,11 +22,10 @@ router.post(
 
 /**
  * GET /api/v1/tenants
- * Get all tenants with pagination
+ * Get tenants with pagination (Super Admin gets all, non-superadmin gets their tenant/org)
  */
 router.get(
   '/',
-  requirePermission('SUPER_ADMIN'),
   catchAsync(TenantController.getAll)
 );
 

@@ -138,8 +138,26 @@ export class TenantRepository {
       companyId?: string;
       status?: TenantStatus;
       search?: string;
+      tenantIds?: string[];
+      sochiotOrgIds?: number[];
     }
   ) {
+    if (
+      (filters?.tenantIds !== undefined || filters?.sochiotOrgIds !== undefined) &&
+      (!filters.tenantIds || filters.tenantIds.length === 0) &&
+      (!filters.sochiotOrgIds || filters.sochiotOrgIds.length === 0)
+    ) {
+      return { data: [], total: 0 };
+    }
+
+    const conditions: Prisma.TenantWhereInput[] = [];
+    if (filters?.tenantIds && filters.tenantIds.length > 0) {
+      conditions.push({ id: { in: filters.tenantIds } });
+    }
+    if (filters?.sochiotOrgIds && filters.sochiotOrgIds.length > 0) {
+      conditions.push({ sochiotOrgId: { in: filters.sochiotOrgIds } });
+    }
+
     const where: Prisma.TenantWhereInput = {
       ...(filters?.companyId && { companyId: filters.companyId }),
       ...(filters?.status && { status: filters.status }),
@@ -149,6 +167,7 @@ export class TenantRepository {
           { email: { contains: filters.search, mode: 'insensitive' } },
         ],
       }),
+      ...(conditions.length > 0 && { OR: conditions }),
       deletedAt: null,
     };
 

@@ -27,10 +27,15 @@ export class TenantController {
     const { page, pageSize } = parsePagination(req.query);
     const { status, search } = req.query;
     
-    const { data, total } = await tenantService.findAll(page, pageSize, {
-      status: status as any,
-      search: search as string,
-    });
+    const { data, total } = await tenantService.findAll(
+      page,
+      pageSize,
+      {
+        status: status as any,
+        search: search as string,
+      },
+      req.user
+    );
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);

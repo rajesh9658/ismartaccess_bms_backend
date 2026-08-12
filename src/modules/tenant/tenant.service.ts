@@ -5,6 +5,7 @@ import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+import { BMSUser } from '../../common/utils/api-client';
 
 const companyService = new CompanyService();
 
@@ -108,11 +109,55 @@ export class TenantService {
   }
 
   /**
-   * Get all tenants with pagination
+   * Get all tenants with pagination (Super Admin gets all, non-superadmin gets their tenant/org)
    */
-  async findAll(page: number, pageSize: number, filters?: { status?: any; search?: string }) {
+  async findAll(page: number, pageSize: number, filters?: { status?: any; search?: string }, user?: BMSUser) {
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(skip, pageSize, filters);
+
+    const isSuperAdmin =
+      user?.isRootUser ||
+      user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      user?.roles?.includes('SUPER_ADMIN');
+
+    // Super admin can see all tenants
+    if (isSuperAdmin || !user) {
+      return this.repository.findAll(skip, pageSize, filters);
+    }
+
+    // For non-superadmin users, collect their accessible tenant IDs / sochiotOrgIds
+    const tenantIds: string[] = [];
+    const sochiotOrgIds: number[] = [];
+
+    if (user.tenantId) {
+      tenantIds.push(user.tenantId);
+    }
+
+    if (user.organizationId) {
+      sochiotOrgIds.push(user.organizationId);
+    }
+
+    // Also fetch DB user details to resolve tenantId / scopeId if present
+    if (user.id) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { tenantId: true, scopeType: true, scopeId: true },
+      });
+
+      if (dbUser) {
+        if (dbUser.tenantId && !tenantIds.includes(dbUser.tenantId)) {
+          tenantIds.push(dbUser.tenantId);
+        }
+        if (dbUser.scopeType === 'TENANT' && dbUser.scopeId && !tenantIds.includes(dbUser.scopeId)) {
+          tenantIds.push(dbUser.scopeId);
+        }
+      }
+    }
+
+    return this.repository.findAll(skip, pageSize, {
+      ...filters,
+      tenantIds,
+      sochiotOrgIds,
+    });
   }
 
   /**
