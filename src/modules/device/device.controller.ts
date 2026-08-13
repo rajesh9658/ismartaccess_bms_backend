@@ -21,7 +21,7 @@ import { BadRequestError } from '../../common/errors/HttpErrors';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
 import { prisma } from '../../config/prisma';
-import { getDeviceDetails, apiRequest } from '../../common/utils/api-client';
+import { getDeviceDetails } from '../../common/utils/api-client';
 import { SiteService } from '../site/site.service';
 
 const deviceService = new DeviceService();
@@ -95,10 +95,8 @@ export class DeviceController {
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     
-    // Check if user has access to this site
-    const token = req.token;
-    const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
-    const accessibleSites = await siteService.getAccessibleSites(meResponse, req.user);
+    // Check if user has access to this site using req.user (authenticated & cached by middleware)
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
     
     if (!accessibleSites.find((s: any) => s.id === siteId)) {
       const { page, pageSize } = parsePagination(req.query);

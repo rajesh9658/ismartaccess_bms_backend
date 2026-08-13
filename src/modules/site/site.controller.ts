@@ -5,7 +5,7 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
-import { apiRequest } from '../../common/utils/api-client';
+import { ForbiddenError } from '../../common/errors/HttpErrors';
 
 const siteService = new SiteService();
 
@@ -28,13 +28,8 @@ export class SiteController {
    * Get all sites accessible to the logged-in user
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const token = req.token;
-    
-    // Call /me
-    const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
-
-    // Call getAccessibleSites()
-    const sites = await siteService.getAccessibleSites(meResponse, req.user);
+    // Call getAccessibleSites using req.user (authenticated & cached by middleware)
+    const sites = await siteService.getAccessibleSites(null, req.user);
 
     const { page, pageSize } = parsePagination(req.query);
     const meta = buildMeta(sites.length, page, pageSize);
@@ -62,6 +57,13 @@ export class SiteController {
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
+    
+    // Check if user has access to this site
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+    if (!accessibleSites.some((s: any) => s.id === siteId)) {
+      throw new ForbiddenError('You do not have access to this site');
+    }
+
     const site = await siteService.findById(siteId);
     sendSuccess(res, site);
   });
@@ -93,6 +95,13 @@ export class SiteController {
    */
   static getHierarchy = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
+    
+    // Check if user has access to this site
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+    if (!accessibleSites.some((s: any) => s.id === siteId)) {
+      throw new ForbiddenError('You do not have access to this site');
+    }
+
     const hierarchy = await siteService.getHierarchy(siteId);
     sendSuccess(res, hierarchy);
   });
@@ -103,6 +112,13 @@ export class SiteController {
    */
   static getStats = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
+    
+    // Check if user has access to this site
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+    if (!accessibleSites.some((s: any) => s.id === siteId)) {
+      throw new ForbiddenError('You do not have access to this site');
+    }
+
     const stats = await siteService.getStats(siteId);
     sendSuccess(res, stats);
   });
