@@ -21,6 +21,8 @@ tags:
     description: User Invitation & Access Delegation
   - name: Notifications
     description: Multi-channel Email, SMS & In-App Alerts
+  - name: Companies
+    description: SAAS Company Administration
   - name: Tenants
     description: Multi-tenant Organization Administration
   - name: Zones
@@ -527,6 +529,165 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessMessageResponse'
+
+  # ============================================================
+  # B2. COMPANIES SERVICE
+  # ============================================================
+  /companies:
+    get:
+      tags: [Companies]
+      summary: Get all SAAS companies
+      description: Retrieves a paginated list of SAAS companies (SuperAdmin only).
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: status
+          in: query
+          description: Filter by company status
+          schema:
+            $ref: '#/components/schemas/CompanyStatus'
+        - name: search
+          in: query
+          description: Search by company name or code
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated companies list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Company'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Companies]
+      summary: Create a new SAAS company
+      description: Creates a new SAAS company record in BMS (SuperAdmin only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCompanyRequest'
+            example:
+              name: "Acme Corporation"
+              code: "ACME"
+              email: "contact@acme.com"
+              phone: "+1-555-0199"
+              address: "123 Business Way, Suite 100"
+              sochiotOrgId: 101
+              status: "ACTIVE"
+      responses:
+        '201':
+          description: Company created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /companies/{id}:
+    get:
+      tags: [Companies]
+      summary: Get company by ID
+      description: Retrieves company details by ID (SuperAdmin only).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Company details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Companies]
+      summary: Update company
+      description: Updates company details by ID (SuperAdmin only).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCompanyRequest'
+            example:
+              name: "Acme Corporation Updated"
+              phone: "+1-555-0200"
+      responses:
+        '200':
+          description: Company updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Companies]
+      summary: Delete company
+      description: Soft deletes a company by ID (SuperAdmin only).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Company deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /companies/{id}/tenants:
+    get:
+      tags: [Companies]
+      summary: Get tenants under company
+      description: Retrieves paginated tenants belonging to the specified company (SuperAdmin only).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Paginated tenant list under company
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Tenant'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   # ============================================================
   # C. TENANTS / ORGANIZATIONS SERVICE
@@ -1598,6 +1759,9 @@ components:
     UserStatus:
       type: string
       enum: [ACTIVE, INACTIVE, SUSPENDED, PENDING_VERIFICATION]
+    CompanyStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, SUSPENDED]
     AssetType:
       type: string
       enum: [BUILDING, FLOOR, ROOM, EQUIPMENT, SUB_EQUIPMENT]
@@ -1717,6 +1881,101 @@ components:
         accepted:
           type: boolean
           example: false
+
+    Company:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "cmp_12345"
+        name:
+          type: string
+          example: "Acme Corporation"
+        code:
+          type: string
+          nullable: true
+          example: "ACME"
+        email:
+          type: string
+          format: email
+          nullable: true
+          example: "contact@acme.com"
+        phone:
+          type: string
+          nullable: true
+          example: "+1-555-0199"
+        address:
+          type: string
+          nullable: true
+          example: "123 Business Way, Suite 100"
+        sochiotOrgId:
+          type: integer
+          nullable: true
+          example: 101
+        status:
+          $ref: '#/components/schemas/CompanyStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateCompanyRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          example: "Acme Corporation"
+        code:
+          type: string
+          example: "ACME"
+        email:
+          type: string
+          format: email
+          example: "contact@acme.com"
+        phone:
+          type: string
+          example: "+1-555-0199"
+        address:
+          type: string
+          example: "123 Business Way, Suite 100"
+        sochiotOrgId:
+          type: integer
+          example: 101
+        status:
+          $ref: '#/components/schemas/CompanyStatus'
+
+    UpdateCompanyRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "Acme Corporation Updated"
+        code:
+          type: string
+          example: "ACME-UPDATED"
+        email:
+          type: string
+          format: email
+          example: "contact@acme.com"
+        phone:
+          type: string
+          example: "+1-555-0199"
+        address:
+          type: string
+          example: "123 Business Way, Suite 100"
+        sochiotOrgId:
+          type: integer
+          example: 101
+        status:
+          $ref: '#/components/schemas/CompanyStatus'
 
     Tenant:
       type: object
