@@ -148,10 +148,6 @@ model Site {
   organizationId    Int?      // optional legacy sochiot organizationid
   organizationType  String?   // can be a company or a sass etc -optional
 
-  //  Tenant reference this is 
-
-  tenantOrgId       String?   // Link to new Organization table
-
   address             String?
   city                String?
   state               String?

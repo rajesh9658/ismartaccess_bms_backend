@@ -6,7 +6,7 @@ import { strictCuidString } from '../../common/utils/dto-validators';
  * Create Zone DTO
  */
 export const createZoneSchema = z.object({
-  tenantId: strictCuidString.optional(),
+  tenantId: strictCuidString,
   name: z.string().min(1, 'Name is required').max(255),
   region: z.string().optional().nullable(),
   timezone: z.string().default('Asia/Kolkata'),

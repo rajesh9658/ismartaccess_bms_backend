@@ -215,6 +215,7 @@ export class SiteService {
       // Auto-create zone if not provided
       if (!zoneId && tenantId) {
         const zone = await zoneService.create(tenantId, {
+          tenantId,
           name: `Zone - ${data.name}`,
           region: data.city || 'Default',
           timezone: data.timezone || 'Asia/Kolkata',
@@ -226,6 +227,8 @@ export class SiteService {
       // Auto-create area if not provided
       if (!areaId && zoneId) {
         const area = await areaService.create(tenantId!, zoneId, {
+          tenantId: tenantId!,
+          zoneId,
           name: `Area - ${data.name}`,
           dashboardTemplate: 'DEFAULT',
           status: 'ACTIVE',

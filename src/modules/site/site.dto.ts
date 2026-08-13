@@ -6,8 +6,7 @@ import { optionalSochiotInt, strictCuidString } from '../../common/utils/dto-val
  * All request bodies validated with Zod
  */
 
-// Create Site request schema (extended with multi-tenant support)
-export const createSiteSchema = z.object({
+const baseSiteSchema = z.object({
   // Sochiot integer references (optional for modern multi-tenant sites)
   sochiotLocationId: optionalSochiotInt,
   organizationId: optionalSochiotInt,
@@ -46,7 +45,16 @@ export const createSiteSchema = z.object({
 });
 
 // Update Site request schema (all fields optional)
-export const updateSiteSchema = createSiteSchema.partial();
+export const updateSiteSchema = baseSiteSchema.partial();
+
+// Create Site request schema (requires tenantId, zoneId, and areaId unless autoCreateHierarchy is true)
+export const createSiteSchema = baseSiteSchema.refine(
+  (data) => data.autoCreateHierarchy || (Boolean(data.tenantId) && Boolean(data.zoneId) && Boolean(data.areaId)),
+  {
+    message: 'tenantId, zoneId, and areaId are required unless autoCreateHierarchy is true',
+    path: ['tenantId'],
+  }
+);
 
 // Site query params with multi-tenant filtering
 export const siteQuerySchema = z.object({

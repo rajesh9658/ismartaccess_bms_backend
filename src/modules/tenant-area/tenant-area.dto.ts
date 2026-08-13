@@ -6,8 +6,8 @@ import { strictCuidString } from '../../common/utils/dto-validators';
  * Create Area DTO
  */
 export const createTenantAreaSchema = z.object({
-  tenantId: strictCuidString.optional(),
-  zoneId: strictCuidString.optional(),
+  tenantId: strictCuidString,
+  zoneId: strictCuidString,
   name: z.string().min(1, 'Name is required').max(255),
   description: z.string().optional().nullable(),
   
