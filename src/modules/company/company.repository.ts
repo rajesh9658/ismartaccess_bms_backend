@@ -1,11 +1,11 @@
 import { prisma } from '../../config/prisma';
-import { CreateCompanyInput, UpdateCompanyInput } from './company.dto';
+import { CreateCompanyOutput, UpdateCompanyOutput } from './company.dto';
 
 export class CompanyRepository {
   /**
    * Create a new company
    */
-  async create(data: CreateCompanyInput) {
+  async create(data: CreateCompanyOutput) {
     return prisma.company.create({
       data: {
         name: data.name,
@@ -82,7 +82,7 @@ export class CompanyRepository {
   /**
    * Update company
    */
-  async update(id: string, data: UpdateCompanyInput) {
+  async update(id: string, data: UpdateCompanyOutput) {
     return prisma.company.update({
       where: { id },
       data: {

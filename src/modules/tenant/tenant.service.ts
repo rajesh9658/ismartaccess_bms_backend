@@ -1,5 +1,5 @@
 import { TenantRepository } from './tenant.repository';
-import { CreateTenantInput, UpdateTenantInput } from './tenant.dto';
+import { CreateTenantInput, UpdateTenantInput, createTenantSchema, updateTenantSchema } from './tenant.dto';
 import { CompanyService } from '../company/company.service';
 import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
@@ -20,20 +20,22 @@ export class TenantService {
    * Create a new tenant with default zone and area
    */
   async create(data: CreateTenantInput, userId?: string) {
+    const validated = createTenantSchema.parse(data);
+
     // Ensure companyId is resolved
-    if (!data.companyId) {
+    if (!validated.companyId) {
       const defaultCompany = await companyService.getOrCreateDefaultCompany();
-      data.companyId = defaultCompany.id;
+      validated.companyId = defaultCompany.id;
     } else {
-      await companyService.findById(data.companyId);
+      await companyService.findById(validated.companyId);
     }
 
     // Check if tenant with same Sochiot org ID exists
-    if (data.sochiotOrgId) {
-      const existing = await this.repository.findBySochiotOrgId(data.sochiotOrgId);
+    if (validated.sochiotOrgId) {
+      const existing = await this.repository.findBySochiotOrgId(validated.sochiotOrgId);
       if (existing) {
         throw new ConflictError(
-          `Tenant with Sochiot organization ID ${data.sochiotOrgId} already exists`,
+          `Tenant with Sochiot organization ID ${validated.sochiotOrgId} already exists`,
           'DUPLICATE_SOCHIOT_ORG'
         );
       }
@@ -41,17 +43,17 @@ export class TenantService {
 
     // Check if tenant with same email exists
     const existing = await prisma.tenant.findFirst({
-      where: { email: data.email, deletedAt: null },
+      where: { email: validated.email, deletedAt: null },
     });
     if (existing) {
       throw new ConflictError(
-        `Tenant with email ${data.email} already exists`,
+        `Tenant with email ${validated.email} already exists`,
         'DUPLICATE_EMAIL'
       );
     }
 
     // Create tenant with default zone and area
-    const tenant = await this.repository.create(data);
+    const tenant = await this.repository.create(validated);
 
     // Create default zone
     const zone = await prisma.zone.create({
@@ -164,26 +166,26 @@ export class TenantService {
    * Update tenant
    */
   async update(id: string, data: UpdateTenantInput, userId?: string) {
-    const tenant = await this.findById(id);
+    await this.findById(id);
+    const validated = updateTenantSchema.parse(data);
 
-    // Check email uniqueness if changing
-    if (data.email && data.email !== tenant.email) {
+    if (validated.email) {
       const existing = await prisma.tenant.findFirst({
-        where: { email: data.email, deletedAt: null },
+        where: { email: validated.email, id: { not: id }, deletedAt: null },
       });
-      if (existing && existing.id !== id) {
+      if (existing) {
         throw new ConflictError(
-          `Tenant with email ${data.email} already exists`,
+          `Tenant with email ${validated.email} already exists`,
           'DUPLICATE_EMAIL'
         );
       }
     }
 
-    if (data.status === 'ACTIVE') {
-      (data as any).deletedAt = null;
+    if (validated.status === 'ACTIVE') {
+      (validated as any).deletedAt = null;
     }
 
-    const updated = await this.repository.update(id, data);
+    const updated = await this.repository.update(id, validated);
 
     // Invalidate cache
     await this.invalidateCache(id);

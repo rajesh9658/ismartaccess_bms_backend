@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalSochiotInt, strictCuidString } from '../../common/utils/dto-validators';
 
 /**
  * DTOs for Site module
@@ -7,10 +8,11 @@ import { z } from 'zod';
 
 // Create Site request schema (extended with multi-tenant support)
 export const createSiteSchema = z.object({
-  // Existing fields
-  sochiotLocationId: z.number().int().positive('sochiotLocationId must be positive integer'),
-  organizationId: z.number().int().positive('organizationId must be positive integer'),
+  // Sochiot integer references (optional for modern multi-tenant sites)
+  sochiotLocationId: optionalSochiotInt,
+  organizationId: optionalSochiotInt,
   organizationType: z.string().min(1, 'organizationType is required').max(255).optional().nullable(),
+  
   name: z.string().min(1, 'Name is required').max(255),
   address: z.string().optional().nullable(),
   city: z.string().optional().nullable(),
@@ -34,12 +36,12 @@ export const createSiteSchema = z.object({
   timezone: z.string().default('Asia/Kolkata'),
   isActive: z.boolean().default(true),
   
-  // NEW: Multi-tenant fields
-  tenantId: z.string().optional().nullable(),
-  zoneId: z.string().optional().nullable(),
-  areaId: z.string().optional().nullable(),
+  // Multi-tenant hierarchy fields (CUID strings)
+  tenantId: strictCuidString.optional().nullable(),
+  zoneId: strictCuidString.optional().nullable(),
+  areaId: strictCuidString.optional().nullable(),
   
-  // NEW: Auto-create tenant/zone/area if not provided
+  // Auto-create tenant/zone/area if not provided
   autoCreateHierarchy: z.boolean().default(false),
 });
 
@@ -48,9 +50,9 @@ export const updateSiteSchema = createSiteSchema.partial();
 
 // Site query params with multi-tenant filtering
 export const siteQuerySchema = z.object({
-  tenantId: z.string().optional(),
-  zoneId: z.string().optional(),
-  areaId: z.string().optional(),
+  tenantId: strictCuidString.optional(),
+  zoneId: strictCuidString.optional(),
+  areaId: strictCuidString.optional(),
   isActive: z.boolean().optional(),
   search: z.string().optional(),
 });

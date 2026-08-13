@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { SubscriptionType, SubscriptionPeriod, TenantStatus, BMSServiceTemplate } from '../../generated/prisma/client';
+import { optionalSochiotInt, strictCuidString } from '../../common/utils/dto-validators';
 
 /**
  * Create Tenant DTO
  */
 export const createTenantSchema = z.object({
-  companyId: z.string().min(1, 'Company ID is required'),
+  companyId: strictCuidString,
   name: z.string().min(1, 'Name is required').max(255),
   email: z.string().email('Invalid email format'),
   phone: z.string().optional().nullable(),
@@ -17,7 +18,7 @@ export const createTenantSchema = z.object({
   licenseValidity: z.string().datetime().optional().nullable(),
   
   // Sochiot mapping
-  sochiotOrgId: z.number().int().optional().nullable(),
+  sochiotOrgId: optionalSochiotInt,
   
   // Features
   features: z.object({
@@ -77,5 +78,7 @@ export const tenantResponseSchema = z.object({
 });
 
 export type CreateTenantInput = z.input<typeof createTenantSchema>;
+export type CreateTenantOutput = z.infer<typeof createTenantSchema>;
 export type UpdateTenantInput = z.input<typeof updateTenantSchema>;
+export type UpdateTenantOutput = z.infer<typeof updateTenantSchema>;
 export type TenantResponse = z.infer<typeof tenantResponseSchema>;

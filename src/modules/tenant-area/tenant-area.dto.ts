@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { AreaStatus, BMSServiceTemplate } from '../../generated/prisma/client';
+import { strictCuidString } from '../../common/utils/dto-validators';
 
 /**
  * Create Area DTO
  */
 export const createTenantAreaSchema = z.object({
-  tenantId: z.string().optional(),
-  zoneId: z.string().optional(),
+  tenantId: strictCuidString.optional(),
+  zoneId: strictCuidString.optional(),
   name: z.string().min(1, 'Name is required').max(255),
   description: z.string().optional().nullable(),
   

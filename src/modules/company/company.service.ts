@@ -1,5 +1,5 @@
 import { CompanyRepository } from './company.repository';
-import { CreateCompanyInput, UpdateCompanyInput } from './company.dto';
+import { CreateCompanyInput, UpdateCompanyInput, createCompanySchema, updateCompanySchema } from './company.dto';
 import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
@@ -16,17 +16,19 @@ export class CompanyService {
    * Create a new SAAS company
    */
   async create(data: CreateCompanyInput, userId?: string) {
-    if (data.code) {
-      const existingCode = await this.repository.findByCode(data.code);
+    const validated = createCompanySchema.parse(data);
+
+    if (validated.code) {
+      const existingCode = await this.repository.findByCode(validated.code);
       if (existingCode) {
         throw new ConflictError(
-          `Company with code ${data.code} already exists`,
+          `Company with code ${validated.code} already exists`,
           'DUPLICATE_COMPANY_CODE'
         );
       }
     }
 
-    const company = await this.repository.create(data);
+    const company = await this.repository.create(validated);
 
     logger.info(`Company created: ${company.name} (${company.id})`, { userId });
 
@@ -89,18 +91,19 @@ export class CompanyService {
    */
   async update(id: string, data: UpdateCompanyInput, userId?: string) {
     await this.findById(id);
+    const validated = updateCompanySchema.parse(data);
 
-    if (data.code) {
-      const existing = await this.repository.findByCode(data.code);
+    if (validated.code) {
+      const existing = await this.repository.findByCode(validated.code);
       if (existing && existing.id !== id) {
         throw new ConflictError(
-          `Company with code ${data.code} already exists`,
+          `Company with code ${validated.code} already exists`,
           'DUPLICATE_COMPANY_CODE'
         );
       }
     }
 
-    const updated = await this.repository.update(id, data);
+    const updated = await this.repository.update(id, validated);
     await this.invalidateCache(id);
 
     logger.info(`Company updated: ${updated.name} (${updated.id})`, { userId });

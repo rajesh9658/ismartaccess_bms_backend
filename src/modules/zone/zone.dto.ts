@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { ZoneStatus, BMSServiceTemplate } from '../../generated/prisma/client';
+import { strictCuidString } from '../../common/utils/dto-validators';
 
 /**
  * Create Zone DTO
  */
 export const createZoneSchema = z.object({
-  tenantId: z.string().optional(),
+  tenantId: strictCuidString.optional(),
   name: z.string().min(1, 'Name is required').max(255),
   region: z.string().optional().nullable(),
   timezone: z.string().default('Asia/Kolkata'),

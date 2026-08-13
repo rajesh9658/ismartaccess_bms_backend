@@ -136,7 +136,7 @@ model TenantArea {
 
 model Site {
   id                Int     @id @default(autoincrement())
-  sochiotLocationId Int     @unique //should be same as the sochiot locationid
+  sochiotLocationId Int?    @unique // optional reference to sochiot locationid
   name              String
 
   // Multi-tenant hierarchy fields (nullable for migration) 
@@ -145,8 +145,8 @@ model Site {
   zoneId            String?   // Reference to new Zone table
   areaId            String?   // Reference to new Area table
   
-  organizationId    Int //this will be same as the sochiot organizationid
-  organizationType  String? //can be a company or a sass etc -optional
+  organizationId    Int?      // optional legacy sochiot organizationid
+  organizationType  String?   // can be a company or a sass etc -optional
 
   //  Tenant reference this is 
 

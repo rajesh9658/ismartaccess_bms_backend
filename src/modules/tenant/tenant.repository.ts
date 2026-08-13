@@ -1,12 +1,12 @@
 import { prisma } from '../../config/prisma';
-import { CreateTenantInput, UpdateTenantInput } from './tenant.dto';
+import { CreateTenantOutput, UpdateTenantOutput } from './tenant.dto';
 import { Prisma, TenantStatus, SubscriptionType, SubscriptionPeriod } from '../../generated/prisma/client';
 
 export class TenantRepository {
   /**
    * Create a new tenant
    */
-  async create(data: CreateTenantInput) {
+  async create(data: CreateTenantOutput) {
     return prisma.tenant.create({
       data: {
         companyId: data.companyId,
@@ -196,7 +196,7 @@ export class TenantRepository {
   /**
    * Update tenant
    */
-  async update(id: string, data: UpdateTenantInput) {
+  async update(id: string, data: UpdateTenantOutput) {
     const updateData: any = { ...data };
     if (data.licenseValidity) {
       updateData.licenseValidity = new Date(data.licenseValidity);

@@ -180,13 +180,15 @@ export class SiteService {
    * Create a new site with multi-tenant support
    */
   async create(data: CreateSiteInput, userId?: string) {
-    // Check for duplicate sochiotLocationId
-    const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
-    if (existing) {
-      throw new ConflictError(
-        `Site with sochiotLocationId ${data.sochiotLocationId} already exists`,
-        'DUPLICATE_SOCHIOT_LOCATION'
-      );
+    // Check for duplicate sochiotLocationId if provided
+    if (data.sochiotLocationId) {
+      const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
+      if (existing) {
+        throw new ConflictError(
+          `Site with sochiotLocationId ${data.sochiotLocationId} already exists`,
+          'DUPLICATE_SOCHIOT_LOCATION'
+        );
+      }
     }
 
     // Handle multi-tenant hierarchy
@@ -306,7 +308,7 @@ export class SiteService {
     const site = await this.findById(id);
 
     // If updating sochiotLocationId, check for duplicate
-    if (data.sochiotLocationId !== undefined && data.sochiotLocationId !== site.sochiotLocationId) {
+    if (data.sochiotLocationId && data.sochiotLocationId !== site.sochiotLocationId) {
       const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
       if (existing && existing.id !== id) {
         throw new ConflictError(

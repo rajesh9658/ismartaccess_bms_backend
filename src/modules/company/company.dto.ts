@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CompanyStatus } from '../../generated/prisma/client';
+import { optionalSochiotInt } from '../../common/utils/dto-validators';
 
 /**
  * Create Company DTO
@@ -10,7 +11,7 @@ export const createCompanySchema = z.object({
   email: z.string().email('Invalid email address').optional().or(z.literal('')),
   phone: z.string().optional(),
   address: z.string().optional(),
-  sochiotOrgId: z.number().optional(),
+  sochiotOrgId: optionalSochiotInt,
   status: z.nativeEnum(CompanyStatus).default(CompanyStatus.ACTIVE),
 });
 
@@ -37,5 +38,7 @@ export const companyResponseSchema = z.object({
 });
 
 export type CreateCompanyInput = z.input<typeof createCompanySchema>;
+export type CreateCompanyOutput = z.infer<typeof createCompanySchema>;
 export type UpdateCompanyInput = z.input<typeof updateCompanySchema>;
+export type UpdateCompanyOutput = z.infer<typeof updateCompanySchema>;
 export type CompanyResponse = z.infer<typeof companyResponseSchema>;

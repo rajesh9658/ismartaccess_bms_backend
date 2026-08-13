@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { UserRole, UserStatus, ScopeType, AccessLevel } from '../../generated/prisma/client';
+import { optionalSochiotInt, strictCuidString } from '../../common/utils/dto-validators';
 
 /**
  * User DTOs for BMS user management with multi-tenant scoping
@@ -46,13 +47,13 @@ export const createUserSchema = z.object({
   status: z.nativeEnum(UserStatus).default(UserStatus.ACTIVE),
   
   // Optional Sochiot integration
-  roleId: z.number().int().positive().optional(),
+  roleId: optionalSochiotInt,
   user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM').optional(),
   zoneLocations: z.array(zoneLocationSchema).optional().default([]),
   
   // BMS specific
-  siteId: z.number().int().positive().optional(),
-  tenantId: z.string().optional(),
+  siteId: optionalSochiotInt,
+  tenantId: strictCuidString.optional(),
 });
 
 // Update user schema
@@ -62,9 +63,9 @@ export const updateUserSchema = createUserSchema.partial();
 export const userQuerySchema = z.object({
   search: z.string().optional(),
   role: z.nativeEnum(UserRole).optional(),
-  roleId: z.number().int().optional(),
-  siteId: z.number().int().optional(),
-  tenantId: z.string().optional(),
+  roleId: optionalSochiotInt,
+  siteId: optionalSochiotInt,
+  tenantId: strictCuidString.optional(),
   scopeType: z.nativeEnum(ScopeType).optional(),
   scopeId: z.string().optional(),
   status: z.nativeEnum(UserStatus).optional(),
@@ -75,23 +76,23 @@ export const userQuerySchema = z.object({
 
 // Sochiot role response
 export const sochiotRoleSchema = z.object({
-  id: z.number(),
+  id: optionalSochiotInt,
   name: z.string(),
   description: z.string().optional(),
   roleType: z.string(),
-  organizationId: z.number(),
+  organizationId: optionalSochiotInt,
   organizationType: z.string(),
   predefined: z.boolean(),
 });
 
 // Sochiot user creation response
 export const sochiotUserResponseSchema = z.object({
-  id: z.number(),
+  id: optionalSochiotInt,
   name: z.string(),
   email: z.string(),
   enabled: z.boolean(),
   role: z.object({
-    id: z.number(),
+    id: optionalSochiotInt,
     name: z.string(),
   }),
 });
