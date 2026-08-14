@@ -1209,6 +1209,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Site'
+        '403':
+          description: Forbidden - User does not have access to this site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Site not found or inactive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     patch:
       tags: [Sites]
       summary: Update Site
@@ -1353,6 +1365,18 @@ paths:
                     example: true
                   data:
                     $ref: '#/components/schemas/Building'
+        '400':
+          description: Bad Request - Site is inactive or invalid data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Site not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /sites/{siteId}/buildings/{buildingId}:
     get:
@@ -1493,6 +1517,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Asset'
+        '400':
+          description: Bad Request - Site is inactive or invalid data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Site not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /assets/{id}:
     get:
