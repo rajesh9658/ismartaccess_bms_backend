@@ -19,7 +19,7 @@ export class SiteController {
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const validated = createSiteSchema.parse(req.body);
-    const site = await siteService.create(validated, req.user?.id);
+    const site = await siteService.create(validated, req.user?.id, req.user);
     sendSuccess(res, site);
   });
 

@@ -1,6 +1,6 @@
 import { SiteRepository } from './site.repository';
 import { CreateSiteInput, UpdateSiteInput, SiteQueryParams } from './site.dto';
-import { ConflictError, NotFoundError } from '../../common/errors/HttpErrors';
+import { ConflictError, NotFoundError, ForbiddenError, BadRequestError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { TenantAreaService } from '../tenant-area/tenant-area.service';
@@ -13,6 +13,25 @@ const tenantService = new TenantService();
 const zoneService = new ZoneService();
 const areaService = new TenantAreaService();
 const companyService = new CompanyService();
+
+/**
+ * Sanitize site object to remove sensitive and unnecessary fields from API response
+ */
+export function sanitizeSite<T extends Record<string, any>>(site: T | null): any {
+  if (!site) return site;
+  const {
+    sochiotLocationId,
+    tenantId,
+    zoneId,
+    areaId,
+    organizationId,
+    organizationType,
+    contacts,
+    feature_permissions,
+    ...cleanSite
+  } = site;
+  return cleanSite;
+}
 
 /**
  * Site service - business logic layer
@@ -35,7 +54,8 @@ export class SiteService {
       meResponse?.userZoneLocationVO?.rootUser;
 
     if (isSuperAdmin) {
-      return this.repository.findAllActive();
+      const sites = await this.repository.findAllActive();
+      return sites.map(sanitizeSite);
     }
 
     const locationsFromMe = meResponse ? this.parseAccessibleLocations(meResponse) : [];
@@ -129,13 +149,15 @@ export class SiteService {
       return [];
     }
 
-    return this.repository.findAccessibleSites({
+    const sites = await this.repository.findAccessibleSites({
       tenantIds: Array.from(tenantIds),
       zoneIds: Array.from(zoneIds),
       areaIds: Array.from(areaIds),
       siteIds: Array.from(siteIds),
       sochiotLocationIds: Array.from(extraSochiotLocIds),
     });
+
+    return sites.map(sanitizeSite);
   }
 
   /**
@@ -177,9 +199,131 @@ export class SiteService {
   }
 
   /**
+   * Validate parent-child ownership relationship & user scope authorization
+   */
+  async validateHierarchyAndAccess(
+    tenantId?: string | null,
+    zoneId?: string | null,
+    areaId?: string | null,
+    user?: any
+  ) {
+    if (tenantId) await tenantService.findById(tenantId);
+    const zone = zoneId ? await zoneService.findById(zoneId) : null;
+    const area = areaId ? await areaService.findById(areaId) : null;
+
+    // 1. Cross-entity hierarchy validation (strict parent-child ownership)
+    if (zone && tenantId && zone.tenantId !== tenantId) {
+      throw new BadRequestError(
+        `Zone '${zoneId}' does not belong to tenant '${tenantId}'`,
+        'INVALID_HIERARCHY'
+      );
+    }
+
+    if (area && zoneId && area.zoneId !== zoneId) {
+      throw new BadRequestError(
+        `Area '${areaId}' does not belong to zone '${zoneId}'`,
+        'INVALID_HIERARCHY'
+      );
+    }
+
+    if (area && tenantId && area.tenantId !== tenantId) {
+      throw new BadRequestError(
+        `Area '${areaId}' does not belong to tenant '${tenantId}'`,
+        'INVALID_HIERARCHY'
+      );
+    }
+
+    // 2. User authorization & scope check (if user object is provided)
+    if (user) {
+      const isSuperAdmin =
+        user.isRootUser ||
+        user.permissions?.includes('PERM_SUPER_ADMIN') ||
+        user.roles?.includes('SUPER_ADMIN') ||
+        user.role === 'SUPER_ADMIN';
+
+      if (!isSuperAdmin) {
+        const accessibleTenantIds = new Set<string>();
+        const accessibleZoneIds = new Set<string>();
+        const accessibleAreaIds = new Set<string>();
+
+        const processUserObj = (u: any) => {
+          if (!u) return;
+          if (u.tenantId) accessibleTenantIds.add(u.tenantId);
+          if (u.scopeType && u.scopeId) {
+            const scopeStr = String(u.scopeType).toUpperCase();
+            if (scopeStr === 'TENANT') accessibleTenantIds.add(u.scopeId);
+            if (scopeStr === 'ZONE') accessibleZoneIds.add(u.scopeId);
+            if (scopeStr === 'AREA') accessibleAreaIds.add(u.scopeId);
+          }
+          const rawZoneLocations = u.zoneLocations || u.zoneList;
+          if (Array.isArray(rawZoneLocations)) {
+            for (const item of rawZoneLocations) {
+              if (!item) continue;
+              const type = (item.zoneNodeType || item.type || '').toUpperCase();
+              const nodeId = item.zoneNodeId || item.id;
+              if (!nodeId) continue;
+              if (type === 'TENANT' || type === 'CLIENT' || type === 'COMPANY') accessibleTenantIds.add(String(nodeId));
+              if (type === 'ZONE') accessibleZoneIds.add(String(nodeId));
+              if (type === 'AREA') accessibleAreaIds.add(String(nodeId));
+            }
+          }
+        };
+
+        processUserObj(user);
+
+        if (user.id || user.email) {
+          const dbUser = await prisma.user.findFirst({
+            where: {
+              deletedAt: null,
+              OR: [
+                ...(user.id ? [{ id: user.id }] : []),
+                ...(user.email ? [{ email: user.email }] : []),
+              ],
+            },
+          });
+          if (dbUser) processUserObj(dbUser);
+        }
+
+        // Verify user has access to target tenantId
+        if (tenantId && accessibleTenantIds.size > 0 && !accessibleTenantIds.has(tenantId)) {
+          throw new ForbiddenError(
+            `You do not have permission to access or assign resources under tenant '${tenantId}'`,
+            'FORBIDDEN'
+          );
+        }
+
+        // Verify user has access to target zoneId
+        if (zoneId && (accessibleZoneIds.size > 0 || accessibleTenantIds.size > 0)) {
+          const hasAccess = accessibleZoneIds.has(zoneId) || (zone && accessibleTenantIds.has(zone.tenantId));
+          if (!hasAccess) {
+            throw new ForbiddenError(
+              `You do not have permission to access or assign resources under zone '${zoneId}'`,
+              'FORBIDDEN'
+            );
+          }
+        }
+
+        // Verify user has access to target areaId
+        if (areaId && (accessibleAreaIds.size > 0 || accessibleZoneIds.size > 0 || accessibleTenantIds.size > 0)) {
+          const hasAccess =
+            accessibleAreaIds.has(areaId) ||
+            (area && accessibleZoneIds.has(area.zoneId)) ||
+            (area && accessibleTenantIds.has(area.tenantId));
+          if (!hasAccess) {
+            throw new ForbiddenError(
+              `You do not have permission to access or assign resources under area '${areaId}'`,
+              'FORBIDDEN'
+            );
+          }
+        }
+      }
+    }
+  }
+
+  /**
    * Create a new site with multi-tenant support
    */
-  async create(data: CreateSiteInput, userId?: string) {
+  async create(data: CreateSiteInput, userId?: string, user?: any) {
     // Check for duplicate sochiotLocationId if provided
     if (data.sochiotLocationId) {
       const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
@@ -236,16 +380,8 @@ export class SiteService {
         areaId = area.id;
       }
     } else {
-      // Validate tenant/zone/area if provided
-      if (tenantId) {
-        await tenantService.findById(tenantId);
-      }
-      if (zoneId) {
-        await zoneService.findById(zoneId);
-      }
-      if (areaId) {
-        await areaService.findById(areaId);
-      }
+      // Validate tenant/zone/area parent-child relationship & user access permissions
+      await this.validateHierarchyAndAccess(tenantId, zoneId, areaId, user);
     }
 
     // Create site with hierarchy
@@ -277,7 +413,8 @@ export class SiteService {
    */
   async findAll(page: number, pageSize: number, filters?: SiteQueryParams) {
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(skip, pageSize, filters);
+    const { data, total } = await this.repository.findAll(skip, pageSize, filters);
+    return { data: data.map(sanitizeSite), total };
   }
 
   /**
@@ -391,7 +528,8 @@ export class SiteService {
    */
   async findByTenant(tenantId: string) {
     await tenantService.findById(tenantId);
-    return this.repository.findByTenant(tenantId);
+    const sites = await this.repository.findByTenant(tenantId);
+    return sites.map(sanitizeSite);
   }
 
   /**
@@ -399,7 +537,8 @@ export class SiteService {
    */
   async findByZone(zoneId: string) {
     await zoneService.findById(zoneId);
-    return this.repository.findByZone(zoneId);
+    const sites = await this.repository.findByZone(zoneId);
+    return sites.map(sanitizeSite);
   }
 
   /**
@@ -407,7 +546,8 @@ export class SiteService {
    */
   async findByArea(areaId: string) {
     await areaService.findById(areaId);
-    return this.repository.findByArea(areaId);
+    const sites = await this.repository.findByArea(areaId);
+    return sites.map(sanitizeSite);
   }
 
   /**

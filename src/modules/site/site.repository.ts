@@ -37,9 +37,9 @@ export class SiteRepository {
   async create(data: CreateSiteInput) {
     return prisma.site.create({
       data: {
-        sochiotLocationId: data.sochiotLocationId,
+        sochiotLocationId: data.sochiotLocationId as any,
         organizationType: data.organizationType,
-        organizationId: data.organizationId,
+        organizationId: data.organizationId as any,
         name: data.name,
         address: data.address,
         city: data.city,
@@ -220,9 +220,9 @@ export class SiteRepository {
    */
   async update(id: number, data: UpdateSiteInput) {
     const updateData: Prisma.SiteUncheckedUpdateInput = {
-      sochiotLocationId: data.sochiotLocationId,
+      sochiotLocationId: data.sochiotLocationId as any,
       name: data.name,
-      organizationId: data.organizationId,
+      organizationId: data.organizationId as any,
       organizationType: data.organizationType,
       address: data.address,
       city: data.city,
