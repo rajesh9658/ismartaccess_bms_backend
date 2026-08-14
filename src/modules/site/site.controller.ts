@@ -58,13 +58,14 @@ export class SiteController {
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     
+    const site = await siteService.findById(siteId);
+
     // Check if user has access to this site
     const accessibleSites = await siteService.getAccessibleSites(null, req.user);
     if (!accessibleSites.some((s: any) => s.id === siteId)) {
       throw new ForbiddenError('You do not have access to this site');
     }
 
-    const site = await siteService.findById(siteId);
     sendSuccess(res, site);
   });
 
@@ -96,6 +97,8 @@ export class SiteController {
   static getHierarchy = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     
+    await siteService.findById(siteId);
+
     // Check if user has access to this site
     const accessibleSites = await siteService.getAccessibleSites(null, req.user);
     if (!accessibleSites.some((s: any) => s.id === siteId)) {
@@ -113,6 +116,8 @@ export class SiteController {
   static getStats = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     
+    await siteService.findById(siteId);
+
     // Check if user has access to this site
     const accessibleSites = await siteService.getAccessibleSites(null, req.user);
     if (!accessibleSites.some((s: any) => s.id === siteId)) {

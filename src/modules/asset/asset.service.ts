@@ -21,7 +21,10 @@ export class AssetService {
    */
   async create(siteId: number, data: CreateAssetInput, userId?: string) {
     // Validate site exists
-    await siteService.findById(siteId);
+    const site = await siteService.findById(siteId);
+    if (!site.isActive) {
+      throw new BadRequestError('Cannot create asset in an inactive site', 'SITE_INACTIVE');
+    }
 
     // Validate parent asset if provided
     if (data.parentAssetId) {

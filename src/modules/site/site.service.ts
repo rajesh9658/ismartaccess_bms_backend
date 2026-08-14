@@ -426,11 +426,15 @@ export class SiteService {
     const cached = await redis.get(cacheKey);
     
     if (cached) {
-      return JSON.parse(cached);
+      const site = JSON.parse(cached);
+      if (!site || site.isActive === false) {
+        throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
+      }
+      return site;
     }
 
     const site = await this.repository.findById(id);
-    if (!site) {
+    if (!site || site.isActive === false) {
       throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
     }
 
