@@ -65,6 +65,15 @@ router.get(
 );
 
 /**
+ * GET /api/v1/assets/:assetId/tree
+ * Get asset subtree hierarchy
+ */
+router.get(
+  '/:assetId/tree',
+  catchAsync(AssetController.getTree)
+);
+
+/**
  * GET /api/v1/assets/:assetId/devices
  * Get all devices under asset
  */

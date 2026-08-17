@@ -194,12 +194,16 @@ model Asset {
   description       String?
   
   // Hierarchical structure
-  parentAssetId     String?
-  parentAsset       Asset?   @relation("AssetHierarchy", fields: [parentAssetId], references: [id])
-  children          Asset[]  @relation("AssetHierarchy")
+  parentId          String?      @map("parent_id")
+  parent            Asset?       @relation("AssetHierarchy", fields: [parentId], references: [id])
+  children          Asset[]      @relation("AssetHierarchy")
+  depth             Int          @default(0)
+  path              String?
+  order             Int          @default(0)
+  metadata          Json?
   
   // Asset metadata
-  status            AssetStatus @default(ACTIVE)
+  status            AssetStatus  @default(ACTIVE)
   installDate       DateTime?
   installBy         String?
   lastVisitDate     DateTime?
@@ -207,14 +211,14 @@ model Asset {
   serialNumber      String?
   
   // Sochiot mapping
-  sochiotDeviceIds  Int[]    @default([])
+  sochiotDeviceIds  Int[]        @default([])
   
   // Widget configuration
   widgetConfig      Json?
   
   // Timestamps
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
   deletedAt         DateTime?
 
   // Relations
@@ -222,8 +226,11 @@ model Asset {
   // tickets           Ticket[]
 
   @@index([siteId])
-  @@index([parentAssetId])
+  @@index([parentId])
   @@index([assetType])
+  @@index([depth])
+  @@index([path])
+  @@index([order])
   @@map("assets")
 }
 

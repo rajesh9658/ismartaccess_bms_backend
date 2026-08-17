@@ -1,5 +1,5 @@
 import { AssetRepository } from './asset.repository';
-import { CreateAssetInput, UpdateAssetInput } from './asset.dto';
+import { CreateAssetInput, UpdateAssetInput, AssetQueryParams } from './asset.dto';
 import { NotFoundError, ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
 import { AssetType } from '../../generated/prisma/client';
@@ -26,11 +26,13 @@ export class AssetService {
       throw new BadRequestError('Cannot create asset in an inactive site', 'SITE_INACTIVE');
     }
 
+    const parentId = data.parentId !== undefined ? data.parentId : (data.parentAssetId ?? null);
+
     // Validate parent asset if provided
-    if (data.parentAssetId) {
-      const parent = await this.repository.findById(data.parentAssetId);
+    if (parentId) {
+      const parent = await this.repository.findById(parentId);
       if (!parent) {
-        throw new NotFoundError(`Parent asset ${data.parentAssetId} not found`, 'PARENT_ASSET_NOT_FOUND');
+        throw new NotFoundError(`Parent asset ${parentId} not found`, 'PARENT_ASSET_NOT_FOUND');
       }
       if (parent.siteId !== siteId) {
         throw new BadRequestError('Parent asset does not belong to this site', 'PARENT_NOT_IN_SITE');
@@ -42,19 +44,22 @@ export class AssetService {
       where: {
         siteId,
         name: data.name,
-        parentAssetId: data.parentAssetId || null,
+        parentId: parentId || null,
         deletedAt: null,
       },
     });
 
     if (existing) {
       throw new ConflictError(
-        `Asset with name "${data.name}" already exists${data.parentAssetId ? ' in this parent' : ''}`,
+        `Asset with name "${data.name}" already exists${parentId ? ' in this parent' : ''}`,
         'DUPLICATE_ASSET_NAME'
       );
     }
 
-    const asset = await this.repository.create(siteId, data);
+    const asset = await this.repository.create(siteId, {
+      ...data,
+      parentId,
+    });
 
     // Invalidate cache
     await this.invalidateCache(asset.id);
@@ -62,6 +67,8 @@ export class AssetService {
     logger.info(`Asset created: ${asset.name} (${asset.id})`, {
       siteId,
       assetType: data.assetType,
+      depth: asset.depth,
+      path: asset.path,
       userId,
     });
 
@@ -75,7 +82,7 @@ export class AssetService {
     // Check cache
     const cacheKey = redisKey('asset', assetId);
     const cached = await redis.get(cacheKey);
-    
+
     if (cached) {
       return JSON.parse(cached);
     }
@@ -94,14 +101,14 @@ export class AssetService {
   /**
    * Get all assets for a site
    */
-  async findAll(siteId: number, page: number, pageSize: number, filters?: any) {
+  async findAll(siteId: number, page: number, pageSize: number, filters?: AssetQueryParams) {
     await siteService.findById(siteId);
     const skip = (page - 1) * pageSize;
     return this.repository.findAll(siteId, skip, pageSize, filters);
   }
 
   /**
-   * Get asset hierarchy
+   * Get asset hierarchy tree
    */
   async getHierarchy(siteId: number, rootAssetId?: string) {
     await siteService.findById(siteId);
@@ -114,28 +121,45 @@ export class AssetService {
   async update(assetId: string, data: UpdateAssetInput, userId?: string) {
     const asset = await this.findById(assetId);
 
+    const hasNewParent = data.parentId !== undefined || data.parentAssetId !== undefined;
+    const newParentId = data.parentId !== undefined ? data.parentId : (data.parentAssetId ?? undefined);
+
     // Validate parent asset if changing
-    if (data.parentAssetId) {
-      const parent = await this.repository.findById(data.parentAssetId);
-      if (!parent) {
-        throw new NotFoundError(`Parent asset ${data.parentAssetId} not found`, 'PARENT_ASSET_NOT_FOUND');
-      }
-      if (parent.siteId !== asset.siteId) {
-        throw new BadRequestError('Parent asset does not belong to this site', 'PARENT_NOT_IN_SITE');
-      }
-      // Prevent circular reference
-      if (data.parentAssetId === assetId) {
-        throw new BadRequestError('Asset cannot be its own parent', 'CIRCULAR_REFERENCE');
+    if (hasNewParent && newParentId !== asset.parentId) {
+      if (newParentId) {
+        if (newParentId === assetId) {
+          throw new BadRequestError('Asset cannot be its own parent', 'CIRCULAR_REFERENCE');
+        }
+
+        const parent = await this.repository.findById(newParentId);
+        if (!parent) {
+          throw new NotFoundError(`Parent asset ${newParentId} not found`, 'PARENT_ASSET_NOT_FOUND');
+        }
+        if (parent.siteId !== asset.siteId) {
+          throw new BadRequestError('Parent asset does not belong to this site', 'PARENT_NOT_IN_SITE');
+        }
+
+        // Circular reference prevention using materialized path
+        const assetPath = asset.path || `/${assetId}`;
+        if (parent.path && (parent.path === assetPath || parent.path.startsWith(`${assetPath}/`))) {
+          throw new BadRequestError(
+            'Cannot set parent to a descendant asset (circular hierarchy)',
+            'CIRCULAR_REFERENCE'
+          );
+        }
       }
     }
 
-    // Check name uniqueness if changing
-    if (data.name && data.name !== asset.name) {
+    // Check name uniqueness if changing name or moving parent
+    const targetName = data.name || asset.name;
+    const targetParentId = hasNewParent ? (newParentId || null) : asset.parentId;
+
+    if (data.name || hasNewParent) {
       const existing = await prisma.asset.findFirst({
         where: {
           siteId: asset.siteId,
-          name: data.name,
-          parentAssetId: data.parentAssetId || asset.parentAssetId,
+          name: targetName,
+          parentId: targetParentId,
           deletedAt: null,
           id: { not: assetId },
         },
@@ -143,7 +167,7 @@ export class AssetService {
 
       if (existing) {
         throw new ConflictError(
-          `Asset with name "${data.name}" already exists`,
+          `Asset with name "${targetName}" already exists in this parent`,
           'DUPLICATE_ASSET_NAME'
         );
       }
@@ -164,42 +188,52 @@ export class AssetService {
   }
 
   /**
-   * Delete asset (soft delete)
+   * Delete asset (soft delete asset and subtree)
    */
   async delete(assetId: string, userId?: string) {
     const asset = await this.findById(assetId);
+    const assetPath = asset.path || `/${assetId}`;
 
-    // Check if asset has children
-    const children = await prisma.asset.count({
-      where: { parentAssetId: assetId, deletedAt: null },
+    // Find all subtree asset IDs
+    const subtreeAssets = await prisma.asset.findMany({
+      where: {
+        siteId: asset.siteId,
+        deletedAt: null,
+        OR: [
+          { id: assetId },
+          { path: { startsWith: `${assetPath}/` } },
+        ],
+      },
+      select: { id: true },
     });
 
-    if (children > 0) {
-      throw new BadRequestError(
-        `Cannot delete asset with ${children} child assets. Delete children first.`,
-        'ASSET_HAS_CHILDREN'
-      );
-    }
+    const subtreeIds = subtreeAssets.map((a: { id: string }) => a.id);
 
-    // Check if asset has devices
-    const devices = await prisma.device.count({
-      where: { assetId, isActive: true },
+    // Check if asset or any of its children have active devices
+    const devicesCount = await prisma.device.count({
+      where: {
+        assetId: { in: subtreeIds },
+        isActive: true,
+      },
     });
 
-    if (devices > 0) {
+    if (devicesCount > 0) {
       throw new BadRequestError(
-        `Cannot delete asset with ${devices} associated devices. Remove devices first.`,
+        `Cannot delete asset with ${devicesCount} active associated devices in its subtree. Remove devices first.`,
         'ASSET_HAS_DEVICES'
       );
     }
 
     const deleted = await this.repository.softDelete(assetId);
 
-    // Invalidate cache
-    await this.invalidateCache(assetId);
+    // Invalidate caches
+    for (const sub of subtreeAssets) {
+      await this.invalidateCache(sub.id);
+    }
 
     logger.info(`Asset deleted: ${asset.name} (${asset.id})`, {
       siteId: asset.siteId,
+      subtreeDeletedCount: subtreeIds.length,
       userId,
     });
 
@@ -223,21 +257,31 @@ export class AssetService {
   }
 
   /**
-   * Get devices under an asset (including sub-assets)
+   * Get devices under an asset (including all sub-assets in subtree)
    */
   async getDevicesUnderAsset(assetId: string) {
-    await this.findById(assetId);
-    
-    // Get all child asset IDs recursively
-    const childAssetIds = await this.getAllChildAssetIds(assetId);
-    
+    const asset = await this.findById(assetId);
+    const assetPath = asset.path || `/${assetId}`;
+
+    // Get all descendant asset IDs using materialized path
+    const subtreeAssets = await prisma.asset.findMany({
+      where: {
+        siteId: asset.siteId,
+        deletedAt: null,
+        OR: [
+          { id: assetId },
+          { path: { startsWith: `${assetPath}/` } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    const assetIds = subtreeAssets.map((a: { id: string }) => a.id);
+
     // Get devices for all assets
     const devices = await prisma.device.findMany({
       where: {
-        OR: [
-          { assetId },
-          { assetId: { in: childAssetIds } },
-        ],
+        assetId: { in: assetIds },
         isActive: true,
       },
       include: {
@@ -252,23 +296,6 @@ export class AssetService {
     });
 
     return devices;
-  }
-
-  /**
-   * Get all child asset IDs recursively
-   */
-  private async getAllChildAssetIds(assetId: string): Promise<string[]> {
-    const children = await prisma.asset.findMany({
-      where: { parentAssetId: assetId, deletedAt: null },
-      select: { id: true },
-    });
-
-    const childIds = children.map((c: { id: string }) => c.id);
-    const grandChildIds = await Promise.all(
-      children.map((c: { id: string }) => this.getAllChildAssetIds(c.id))
-    );
-
-    return [...childIds, ...grandChildIds.flat()];
   }
 
   /**

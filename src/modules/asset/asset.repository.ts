@@ -1,19 +1,37 @@
 import { prisma } from '../../config/prisma';
-import { CreateAssetInput, UpdateAssetInput } from './asset.dto';
+import { CreateAssetInput, UpdateAssetInput, AssetQueryParams } from './asset.dto';
 import { Prisma, AssetType, AssetStatus } from '../../generated/prisma/client';
 
 export class AssetRepository {
   /**
-   * Create a new asset
+   * Create a new asset with computed depth and materialized path
    */
   async create(siteId: number, data: CreateAssetInput) {
-    return prisma.asset.create({
+    const parentId = data.parentId !== undefined ? data.parentId : (data.parentAssetId ?? null);
+    let depth = 0;
+    let parentPath: string | null = null;
+
+    if (parentId) {
+      const parent = await prisma.asset.findUnique({
+        where: { id: parentId },
+        select: { id: true, depth: true, path: true },
+      });
+      if (parent) {
+        depth = parent.depth + 1;
+        parentPath = parent.path || `/${parent.id}`;
+      }
+    }
+
+    const created = await prisma.asset.create({
       data: {
         siteId,
         name: data.name,
         assetType: data.assetType,
         description: data.description,
-        parentAssetId: data.parentAssetId,
+        parentId,
+        depth,
+        order: data.order ?? 0,
+        metadata: data.metadata ? (data.metadata as Prisma.InputJsonValue) : Prisma.JsonNull,
         status: data.status,
         installDate: data.installDate ? new Date(data.installDate) : undefined,
         installBy: data.installBy,
@@ -21,10 +39,10 @@ export class AssetRepository {
         firmware: data.firmware,
         serialNumber: data.serialNumber,
         sochiotDeviceIds: data.sochiotDeviceIds || [],
-        widgetConfig: data.widgetConfig as any,
+        widgetConfig: data.widgetConfig ? (data.widgetConfig as Prisma.InputJsonValue) : undefined,
       },
       include: {
-        parentAsset: {
+        parent: {
           select: {
             id: true,
             name: true,
@@ -38,6 +56,35 @@ export class AssetRepository {
             name: true,
             assetType: true,
             status: true,
+            depth: true,
+            order: true,
+          },
+        },
+      },
+    });
+
+    // Materialize path
+    const path = parentPath ? `${parentPath}/${created.id}` : `/${created.id}`;
+    return prisma.asset.update({
+      where: { id: created.id },
+      data: { path },
+      include: {
+        parent: {
+          select: {
+            id: true,
+            name: true,
+            assetType: true,
+          },
+        },
+        children: {
+          where: { deletedAt: null },
+          select: {
+            id: true,
+            name: true,
+            assetType: true,
+            status: true,
+            depth: true,
+            order: true,
           },
         },
       },
@@ -45,52 +92,20 @@ export class AssetRepository {
   }
 
   /**
-   * Get asset by ID with full hierarchy
+   * Get asset by ID with hierarchy details
    */
   async findById(assetId: string, includeHierarchy: boolean = true) {
-    const include: Prisma.AssetInclude = {
-      site: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-      parentAsset: {
-        select: {
-          id: true,
-          name: true,
-          assetType: true,
-        },
-      },
-      children: {
-        where: { deletedAt: null },
-        include: {
-          children: {
-            where: { deletedAt: null },
-            include: {
-              children: {
-                where: { deletedAt: null },
-              },
-            },
-          },
-        },
-      },
-      devices: {
-        where: { isActive: true },
-        select: {
-          id: true,
-          name: true,
-          category: true,
-          isActive: true,
-          bmsDeviceId: true,
-        },
-      },
-    };
-
     if (!includeHierarchy) {
       return prisma.asset.findUnique({
         where: { id: assetId, deletedAt: null },
         include: {
+          parent: {
+            select: {
+              id: true,
+              name: true,
+              assetType: true,
+            },
+          },
           _count: {
             select: {
               children: { where: { deletedAt: null } },
@@ -103,30 +118,75 @@ export class AssetRepository {
 
     return prisma.asset.findUnique({
       where: { id: assetId, deletedAt: null },
-      include,
+      include: {
+        site: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        parent: {
+          select: {
+            id: true,
+            name: true,
+            assetType: true,
+          },
+        },
+        children: {
+          where: { deletedAt: null },
+          orderBy: [{ order: 'asc' }, { name: 'asc' }],
+          include: {
+            children: {
+              where: { deletedAt: null },
+              orderBy: [{ order: 'asc' }, { name: 'asc' }],
+            },
+          },
+        },
+        devices: {
+          where: { isActive: true },
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            isActive: true,
+            bmsDeviceId: true,
+          },
+        },
+        _count: {
+          select: {
+            children: { where: { deletedAt: null } },
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
     });
   }
 
   /**
-   * Get all assets for a site with pagination
+   * Get all assets for a site with pagination and advanced filtering
    */
   async findAll(
     siteId: number,
     skip: number,
     take: number,
-    filters?: {
-      assetType?: AssetType;
-      status?: AssetStatus;
-      search?: string;
-      parentAssetId?: string;
-    }
+    filters?: AssetQueryParams
   ) {
+    const parentId = filters?.parentId !== undefined ? filters.parentId : filters?.parentAssetId;
+
     const where: Prisma.AssetWhereInput = {
       siteId,
       deletedAt: null,
       ...(filters?.assetType && { assetType: filters.assetType }),
       ...(filters?.status && { status: filters.status }),
-      ...(filters?.parentAssetId !== undefined && { parentAssetId: filters.parentAssetId }),
+      ...(parentId !== undefined && { parentId: parentId === 'null' ? null : parentId }),
+      ...(filters?.depth !== undefined && { depth: filters.depth }),
+      ...((filters?.minDepth !== undefined || filters?.maxDepth !== undefined) && {
+        depth: {
+          ...(filters?.minDepth !== undefined && { gte: filters.minDepth }),
+          ...(filters?.maxDepth !== undefined && { lte: filters.maxDepth }),
+        },
+      }),
+      ...(filters?.pathPrefix && { path: { startsWith: filters.pathPrefix } }),
       ...(filters?.search && {
         OR: [
           { name: { contains: filters.search, mode: 'insensitive' } },
@@ -141,9 +201,9 @@ export class AssetRepository {
         where,
         skip,
         take,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ depth: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
         include: {
-          parentAsset: {
+          parent: {
             select: {
               id: true,
               name: true,
@@ -165,60 +225,39 @@ export class AssetRepository {
   }
 
   /**
-   * Get asset hierarchy (tree structure)
+   * Get asset hierarchy (arbitrary depth recursive tree)
    */
   async getHierarchy(siteId: number, rootAssetId?: string) {
+    let rootAsset: { id: string; path: string | null } | null = null;
+
+    if (rootAssetId) {
+      rootAsset = await prisma.asset.findUnique({
+        where: { id: rootAssetId, deletedAt: null },
+        select: { id: true, path: true },
+      });
+      if (!rootAsset) {
+        return [];
+      }
+    }
+
+    const rootPath = rootAsset?.path || (rootAssetId ? `/${rootAssetId}` : null);
+
     const where: Prisma.AssetWhereInput = {
       siteId,
       deletedAt: null,
-      ...(rootAssetId ? { id: rootAssetId } : { parentAssetId: null }),
+      ...(rootPath
+        ? {
+            OR: [
+              { id: rootAssetId },
+              { path: { startsWith: `${rootPath}/` } },
+            ],
+          }
+        : {}),
     };
 
-    const assets = await prisma.asset.findMany({
+    const allAssets = await prisma.asset.findMany({
       where,
       include: {
-        children: {
-          where: { deletedAt: null },
-          include: {
-            children: {
-              where: { deletedAt: null },
-              include: {
-                children: {
-                  where: { deletedAt: null },
-                  include: {
-                    devices: {
-                      where: { isActive: true },
-                      select: {
-                        id: true,
-                        name: true,
-                        category: true,
-                        bmsDeviceId: true,
-                      },
-                    },
-                  },
-                },
-                devices: {
-                  where: { isActive: true },
-                  select: {
-                    id: true,
-                    name: true,
-                    category: true,
-                    bmsDeviceId: true,
-                  },
-                },
-              },
-            },
-            devices: {
-              where: { isActive: true },
-              select: {
-                id: true,
-                name: true,
-                category: true,
-                bmsDeviceId: true,
-              },
-            },
-          },
-        },
         devices: {
           where: { isActive: true },
           select: {
@@ -226,35 +265,102 @@ export class AssetRepository {
             name: true,
             category: true,
             bmsDeviceId: true,
+            isActive: true,
           },
         },
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ depth: 'asc' }, { order: 'asc' }, { name: 'asc' }],
     });
 
-    return assets;
+    // Build in-memory recursive tree supporting unlimited nesting levels
+    const nodeMap = new Map<string, any>();
+    allAssets.forEach((asset) => {
+      nodeMap.set(asset.id, { ...asset, children: [] });
+    });
+
+    const rootNodes: any[] = [];
+
+    allAssets.forEach((asset) => {
+      const currentNode = nodeMap.get(asset.id);
+      if (asset.parentId && nodeMap.has(asset.parentId) && asset.id !== rootAssetId) {
+        const parentNode = nodeMap.get(asset.parentId);
+        parentNode.children.push(currentNode);
+      } else {
+        rootNodes.push(currentNode);
+      }
+    });
+
+    return rootNodes;
   }
 
   /**
-   * Update asset
+   * Update asset with subtree path/depth cascade when hierarchy moves
    */
   async update(assetId: string, data: UpdateAssetInput) {
-    const updateData: any = { ...data };
-    if (data.installDate) {
-      updateData.installDate = new Date(data.installDate);
-    }
-    if (data.lastVisitDate) {
-      updateData.lastVisitDate = new Date(data.lastVisitDate);
-    }
-    if (data.widgetConfig) {
-      updateData.widgetConfig = data.widgetConfig as any;
+    const currentAsset = await prisma.asset.findUnique({
+      where: { id: assetId },
+    });
+
+    if (!currentAsset) {
+      throw new Error(`Asset ${assetId} not found`);
     }
 
-    return prisma.asset.update({
+    const hasNewParent = data.parentId !== undefined || data.parentAssetId !== undefined;
+    const newParentId = data.parentId !== undefined ? data.parentId : (data.parentAssetId ?? undefined);
+
+    let newDepth = currentAsset.depth;
+    let newPath = currentAsset.path || `/${currentAsset.id}`;
+    let hierarchyChanged = false;
+
+    if (hasNewParent && newParentId !== currentAsset.parentId) {
+      hierarchyChanged = true;
+      if (newParentId) {
+        const parent = await prisma.asset.findUnique({
+          where: { id: newParentId },
+          select: { id: true, depth: true, path: true },
+        });
+        if (parent) {
+          newDepth = parent.depth + 1;
+          const pPath = parent.path || `/${parent.id}`;
+          newPath = `${pPath}/${assetId}`;
+        }
+      } else {
+        newDepth = 0;
+        newPath = `/${assetId}`;
+      }
+    }
+
+    const updateData: Prisma.AssetUpdateInput = {
+      ...(data.name && { name: data.name }),
+      ...(data.assetType && { assetType: data.assetType }),
+      ...(data.description !== undefined && { description: data.description }),
+      ...(data.status && { status: data.status }),
+      ...(data.order !== undefined && { order: data.order }),
+      ...(data.metadata !== undefined && {
+        metadata: data.metadata ? (data.metadata as Prisma.InputJsonValue) : Prisma.JsonNull,
+      }),
+      ...(hasNewParent && { parent: newParentId ? { connect: { id: newParentId } } : { disconnect: true } }),
+      ...(hierarchyChanged && { depth: newDepth, path: newPath }),
+      ...(data.installDate !== undefined && {
+        installDate: data.installDate ? new Date(data.installDate) : null,
+      }),
+      ...(data.installBy !== undefined && { installBy: data.installBy }),
+      ...(data.lastVisitDate !== undefined && {
+        lastVisitDate: data.lastVisitDate ? new Date(data.lastVisitDate) : null,
+      }),
+      ...(data.firmware !== undefined && { firmware: data.firmware }),
+      ...(data.serialNumber !== undefined && { serialNumber: data.serialNumber }),
+      ...(data.sochiotDeviceIds !== undefined && { sochiotDeviceIds: data.sochiotDeviceIds }),
+      ...(data.widgetConfig !== undefined && {
+        widgetConfig: data.widgetConfig ? (data.widgetConfig as Prisma.InputJsonValue) : Prisma.JsonNull,
+      }),
+    };
+
+    const updated = await prisma.asset.update({
       where: { id: assetId },
       data: updateData,
       include: {
-        parentAsset: {
+        parent: {
           select: {
             id: true,
             name: true,
@@ -267,30 +373,81 @@ export class AssetRepository {
             id: true,
             name: true,
             assetType: true,
+            status: true,
+            depth: true,
+            order: true,
           },
         },
       },
     });
+
+    // If hierarchy path changed, cascade updates to all descendants
+    if (hierarchyChanged && currentAsset.path) {
+      const oldPath = currentAsset.path;
+      const descendants = await prisma.asset.findMany({
+        where: {
+          siteId: currentAsset.siteId,
+          deletedAt: null,
+          path: { startsWith: `${oldPath}/` },
+        },
+        select: { id: true, depth: true, path: true },
+      });
+
+      for (const descendant of descendants) {
+        if (descendant.path) {
+          const relativeSubpath = descendant.path.slice(oldPath.length);
+          const updatedDescendantPath = `${newPath}${relativeSubpath}`;
+          const updatedDescendantDepth = newDepth + (descendant.depth - currentAsset.depth);
+
+          await prisma.asset.update({
+            where: { id: descendant.id },
+            data: {
+              path: updatedDescendantPath,
+              depth: updatedDescendantDepth,
+            },
+          });
+        }
+      }
+    }
+
+    return updated;
   }
 
   /**
-   * Soft delete asset
+   * Soft delete asset and all descendants
    */
   async softDelete(assetId: string) {
-    // First, soft delete all child assets
-    const children = await prisma.asset.findMany({
-      where: { parentAssetId: assetId, deletedAt: null },
-      select: { id: true },
+    const asset = await prisma.asset.findUnique({
+      where: { id: assetId },
+      select: { id: true, path: true, siteId: true },
     });
 
-    for (const child of children) {
-      await this.softDelete(child.id);
+    if (!asset) {
+      throw new Error(`Asset ${assetId} not found`);
     }
 
-    // Then soft delete the asset itself
+    const path = asset.path || `/${assetId}`;
+
+    // Soft delete descendants first
+    await prisma.asset.updateMany({
+      where: {
+        siteId: asset.siteId,
+        path: { startsWith: `${path}/` },
+        deletedAt: null,
+      },
+      data: {
+        deletedAt: new Date(),
+        status: AssetStatus.INACTIVE,
+      },
+    });
+
+    // Soft delete target asset
     return prisma.asset.update({
       where: { id: assetId },
-      data: { deletedAt: new Date(), status: 'INACTIVE' },
+      data: {
+        deletedAt: new Date(),
+        status: AssetStatus.INACTIVE,
+      },
     });
   }
 
@@ -304,7 +461,15 @@ export class AssetRepository {
         assetType,
         deletedAt: null,
       },
+      orderBy: [{ depth: 'asc' }, { order: 'asc' }, { name: 'asc' }],
       include: {
+        parent: {
+          select: {
+            id: true,
+            name: true,
+            assetType: true,
+          },
+        },
         _count: {
           select: {
             children: { where: { deletedAt: null } },
@@ -319,7 +484,7 @@ export class AssetRepository {
    * Get asset stats
    */
   async getStats(siteId: number) {
-    const [total, byType, byStatus, devices] = await Promise.all([
+    const [total, byType, byStatus, byDepth, devices] = await Promise.all([
       prisma.asset.count({
         where: { siteId, deletedAt: null },
       }),
@@ -330,6 +495,11 @@ export class AssetRepository {
       }),
       prisma.asset.groupBy({
         by: ['status'],
+        where: { siteId, deletedAt: null },
+        _count: true,
+      }),
+      prisma.asset.groupBy({
+        by: ['depth'],
         where: { siteId, deletedAt: null },
         _count: true,
       }),
@@ -349,6 +519,10 @@ export class AssetRepository {
       }, {} as Record<string, number>),
       byStatus: byStatus.reduce((acc, curr) => {
         acc[curr.status] = curr._count;
+        return acc;
+      }, {} as Record<string, number>),
+      byDepth: byDepth.reduce((acc, curr) => {
+        acc[`level_${curr.depth}`] = curr._count;
         return acc;
       }, {} as Record<string, number>),
       devices,

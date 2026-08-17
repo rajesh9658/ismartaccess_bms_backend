@@ -22,7 +22,7 @@ export class AssetController {
 
   /**
    * GET /api/v1/sites/:siteId/assets
-   * Get all assets for a site with pagination
+   * Get all assets for a site with pagination and filtering
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
@@ -54,6 +54,17 @@ export class AssetController {
     const assetId = req.params.assetId as string;
     const asset = await assetService.findById(assetId);
     sendSuccess(res, asset);
+  });
+
+  /**
+   * GET /api/v1/assets/:assetId/tree
+   * Get subtree hierarchy for an asset
+   */
+  static getTree = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const assetId = req.params.assetId as string;
+    const asset = await assetService.findById(assetId);
+    const tree = await assetService.getHierarchy(asset.siteId, assetId);
+    sendSuccess(res, tree);
   });
 
   /**

@@ -203,7 +203,10 @@ enum AreaStatus {
 enum AssetType {
   BUILDING
   FLOOR
+  AREA
   ROOM
+  CUBICLE
+  EQUIPMENT
   MACHINE
   LINE
   PANEL

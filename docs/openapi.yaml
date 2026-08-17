@@ -1465,8 +1465,227 @@ paths:
                 $ref: '#/components/schemas/SuccessMessageResponse'
 
   # ============================================================
-  # G. ASSETS SERVICE (Building -> Floor -> Room -> Equipment)
+  # G. ASSETS SERVICE (Building -> Floor -> Area -> Cubicle -> Equipment)
   # ============================================================
+  /sites/{siteId}/assets:
+    get:
+      tags: [Assets]
+      summary: List Assets For Site
+      description: Retrieve paginated list of assets under a site with optional filtering by type, status, hierarchy level/depth, path, or search text.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: assetType
+          in: query
+          schema:
+            $ref: '#/components/schemas/AssetType'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/AssetStatus'
+        - name: parentId
+          in: query
+          schema:
+            type: string
+        - name: depth
+          in: query
+          description: Exact hierarchy depth level (0 for root, 1 for floor, 2 for area, etc.)
+          schema:
+            type: integer
+        - name: minDepth
+          in: query
+          schema:
+            type: integer
+        - name: maxDepth
+          in: query
+          schema:
+            type: integer
+        - name: pathPrefix
+          in: query
+          description: Materialized path prefix to query subtrees (e.g., /building_main/floor_1)
+          schema:
+            type: string
+        - name: search
+          in: query
+          description: Search term matching asset name, description, or serial number
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated assets list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Asset'
+
+    post:
+      tags: [Assets]
+      summary: Create Asset In Site
+      description: Create a new asset in the site hierarchy. Automatically calculates depth and materialized path.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAssetRequest'
+            example:
+              name: "Area 1 - Floor 1"
+              assetType: "AREA"
+              parentId: "floor_1"
+              order: 1
+              description: "Open workspace area"
+              metadata:
+                capacity: 40
+                sqft: 2000
+      responses:
+        '201':
+          description: Asset created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Asset'
+        '400':
+          description: Bad Request - Site is inactive, circular parent, or invalid payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Site or parent asset not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflict - Duplicate asset name under the same parent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /sites/{siteId}/assets/hierarchy:
+    get:
+      tags: [Assets]
+      summary: Get Site Asset Hierarchy Tree
+      description: Returns an arbitrary-depth recursive tree of all assets for the site, including nested children and linked devices.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: rootAssetId
+          in: query
+          description: Optional root asset ID to retrieve subtree from
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Recursive asset hierarchy tree
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+
+  /sites/{siteId}/assets/stats:
+    get:
+      tags: [Assets]
+      summary: Get Site Asset Statistics
+      description: Aggregated statistics of assets by type, status, depth levels, and linked devices.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Asset statistics summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      byType:
+                        type: object
+                      byStatus:
+                        type: object
+                      byDepth:
+                        type: object
+                      devices:
+                        type: integer
+
+  /sites/{siteId}/assets/types/{assetType}:
+    get:
+      tags: [Assets]
+      summary: Get Assets By Type
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: assetType
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AssetType'
+      responses:
+        '200':
+          description: List of assets matching the specified type
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Asset'
+
   /assets:
     get:
       tags: [Assets]
@@ -1482,6 +1701,18 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/AssetType'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/AssetStatus'
+        - name: parentId
+          in: query
+          schema:
+            type: string
+        - name: depth
+          in: query
+          schema:
+            type: integer
       responses:
         '200':
           description: Paginated assets list
@@ -1506,9 +1737,9 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateAssetRequest'
             example:
+              siteId: 7
               name: "Main Building"
               assetType: "BUILDING"
-              siteId: 7
               description: "Primary testing building"
       responses:
         '201':
@@ -1516,19 +1747,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Asset'
-        '400':
-          description: Bad Request - Site is inactive or invalid data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Site not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Asset'
 
   /assets/{id}:
     get:
@@ -1542,18 +1767,141 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Asset'
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Asset'
+        '404':
+          description: Asset not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
-  /assets/{id}/tree:
-    get:
+    patch:
       tags: [Assets]
-      summary: Get Asset Hierarchy Tree
-      description: Returns recursive child asset tree (Building -> Floor -> Room -> Devices).
+      summary: Update Asset
+      description: Update asset properties. If parentId changes, depth and materialized paths of the asset and all its subtree descendants are automatically recalculated.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAssetRequest'
+            example:
+              name: "Area 1 - Floor 1 (Renovated)"
+              order: 2
+              metadata:
+                capacity: 60
+                sqft: 2400
+      responses:
+        '200':
+          description: Asset updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Asset'
+        '400':
+          description: Bad Request - Circular hierarchy reference or invalid payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Asset or new parent not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      tags: [Assets]
+      summary: Soft Delete Asset
+      description: Soft deletes the asset and all its recursive subtree descendants. Rejects if active devices are still attached.
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
         '200':
-          description: Recursive asset hierarchy tree
+          description: Asset and subtree soft-deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Asset'
+        '400':
+          description: Bad Request - Asset or descendants have associated active devices
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Asset not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /assets/{id}/tree:
+    get:
+      tags: [Assets]
+      summary: Get Asset Hierarchy Subtree
+      description: Returns recursive child asset subtree for a specific asset node.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Recursive asset subtree
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+
+  /assets/{id}/devices:
+    get:
+      tags: [Assets]
+      summary: Get All Devices Under Asset
+      description: Retrieves all active devices linked to this asset or any of its recursive child assets in the subtree.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: List of devices under the asset subtree
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Device'
 
   # ============================================================
   # H. DEVICES SERVICE
@@ -1800,7 +2148,10 @@ components:
       enum: [ACTIVE, INACTIVE, SUSPENDED]
     AssetType:
       type: string
-      enum: [BUILDING, FLOOR, ROOM, EQUIPMENT, SUB_EQUIPMENT]
+      enum: [BUILDING, FLOOR, AREA, ROOM, CUBICLE, EQUIPMENT, MACHINE, LINE, PANEL, DG, LT_ROOM, PUMP_ROOM, OTHER]
+    AssetStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, MAINTENANCE]
     DeviceCategory:
       type: string
       enum: [ENERGY_METER, DIESEL_GENERATOR, UPS, HVAC, WATER_PUMP, ENVIRONMENT_SENSOR, OTHER]
@@ -2098,12 +2449,76 @@ components:
       properties:
         id:
           type: string
-          example: "room_101"
+          example: "ast_cm71a8bc0001"
+        siteId:
+          type: integer
+          example: 7
         name:
           type: string
-          example: "Room 101"
+          example: "Area 1 - Floor 1"
         assetType:
           $ref: '#/components/schemas/AssetType'
+        description:
+          type: string
+          nullable: true
+          example: "Primary workspace area on Floor 1"
+        parentId:
+          type: string
+          nullable: true
+          example: "floor_1"
+        depth:
+          type: integer
+          example: 2
+        path:
+          type: string
+          nullable: true
+          example: "/building_main/floor_1/ast_cm71a8bc0001"
+        order:
+          type: integer
+          example: 0
+        metadata:
+          type: object
+          nullable: true
+          example:
+            capacity: 50
+            sqft: 2400
+        status:
+          $ref: '#/components/schemas/AssetStatus'
+        installDate:
+          type: string
+          format: date-time
+          nullable: true
+        installBy:
+          type: string
+          nullable: true
+        lastVisitDate:
+          type: string
+          format: date-time
+          nullable: true
+        firmware:
+          type: string
+          nullable: true
+        serialNumber:
+          type: string
+          nullable: true
+        sochiotDeviceIds:
+          type: array
+          items:
+            type: integer
+          example: [1231]
+        widgetConfig:
+          type: object
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
 
     Device:
       type: object
@@ -2527,16 +2942,99 @@ components:
 
     CreateAssetRequest:
       type: object
-      required: [name, assetType, siteId]
+      required: [name, assetType]
       properties:
         name:
           type: string
+          example: "Area 1 - Floor 1"
         assetType:
           $ref: '#/components/schemas/AssetType'
         siteId:
           type: integer
-        parentAssetId:
+          description: Optional if provided in path URL
+          example: 7
+        description:
           type: string
+          example: "Primary workspace area on Floor 1"
+        parentId:
+          type: string
+          nullable: true
+          example: "floor_1"
+        order:
+          type: integer
+          default: 0
+          example: 1
+        metadata:
+          type: object
+          example:
+            capacity: 50
+            sqft: 2400
+        status:
+          $ref: '#/components/schemas/AssetStatus'
+          default: ACTIVE
+        installDate:
+          type: string
+          format: date-time
+        installBy:
+          type: string
+        lastVisitDate:
+          type: string
+          format: date-time
+        firmware:
+          type: string
+        serialNumber:
+          type: string
+        sochiotDeviceIds:
+          type: array
+          items:
+            type: integer
+          example: [1231]
+        widgetConfig:
+          type: object
+
+    UpdateAssetRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "Area 1 - Floor 1 Updated"
+        assetType:
+          $ref: '#/components/schemas/AssetType'
+        description:
+          type: string
+          example: "Updated workspace description"
+        parentId:
+          type: string
+          nullable: true
+          example: "floor_1"
+        order:
+          type: integer
+          example: 2
+        metadata:
+          type: object
+          example:
+            capacity: 60
+            sqft: 2400
+        status:
+          $ref: '#/components/schemas/AssetStatus'
+        installDate:
+          type: string
+          format: date-time
+        installBy:
+          type: string
+        lastVisitDate:
+          type: string
+          format: date-time
+        firmware:
+          type: string
+        serialNumber:
+          type: string
+        sochiotDeviceIds:
+          type: array
+          items:
+            type: integer
+        widgetConfig:
+          type: object
 
     CreateDeviceRequest:
       type: object

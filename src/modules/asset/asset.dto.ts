@@ -10,7 +10,12 @@ export const createAssetSchema = z.object({
   description: z.string().optional().nullable(),
   
   // Hierarchical structure
-  parentAssetId: z.string().optional().nullable(),
+  parentId: z.string().optional().nullable(),
+  parentAssetId: z.string().optional().nullable(), // Backwards compatibility
+  order: z.number().int().default(0).optional(),
+  
+  // Flexible metadata
+  metadata: z.record(z.string(), z.unknown()).optional().nullable(),
   
   // Asset metadata
   status: z.nativeEnum(AssetStatus).default(AssetStatus.ACTIVE),
@@ -41,7 +46,11 @@ export const assetResponseSchema = z.object({
   name: z.string(),
   assetType: z.nativeEnum(AssetType),
   description: z.string().nullable(),
-  parentAssetId: z.string().nullable(),
+  parentId: z.string().nullable(),
+  depth: z.number().int(),
+  path: z.string().nullable(),
+  order: z.number().int(),
+  metadata: z.record(z.string(), z.unknown()).nullable(),
   status: z.nativeEnum(AssetStatus),
   installDate: z.date().nullable(),
   installBy: z.string().nullable(),
@@ -53,6 +62,13 @@ export const assetResponseSchema = z.object({
   createdAt: z.date(),
   updatedAt: z.date(),
   deletedAt: z.date().nullable(),
+  parent: z.object({
+    id: z.string(),
+    name: z.string(),
+    assetType: z.nativeEnum(AssetType),
+  }).optional().nullable(),
+  children: z.array(z.any()).optional(),
+  devices: z.array(z.any()).optional(),
   _count: z.object({
     children: z.number(),
     devices: z.number(),
@@ -70,6 +86,13 @@ export const assetQuerySchema = z.object({
   assetType: z.nativeEnum(AssetType).optional(),
   status: z.nativeEnum(AssetStatus).optional(),
   search: z.string().optional(),
-  parentAssetId: z.string().optional(),
-  includeChildren: z.boolean().default(false),
+  parentId: z.string().optional(),
+  parentAssetId: z.string().optional(), // Backwards compatibility
+  depth: z.coerce.number().int().optional(),
+  minDepth: z.coerce.number().int().optional(),
+  maxDepth: z.coerce.number().int().optional(),
+  pathPrefix: z.string().optional(),
+  includeChildren: z.coerce.boolean().default(false),
 });
+
+export type AssetQueryParams = z.infer<typeof assetQuerySchema>;
