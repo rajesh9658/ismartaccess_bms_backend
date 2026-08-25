@@ -37,7 +37,9 @@ export class AssetRepository {
         installBy: data.installBy,
         lastVisitDate: data.lastVisitDate ? new Date(data.lastVisitDate) : undefined,
         firmware: data.firmware,
-        serialNumber: data.serialNumber,
+        serialNumber: (data.serialNumber && data.serialNumber.trim().length > 0)
+          ? data.serialNumber.trim()
+          : `AST-${(data.assetType || 'GEN').replace(/_/g, '').substring(0, 3).toUpperCase()}-${siteId}-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
         sochiotDeviceIds: data.sochiotDeviceIds || [],
         widgetConfig: data.widgetConfig ? (data.widgetConfig as Prisma.InputJsonValue) : undefined,
       },

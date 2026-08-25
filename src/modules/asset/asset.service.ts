@@ -56,9 +56,15 @@ export class AssetService {
       );
     }
 
+    // Auto-generate serial number if not provided
+    const serialNumber = (data.serialNumber && data.serialNumber.trim().length > 0)
+      ? data.serialNumber.trim()
+      : this.generateSerialNumber(siteId, data.assetType);
+
     const asset = await this.repository.create(siteId, {
       ...data,
       parentId,
+      serialNumber,
     });
 
     // Invalidate cache
@@ -67,12 +73,24 @@ export class AssetService {
     logger.info(`Asset created: ${asset.name} (${asset.id})`, {
       siteId,
       assetType: data.assetType,
+      serialNumber: asset.serialNumber,
       depth: asset.depth,
       path: asset.path,
       userId,
     });
 
     return asset;
+  }
+
+  /**
+   * Auto-generate a unique asset serial number
+   * Format: AST-{TYPE_SHORT}-{SITE_ID}-{TIMESTAMP_HEX}{RANDOM}
+   */
+  generateSerialNumber(siteId: number, assetType: string): string {
+    const typePrefix = assetType ? assetType.replace(/_/g, '').substring(0, 3).toUpperCase() : 'GEN';
+    const timestamp = Date.now().toString(36).toUpperCase();
+    const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+    return `AST-${typePrefix}-${siteId}-${timestamp}${randomSuffix}`;
   }
 
   /**
