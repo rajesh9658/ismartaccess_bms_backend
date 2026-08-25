@@ -5,6 +5,7 @@ import { AssetType, AssetStatus } from '../../generated/prisma/client';
  * Create Asset DTO
  */
 export const createAssetSchema = z.object({
+  siteId: z.coerce.number().int().positive().optional(),
   name: z.string().min(1, 'Name is required').max(255),
   assetType: z.nativeEnum(AssetType),
   description: z.string().optional().nullable(),
@@ -83,6 +84,7 @@ export type AssetResponse = z.infer<typeof assetResponseSchema>;
  * Asset query params
  */
 export const assetQuerySchema = z.object({
+  siteId: z.coerce.number().int().positive().optional(),
   assetType: z.nativeEnum(AssetType).optional(),
   status: z.nativeEnum(AssetStatus).optional(),
   search: z.string().optional(),

@@ -5,27 +5,45 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { BadRequestError } from '../../common/errors/HttpErrors';
 
 const assetService = new AssetService();
 
 export class AssetController {
   /**
-   * POST /api/v1/sites/:siteId/assets
+   * POST /api/v1/sites/:siteId/assets or POST /api/v1/assets
    * Create a new asset
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId);
+    let siteId = Number(req.params.siteId || req.body?.siteId);
+
+    // If siteId not provided directly, try to derive from parent asset
+    if ((!siteId || isNaN(siteId)) && (req.body?.parentId || req.body?.parentAssetId)) {
+      const parentId = req.body.parentId || req.body.parentAssetId;
+      const parent = await assetService.findById(parentId).catch(() => null);
+      if (parent) {
+        siteId = parent.siteId;
+      }
+    }
+
+    if (!siteId || isNaN(siteId)) {
+      throw new BadRequestError('siteId is required to create an asset', 'SITE_ID_REQUIRED');
+    }
+
     const validated = createAssetSchema.parse(req.body);
     const asset = await assetService.create(siteId, validated, req.user?.id);
     sendSuccess(res, asset);
   });
 
   /**
-   * GET /api/v1/sites/:siteId/assets
+   * GET /api/v1/sites/:siteId/assets or GET /api/v1/assets
    * Get all assets for a site with pagination and filtering
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId);
+    const siteId = Number(req.params.siteId || req.query?.siteId);
+    if (!siteId || isNaN(siteId)) {
+      throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
+    }
     const { page, pageSize } = parsePagination(req.query);
     const filters = assetQuerySchema.parse(req.query);
     
@@ -36,12 +54,24 @@ export class AssetController {
   });
 
   /**
-   * GET /api/v1/sites/:siteId/assets/hierarchy
+   * GET /api/v1/sites/:siteId/assets/hierarchy or GET /api/v1/assets/hierarchy
    * Get asset hierarchy tree
    */
   static getHierarchy = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId);
+    let siteId = Number(req.params.siteId || req.query?.siteId);
     const rootAssetId = req.query.rootAssetId as string;
+
+    if ((!siteId || isNaN(siteId)) && rootAssetId) {
+      const rootAsset = await assetService.findById(rootAssetId).catch(() => null);
+      if (rootAsset) {
+        siteId = rootAsset.siteId;
+      }
+    }
+
+    if (!siteId || isNaN(siteId)) {
+      throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
+    }
+
     const hierarchy = await assetService.getHierarchy(siteId, rootAssetId);
     sendSuccess(res, hierarchy);
   });
@@ -99,21 +129,27 @@ export class AssetController {
   });
 
   /**
-   * GET /api/v1/sites/:siteId/assets/stats
+   * GET /api/v1/sites/:siteId/assets/stats or GET /api/v1/assets/stats
    * Get asset statistics
    */
   static getStats = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId);
+    const siteId = Number(req.params.siteId || req.query?.siteId);
+    if (!siteId || isNaN(siteId)) {
+      throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
+    }
     const stats = await assetService.getStats(siteId);
     sendSuccess(res, stats);
   });
 
   /**
-   * GET /api/v1/sites/:siteId/assets/types/:assetType
+   * GET /api/v1/sites/:siteId/assets/types/:assetType or GET /api/v1/assets/types/:assetType
    * Get assets by type
    */
   static getByType = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId);
+    const siteId = Number(req.params.siteId || req.query?.siteId);
+    if (!siteId || isNaN(siteId)) {
+      throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
+    }
     const assetType = req.params.assetType as string;
     const assets = await assetService.findByType(siteId, assetType);
     sendSuccess(res, assets);

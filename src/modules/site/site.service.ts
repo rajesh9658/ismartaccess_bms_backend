@@ -421,6 +421,10 @@ export class SiteService {
    * Get site by ID with cache
    */
   async findById(id: number) {
+    if (!id || isNaN(id)) {
+      throw new BadRequestError('Valid site ID is required', 'INVALID_SITE_ID');
+    }
+
     // Check cache
     const cacheKey = redisKey('site', String(id));
     const cached = await redis.get(cacheKey);

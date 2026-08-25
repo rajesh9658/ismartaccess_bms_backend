@@ -10,7 +10,7 @@ const router = Router({ mergeParams: true });
 router.use(authenticate);
 
 /**
- * POST /api/v1/sites/:siteId/assets
+ * POST /api/v1/assets
  * Create a new asset
  */
 router.post(
