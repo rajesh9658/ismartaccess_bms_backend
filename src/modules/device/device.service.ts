@@ -20,7 +20,7 @@ import { ActionSource } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
-import { getDeviceById, getDeviceDetails, extractAccessibleLocationIds, BMSUser } from '../../common/utils/api-client';
+import { getDeviceById, getDeviceDetails, BMSUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
 
 const siteService = new SiteService();
@@ -1371,20 +1371,16 @@ export class DeviceService {
         let permittedSiteIds: number[] | undefined = undefined;
         
         if (user) {
-            const isSuperAdmin = user.permissions.includes('PERM_SUPER_ADMIN') || user.isRootUser;
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
             if (!isSuperAdmin) {
-                // Get permitted Sochiot location IDs
-                const locationIds = extractAccessibleLocationIds(user);
-                
-                // Query database Site table to map Sochiot location IDs to database Site IDs
-                const sites = await prisma.site.findMany({
-                    where: {
-                        sochiotLocationId: { in: locationIds }
-                    },
-                    select: { id: true }
-                });
-                
-                permittedSiteIds = sites.map(s => s.id);
+                // Fetch accessible sites for user based on role, tenant, zone, area, site, and zoneLocations
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                permittedSiteIds = accessibleSites.map((s: any) => s.id);
             }
         }
         
