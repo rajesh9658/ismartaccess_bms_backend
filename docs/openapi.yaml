@@ -2030,7 +2030,7 @@ paths:
             type: string
         - name: include
           in: query
-          description: Comma-separated list of relations to include (defaults to full: `profile,area,building,energyGroup,settings,rules`). Use `none` or specific names (`settings,rules`) to control payload size.
+          description: "Comma-separated list of relations to include (defaults to full: `profile,area,building,energyGroup,settings,rules`). Use `none` or specific names (`settings,rules`) to control payload size."
           schema:
             type: string
             example: "settings,rules"
