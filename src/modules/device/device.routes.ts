@@ -52,6 +52,15 @@ router.get(
 );
 
 /**
+ * GET /api/v1/sites/:siteId/devices/recent_events
+ * Get recent events for all devices in a site
+ */
+router.get(
+    '/recent_events',
+    catchAsync(DeviceController.getRecentEvents)
+);
+
+/**
  * POST /api/v1/sites/:siteId/devices
  * Create new device
  */
@@ -156,15 +165,6 @@ router.put(
 router.get(
     '/:deviceId/audit-log',
     catchAsync(DeviceController.getAuditLog)
-);
-
-/**
- * GET /api/v1/sites/:siteId/devices/recent_events
- * Get recent events for all devices in a site
- */
-router.get(
-    '/recent_events',
-    catchAsync(DeviceController.getRecentEvents)
 );
 
 // ==================== Rule Routes (NEW) ====================

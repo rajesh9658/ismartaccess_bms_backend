@@ -324,7 +324,7 @@ export class DeviceController {
   });
 
   /**
-   * GET /api/v1/sites/:siteId/recent_events
+   * GET /api/v1/sites/:siteId/devices/recent_events
    * Get recent events for all devices in a site
    */
   static getRecentEvents = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
