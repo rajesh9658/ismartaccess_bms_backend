@@ -159,7 +159,7 @@ router.get(
 );
 
 /**
- * GET /api/v1/sites/:siteId/recent_events
+ * GET /api/v1/sites/:siteId/devices/recent_events
  * Get recent events for all devices in a site
  */
 router.get(
@@ -241,4 +241,9 @@ crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
 // Global resync route
 // ============================================================
 export const globalResyncRouter = Router();
-globalResyncRouter.post('/resync-event-stats', authenticate, catchAsync(DeviceController.resyncEventStats));
+globalResyncRouter.post(
+    '/resync-event-stats',
+    authenticate,
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.resyncEventStats)
+);

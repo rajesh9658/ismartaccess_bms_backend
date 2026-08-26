@@ -27,7 +27,7 @@ import ticketRoutes from './modules/ticket/ticket.routes';
 import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from './modules/user/user.routes';
 import aqiDeviationRoutes from './modules/aqi-deviation/aqi-deviation.routes';
-import deviceRuleRoutes from './modules/device role/device_rule.routes';
+import deviceRuleRoutes from './modules/device-rule/device_rule.routes';
 import companyRoutes from './modules/company/company.routes';
 import tenantRoutes from './modules/tenant/tenant.routes';
 import zoneRoutes from './modules/zone/zone.routes';
