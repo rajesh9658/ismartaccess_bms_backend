@@ -443,6 +443,55 @@ export class DeviceRepository {
   // QUERY OPERATIONS
   // ============================================================
 
+  private buildDeviceInclude(includeParam?: string) {
+    if (!includeParam) {
+      // Default: full rich object graph with all details
+      return {
+        profile: true,
+        area: true,
+        building: true,
+        energyGroup: true,
+        settings: {
+          orderBy: { displayOrder: 'asc' as const },
+        },
+        rules: {
+          where: { isActive: true },
+          include: {
+            fields: {
+              orderBy: { displayOrder: 'asc' as const },
+            },
+          },
+        },
+      };
+    }
+
+    const parts = includeParam.toLowerCase().split(',').map(s => s.trim());
+    if (parts.includes('none')) {
+      return undefined;
+    }
+
+    const inc: any = {};
+    if (parts.includes('profile')) inc.profile = true;
+    if (parts.includes('area')) inc.area = true;
+    if (parts.includes('building')) inc.building = true;
+    if (parts.includes('energygroup')) inc.energyGroup = true;
+    if (parts.includes('settings')) {
+      inc.settings = { orderBy: { displayOrder: 'asc' as const } };
+    }
+    if (parts.includes('rules')) {
+      inc.rules = {
+        where: { isActive: true },
+        include: {
+          fields: {
+            orderBy: { displayOrder: 'asc' as const },
+          },
+        },
+      };
+    }
+
+    return Object.keys(inc).length > 0 ? inc : undefined;
+  }
+
   async findAll(
     siteId: number,
     skip: number,
@@ -455,6 +504,7 @@ export class DeviceRepository {
       isActive?: boolean;
       search?: string;
       templateName?: string;
+      include?: string;
     }
   ) {
     const where: Prisma.DeviceWhereInput = {
@@ -477,29 +527,15 @@ export class DeviceRepository {
       }),
     };
 
+    const include = this.buildDeviceInclude(filters?.include);
+
     const [data, total] = await Promise.all([
       prisma.device.findMany({
         where,
         skip,
         take,
         orderBy: { displayOrder: 'asc' },
-        include: {
-          profile: true,
-          area: true,
-          building: true,
-          energyGroup: true,
-          settings: {
-            orderBy: { displayOrder: 'asc' },
-          },
-          rules: {
-            where: { isActive: true },
-            include: {
-              fields: {
-                orderBy: { displayOrder: 'asc' },
-              },
-            },
-          },
-        },
+        ...(include ? { include } : {}),
       }),
       prisma.device.count({ where }),
     ]);
@@ -519,6 +555,7 @@ export class DeviceRepository {
       search?: string;
       templateName?: string;
       siteId?: number;
+      include?: string;
     },
     permittedSiteIds?: number[]
   ) {
@@ -558,32 +595,13 @@ export class DeviceRepository {
       }),
     };
 
-    const [data, total] = await Promise.all([
-      prisma.device.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { displayOrder: 'asc' },
-        select: {
-          id: true,
-          siteId: true,
-          areaId: true,
-          buildingId: true,
-          sochiotTemplateId: true,
-          templateName: true,
-          profileId: true,
-          energyGroupId: true,
-          sochiotDeviceIds: true,
-          name: true,
-          description: true,
-          serialNumber: true,
-          category: true,
-          displayOrder: true,
-          isActive: true,
-          installedAt: true,
-          lastSeenAt: true,
-          createdAt: true,
-          updatedAt: true,
+    const include = filters?.include
+      ? this.buildDeviceInclude(filters.include)
+      : {
+          profile: true,
+          area: true,
+          building: true,
+          energyGroup: true,
           rules: {
             where: { isActive: true },
             select: {
@@ -594,7 +612,15 @@ export class DeviceRepository {
               isActive: true,
             },
           },
-        },
+        };
+
+    const [data, total] = await Promise.all([
+      prisma.device.findMany({
+        where,
+        skip,
+        take,
+        orderBy: { displayOrder: 'asc' },
+        ...(include ? { include } : {}),
       }),
       prisma.device.count({ where }),
     ]);

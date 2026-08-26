@@ -180,12 +180,16 @@ export const updateDeviceSettingsSchema = z.object({
 // Query params for device list
 export const deviceQuerySchema = z.object({
   category: z.nativeEnum(DeviceCategory).optional(),
-  areaId: z.string().optional(),
-  buildingId: z.string().optional(),
+  areaId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+  buildingId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
   functionalSystem: z.string().optional(),
-  isActive: z.boolean().optional(),
+  isActive: z.preprocess(
+    (val) => val === 'true' || val === true ? true : val === 'false' || val === false ? false : undefined,
+    z.boolean().optional()
+  ),
   search: z.string().optional(),
   templateName: z.string().optional(),
+  include: z.string().optional(),
 });
 
 // Query params for superadmin device list (cross-site)
@@ -201,6 +205,7 @@ export const superAdminDeviceQuerySchema = z.object({
   search: z.string().optional(),
   templateName: z.string().optional(),
   siteId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+  include: z.string().optional(),
 });
 
 // Audit log query params
