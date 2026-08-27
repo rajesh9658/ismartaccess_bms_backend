@@ -130,6 +130,24 @@ router.get(
 );
 
 /**
+ * GET /api/v1/sites/:siteId/devices/:deviceId/events/latest
+ * Get latest event telemetry formatted with device settings
+ */
+router.get(
+    '/:deviceId/events/latest',
+    catchAsync(DeviceController.getLatestEvents)
+);
+
+/**
+ * GET /api/v1/sites/:siteId/devices/:deviceId/latest
+ * Alias for latest event telemetry
+ */
+router.get(
+    '/:deviceId/latest',
+    catchAsync(DeviceController.getLatestEvents)
+);
+
+/**
  * PATCH /api/v1/sites/:siteId/devices/:deviceId/thresholds
  * Update device thresholds
  */
@@ -236,6 +254,8 @@ export default router;
 export const crossSiteDeviceRouter = Router();
 crossSiteDeviceRouter.use(authenticate);
 crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
+crossSiteDeviceRouter.get('/:deviceId/events/latest', catchAsync(DeviceController.getLatestEventsDirect));
+crossSiteDeviceRouter.get('/:deviceId/latest', catchAsync(DeviceController.getLatestEventsDirect));
 
 // ============================================================
 // Global resync route

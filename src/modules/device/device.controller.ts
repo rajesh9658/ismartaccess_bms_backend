@@ -337,6 +337,31 @@ export class DeviceController {
     sendSuccess(res, data, meta);
   });
 
+  /**
+   * GET /api/v1/sites/:siteId/devices/:deviceId/events/latest
+   * GET /api/v1/sites/:siteId/devices/:deviceId/latest
+   * Get latest device events formatted with settings
+   */
+  static getLatestEvents = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    const deviceId = req.params.deviceId as string;
+    
+    const data = await deviceService.getLatestDeviceEvents(deviceId, siteId);
+    sendSuccess(res, data);
+  });
+
+  /**
+   * GET /api/v1/devices/:deviceId/events/latest
+   * GET /api/v1/devices/:deviceId/latest
+   * Get latest device events directly by device ID or sochiotDeviceId
+   */
+  static getLatestEventsDirect = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const deviceId = req.params.deviceId as string;
+    
+    const data = await deviceService.getLatestDeviceEvents(deviceId);
+    sendSuccess(res, data);
+  });
+
   // ============================================================
   // RULE ENDPOINTS (NEW)
   // ============================================================

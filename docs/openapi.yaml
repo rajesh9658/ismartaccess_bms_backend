@@ -35,6 +35,8 @@ tags:
     description: Building Management within Sites
   - name: Assets
     description: Hierarchical Asset Tree (Building -> Floor -> Room -> Equipment)
+  - name: DeviceProfiles
+    description: Device Profile Templates, Field Mappings, Default Thresholds & Enums
   - name: Devices
     description: Device Provisioning, Inventory, Templates, Settings & Status
   - name: Widgets
@@ -1910,8 +1912,301 @@ paths:
                       $ref: '#/components/schemas/Device'
 
   # ============================================================
-  # H. DEVICES, WIDGETS, RULES & COMMANDS SERVICE
+  # H. DEVICE PROFILES, DEVICES, WIDGETS, RULES & COMMANDS SERVICE
   # ============================================================
+  /profiles:
+    get:
+      tags: [DeviceProfiles]
+      summary: List Device Profiles
+      description: Retrieves paginated device profiles with active linked device summaries. Supports filtering by active status and category.
+      parameters:
+        - name: page
+          in: query
+          description: Page number (1-based)
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          description: Number of items per page (max 100)
+          schema:
+            type: integer
+            default: 20
+        - name: isActive
+          in: query
+          description: Filter profiles by active status
+          schema:
+            type: boolean
+        - name: category
+          in: query
+          description: Filter profiles by device category
+          schema:
+            $ref: '#/components/schemas/DeviceCategory'
+      responses:
+        '200':
+          description: Paginated list of device profiles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceProfile'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [DeviceProfiles]
+      summary: Create Device Profile
+      description: Creates a new device profile schema defining field mappings, default telemetry thresholds, and dashboard config. Requires ADMIN permission. Category must be unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProfileRequest'
+            example:
+              name: "Schneider EM6400NG Energy Meter"
+              category: "ENERGY_METER"
+              functionalSystem: "ELECTRICAL"
+              description: "Standard 3-phase multi-function power meter"
+              fieldMappings:
+                voltage_r_phase:
+                  displayName: "R-Phase Voltage"
+                  unit: "V"
+                  dataType: "FLOAT"
+                  isCommand: false
+                  graphable: true
+                  displayOrder: 1
+                  enumValues: []
+                power_total:
+                  displayName: "Total Active Power"
+                  unit: "kW"
+                  dataType: "FLOAT"
+                  isCommand: false
+                  graphable: true
+                  displayOrder: 2
+                  enumValues: []
+              defaultThresholds:
+                voltage_r_phase:
+                  warningHigh: 250
+                  criticalHigh: 260
+                  warningLow: 210
+                  criticalLow: 200
+              dashboardConfig:
+                primaryField: "power_total"
+                gaugeFields: ["voltage_r_phase"]
+                chartFields: ["power_total"]
+              isActive: true
+      responses:
+        '200':
+          description: Device profile created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /profiles/enums:
+    get:
+      tags: [DeviceProfiles]
+      summary: Get All Profile Enums
+      description: Returns all supported device categories and functional systems with their identifiers and human-readable display names.
+      responses:
+        '200':
+          description: Supported device categories and functional systems
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/ProfileEnumsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /profiles/enums/categories:
+    get:
+      tags: [DeviceProfiles]
+      summary: Get Device Category Enums
+      description: Returns all supported device categories with identifiers and formatted display names.
+      responses:
+        '200':
+          description: List of supported device categories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EnumItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /profiles/enums/systems:
+    get:
+      tags: [DeviceProfiles]
+      summary: Get Functional System Enums
+      description: Returns all supported functional systems with identifiers and formatted display names.
+      responses:
+        '200':
+          description: List of supported functional systems
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EnumItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /profiles/{profileId}:
+    get:
+      tags: [DeviceProfiles]
+      summary: Get Device Profile By ID
+      description: Retrieves full details of a specific device profile including field mappings, default thresholds, dashboard configuration, and active linked devices.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          description: Unique CUID identifier of the device profile
+          schema:
+            type: string
+          example: "cm71abcdef0123456789"
+      responses:
+        '200':
+          description: Device profile details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [DeviceProfiles]
+      summary: Update Device Profile
+      description: Updates an existing device profile's attributes, field mappings, thresholds, or dashboard configuration. Requires ADMIN permission.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          description: Unique CUID identifier of the device profile
+          schema:
+            type: string
+          example: "cm71abcdef0123456789"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+            example:
+              name: "Updated Schneider EM6400NG Energy Meter"
+              description: "Updated 3-phase meter configuration"
+              dashboardConfig:
+                primaryField: "power_total"
+                statusField: "status"
+                gaugeFields: ["voltage_r_phase", "current_r_phase"]
+                chartFields: ["power_total", "energy_today"]
+      responses:
+        '200':
+          description: Device profile updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+    delete:
+      tags: [DeviceProfiles]
+      summary: Delete (Deactivate) Device Profile
+      description: Soft deletes a device profile by setting isActive to false. Requires ADMIN permission.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          description: Unique CUID identifier of the device profile
+          schema:
+            type: string
+          example: "cm71abcdef0123456789"
+      responses:
+        '200':
+          description: Device profile deactivated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /devices:
     get:
       tags: [Devices]
@@ -1968,6 +2263,39 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Device'
+
+  /devices/{deviceId}/events/latest:
+    get:
+      tags: [Devices]
+      summary: Get Latest Device Events Directly
+      description: Retrieves the most recent telemetry event from MongoDB for each module of the device by internal device ID, Sochiot device ID, or BMS device ID, formatted with device settings.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Internal Device ID, Sochiot Device ID, or BMS Device ID
+          example: "1277"
+      responses:
+        '200':
+          description: Latest formatted device events per module
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceLatestEventModule'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /resync-event-stats:
     post:
@@ -2378,6 +2706,45 @@ paths:
                     example: true
                   data:
                     type: object
+
+  /sites/{siteId}/devices/{deviceId}/events/latest:
+    get:
+      tags: [Devices]
+      summary: Get Latest Device Events Formatted With Settings
+      description: Retrieves the most recent telemetry event from MongoDB for each module of the device, formatted and mapped to device settings.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+          example: 1
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Internal Device ID, Sochiot Device ID, or BMS Device ID
+          example: "1277"
+      responses:
+        '200':
+          description: Latest formatted device events per module
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceLatestEventModule'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /sites/{siteId}/devices/{deviceId}/thresholds:
     patch:
@@ -3414,6 +3781,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Forbidden - Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Resource conflict or duplicate entry
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     TooManyRequests:
       description: Rate limit exceeded
       content:
@@ -3440,7 +3819,44 @@ components:
       enum: [ACTIVE, INACTIVE, MAINTENANCE]
     DeviceCategory:
       type: string
-      enum: [ENERGY_METER, DIESEL_GENERATOR, UPS, HVAC, WATER_PUMP, ENVIRONMENT_SENSOR, OTHER]
+      enum:
+        - ENERGY_METER
+        - UG_TANK
+        - AG_TANK
+        - PUMP
+        - VALVE
+        - GENERATOR
+        - LT_PANEL
+        - FIRE_PUMP
+        - HVAC_CHILLER
+        - HVAC_AHU
+        - HVAC_COOLING_TOWER
+        - VRV
+        - AQI_SENSOR
+        - BREAKER
+        - STP
+        - WTP
+        - LIFT
+        - LIGHTING
+        - FIRE_PANEL
+        - CONTROLLER
+        - SENSOR
+        - AC
+        - OTHER
+    FunctionalSystem:
+      type: string
+      enum:
+        - WATER_SUPPLY
+        - SEWAGE
+        - WATER_TREATMENT
+        - DG_POWER
+        - ELECTRICAL
+        - FIRE_SAFETY
+        - HVAC
+        - LIGHTING_CONTROL
+        - LIFT_ELEVATOR
+        - AIR_QUALITY
+        - GENERIC
     AlarmSeverity:
       type: string
       enum: [INFO, WARNING, CRITICAL]
@@ -3511,6 +3927,22 @@ components:
         totalPages:
           type: integer
           example: 5
+
+    PaginationMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+          example: 42
+        page:
+          type: integer
+          example: 1
+        pageSize:
+          type: integer
+          example: 20
+        totalPages:
+          type: integer
+          example: 3
 
     # --- ENTITY MODELS ---
     User:
@@ -3824,6 +4256,219 @@ components:
           format: date-time
           nullable: true
 
+    EnumItem:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "ENERGY_METER"
+        displayName:
+          type: string
+          example: "Energy Meter"
+
+    ProfileEnumsResponse:
+      type: object
+      properties:
+        deviceCategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnumItem'
+        functionalSystems:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnumItem'
+
+    FieldMapping:
+      type: object
+      required: [displayName, dataType]
+      properties:
+        displayName:
+          type: string
+          example: "R-Phase Voltage"
+        unit:
+          type: string
+          nullable: true
+          example: "V"
+        dataType:
+          $ref: '#/components/schemas/FieldDataType'
+        isCommand:
+          type: boolean
+          default: false
+          example: false
+        graphable:
+          type: boolean
+          default: true
+          example: true
+        displayOrder:
+          type: integer
+          default: 0
+          example: 1
+        enumValues:
+          type: array
+          items:
+            type: string
+          default: []
+          example: []
+
+    FieldThreshold:
+      type: object
+      properties:
+        warningHigh:
+          type: number
+          nullable: true
+          example: 250.0
+        criticalHigh:
+          type: number
+          nullable: true
+          example: 260.0
+        warningLow:
+          type: number
+          nullable: true
+          example: 210.0
+        criticalLow:
+          type: number
+          nullable: true
+          example: 200.0
+
+    DashboardConfig:
+      type: object
+      properties:
+        primaryField:
+          type: string
+          nullable: true
+          example: "power_total"
+        statusField:
+          type: string
+          nullable: true
+          example: "status"
+        gaugeFields:
+          type: array
+          items:
+            type: string
+          example: ["voltage_r_phase"]
+        chartFields:
+          type: array
+          items:
+            type: string
+          example: ["power_total"]
+
+    DeviceProfile:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "cm71abcdef0123456789"
+        name:
+          type: string
+          example: "Schneider EM6400NG Energy Meter"
+        category:
+          $ref: '#/components/schemas/DeviceCategory'
+        functionalSystem:
+          $ref: '#/components/schemas/FunctionalSystem'
+        description:
+          type: string
+          nullable: true
+          example: "Standard 3-phase multi-function power meter"
+        fieldMappings:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldMapping'
+        defaultThresholds:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldThreshold'
+        dashboardConfig:
+          $ref: '#/components/schemas/DashboardConfig'
+        isActive:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+                example: 10
+              name:
+                type: string
+                example: "EM_Main_LT_01"
+              sochiotDeviceIds:
+                type: array
+                items:
+                  type: integer
+                example: [1001]
+              siteId:
+                type: integer
+                nullable: true
+                example: 1
+
+    CreateProfileRequest:
+      type: object
+      required: [name, category, fieldMappings]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: "Schneider EM6400NG Energy Meter"
+        category:
+          $ref: '#/components/schemas/DeviceCategory'
+        functionalSystem:
+          $ref: '#/components/schemas/FunctionalSystem'
+          default: GENERIC
+        description:
+          type: string
+          nullable: true
+          example: "Standard 3-phase multi-function power meter"
+        fieldMappings:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldMapping'
+        defaultThresholds:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldThreshold'
+        dashboardConfig:
+          $ref: '#/components/schemas/DashboardConfig'
+        isActive:
+          type: boolean
+          default: true
+
+    UpdateProfileRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: "Updated Schneider EM6400NG Energy Meter"
+        category:
+          $ref: '#/components/schemas/DeviceCategory'
+        functionalSystem:
+          $ref: '#/components/schemas/FunctionalSystem'
+        description:
+          type: string
+          nullable: true
+        fieldMappings:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldMapping'
+        defaultThresholds:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldThreshold'
+        dashboardConfig:
+          $ref: '#/components/schemas/DashboardConfig'
+        isActive:
+          type: boolean
+
     Device:
       type: object
       properties:
@@ -3929,6 +4574,58 @@ components:
             ENERGY_METER: 8
             HVAC: 4
             DIESEL_GENERATOR: 2
+
+    DeviceLatestEventField:
+      type: object
+      properties:
+        eventFieldName:
+          type: string
+          example: "3,184"
+        eventFieldDisplayName:
+          type: string
+          example: "EB KVAH"
+        unit:
+          type: string
+          nullable: true
+          example: "KVAH"
+        time:
+          type: integer
+          example: 1787826287264
+        fieldCurrentValue:
+          nullable: true
+          example: 2038.7
+        timeFormatted:
+          type: string
+          example: "27 Aug 2026 03:54 pm"
+
+    DeviceLatestEventModule:
+      type: object
+      properties:
+        buildingName:
+          type: string
+          example: "Noida- 63"
+        deviceId:
+          type: string
+          example: "171ec6bd-ead4-4920-8884-ac05720a7990"
+        eventFields:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeviceLatestEventField'
+        locationId:
+          type: integer
+          example: 63
+        moduleId:
+          type: integer
+          example: 4709
+        moduleType:
+          type: string
+          example: "general_2023-01-11 14:28:03.234"
+        lastModuleEvent:
+          type: integer
+          example: 1787826287264
+        lastModuleEventTimeFormatted:
+          type: string
+          example: "27 Aug 2026 03:54 pm"
 
     DeviceSetting:
       type: object
