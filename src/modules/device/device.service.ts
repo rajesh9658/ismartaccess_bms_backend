@@ -1465,6 +1465,17 @@ export class DeviceService {
      * Matches the format of https://app.sochiot.com/api/event-engine/events/device/:deviceId/latest
      */
     async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number, user?: BMSUser) {
+        // Fast-path Redis cache check at entry point (sub-millisecond return for polling)
+        const cacheKey = redisKey('dev_latest_events', `${siteId || 'all'}_${deviceIdOrSochiotId}`);
+        try {
+            const cached = await redis.get(cacheKey);
+            if (cached) {
+                return JSON.parse(cached);
+            }
+        } catch (cacheErr) {
+            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
+        }
+
         let device: any = null;
         const numericId = Number(deviceIdOrSochiotId);
 
@@ -1547,17 +1558,6 @@ export class DeviceService {
             }
         }
 
-        // Redis cache-aside optimization (5-second TTL for live dashboard polling)
-        const cacheKey = redisKey('dev_latest_events', String(device.id));
-        try {
-            const cached = await redis.get(cacheKey);
-            if (cached) {
-                return JSON.parse(cached);
-            }
-        } catch (cacheErr) {
-            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
-        }
-
         // If displayed settings are empty, load all settings for this device
         let settings = device.settings || [];
         if (settings.length === 0) {
@@ -1592,21 +1592,29 @@ export class DeviceService {
         const fallbackLocationId = device.site?.sochiotLocationId || meta?.locationId || 0;
         const fallbackDeviceId = meta?.deviceId || device.bmsDeviceId || String(device.id);
 
-        // Fetch latest event from MongoDB for each moduleId in parallel
-        const latestEvents = await Promise.all(
-            moduleIds.map(async (moduleId) => {
-                const event = await DeviceEventModel.findOne({ module_id: moduleId })
+        // Fetch latest events from MongoDB in a single round-trip using aggregation
+        const eventMap = new Map<number, Record<string, any>>();
+        if (moduleIds.length > 0) {
+            if (moduleIds.length === 1) {
+                const singleEv = await DeviceEventModel.findOne({ module_id: moduleIds[0] })
                     .sort({ createdAt: -1 })
                     .lean()
                     .exec();
-                return { moduleId, event: event as Record<string, any> | null };
-            })
-        );
+                if (singleEv) {
+                    eventMap.set(moduleIds[0], singleEv as Record<string, any>);
+                }
+            } else {
+                const aggResults: Array<{ _id: number; doc: Record<string, any> }> = await DeviceEventModel.aggregate([
+                    { $match: { module_id: { $in: moduleIds } } },
+                    { $sort: { createdAt: -1 } },
+                    { $group: { _id: '$module_id', doc: { $first: '$$ROOT' } } },
+                ]).exec();
 
-        const eventMap = new Map<number, Record<string, any>>();
-        for (const { moduleId, event } of latestEvents) {
-            if (event) {
-                eventMap.set(moduleId, event);
+                for (const item of aggResults) {
+                    if (item?._id != null && item.doc) {
+                        eventMap.set(item._id, item.doc);
+                    }
+                }
             }
         }
 
@@ -1670,6 +1678,11 @@ export class DeviceService {
         // Cache result in Redis for 5 seconds
         try {
             await redis.set(cacheKey, JSON.stringify(resultData), 'EX', 5);
+            // Also cache by internal device ID if queried by sochiot ID or vice versa
+            if (device?.id) {
+                const altKey = redisKey('dev_latest_events', `${siteId || 'all'}_${device.id}`);
+                await redis.set(altKey, JSON.stringify(resultData), 'EX', 5);
+            }
         } catch (cacheErr) {
             logger.warn('Redis cache set error in getLatestDeviceEvents', { error: cacheErr });
         }
