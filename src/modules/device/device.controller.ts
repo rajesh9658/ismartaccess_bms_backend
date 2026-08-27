@@ -346,7 +346,7 @@ export class DeviceController {
     const siteId = Number(req.params.siteId);
     const deviceId = req.params.deviceId as string;
     
-    const data = await deviceService.getLatestDeviceEvents(deviceId, siteId);
+    const data = await deviceService.getLatestDeviceEvents(deviceId, siteId, req.user);
     sendSuccess(res, data);
   });
 
@@ -358,7 +358,7 @@ export class DeviceController {
   static getLatestEventsDirect = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const deviceId = req.params.deviceId as string;
     
-    const data = await deviceService.getLatestDeviceEvents(deviceId);
+    const data = await deviceService.getLatestDeviceEvents(deviceId, undefined, req.user);
     sendSuccess(res, data);
   });
 

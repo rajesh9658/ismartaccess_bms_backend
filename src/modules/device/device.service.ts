@@ -10,7 +10,7 @@ import {
     RuleInput,
     UpdateRuleInput
 } from './device.dto';
-import { NotFoundError, ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
+import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { SiteService } from '../site/site.service';
 import { ProfileService } from '../profile/profile.service';
 import { BuildingService } from '../building/building.service';
@@ -1464,7 +1464,7 @@ export class DeviceService {
      * Get latest event telemetry for a specific device formatted with its settings.
      * Matches the format of https://app.sochiot.com/api/event-engine/events/device/:deviceId/latest
      */
-    async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number) {
+    async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number, user?: BMSUser) {
         let device: any = null;
         const numericId = Number(deviceIdOrSochiotId);
 
@@ -1528,6 +1528,34 @@ export class DeviceService {
 
         if (!device) {
             throw new NotFoundError(`Device with identifier ${deviceIdOrSochiotId} not found`, 'DEVICE_NOT_FOUND');
+        }
+
+        // Multi-tenant permission check: Ensure non-superadmin user has access to device's site
+        if (user && device.siteId) {
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
+            if (!isSuperAdmin) {
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                const permittedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
+                if (!permittedSiteIds.has(device.siteId)) {
+                    throw new ForbiddenError('You do not have access to this device or its site', 'FORBIDDEN_SITE_ACCESS');
+                }
+            }
+        }
+
+        // Redis cache-aside optimization (5-second TTL for live dashboard polling)
+        const cacheKey = redisKey('dev_latest_events', String(device.id));
+        try {
+            const cached = await redis.get(cacheKey);
+            if (cached) {
+                return JSON.parse(cached);
+            }
+        } catch (cacheErr) {
+            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
         }
 
         // If displayed settings are empty, load all settings for this device
@@ -1638,6 +1666,13 @@ export class DeviceService {
                 lastModuleEventTimeFormatted,
             };
         });
+
+        // Cache result in Redis for 5 seconds
+        try {
+            await redis.set(cacheKey, JSON.stringify(resultData), 'EX', 5);
+        } catch (cacheErr) {
+            logger.warn('Redis cache set error in getLatestDeviceEvents', { error: cacheErr });
+        }
 
         return resultData;
     }
