@@ -26,7 +26,7 @@ export const createZoneSchema = z.object({
 /**
  * Update Zone DTO
  */
-export const updateZoneSchema = createZoneSchema.partial();
+export const updateZoneSchema = createZoneSchema.omit({ tenantId: true }).partial();
 
 /**
  * Zone Response DTO

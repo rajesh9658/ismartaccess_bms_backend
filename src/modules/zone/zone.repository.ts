@@ -180,7 +180,7 @@ export class ZoneRepository {
    * Update zone
    */
   async update(zoneId: string, data: UpdateZoneInput) {
-    const updateData: any = { ...data };
+    const { tenantId, ...updateData } = data as any;
     if (data.features) {
       updateData.features = data.features as any;
     }
