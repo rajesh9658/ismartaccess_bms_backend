@@ -24,6 +24,7 @@ export class DeviceRepository {
         profileId: data.profileId,
         areaId: data.areaId,
         buildingId: data.buildingId,
+        assetId: data.assetId || undefined,
         roomNo: data.roomNo,
         floorNo: data.floorNo,
         energyGroupId: data.energyGroupId,
@@ -35,6 +36,7 @@ export class DeviceRepository {
         profile: true,
         area: true,
         building: true,
+        asset: true,
         energyGroup: true,
         settings: true,
       },
@@ -63,6 +65,7 @@ export class DeviceRepository {
         profile: true,
         area: true,
         building: true,
+        asset: true,
         energyGroup: true,
         settings: {
           orderBy: { displayOrder: 'asc' },
@@ -90,6 +93,7 @@ export class DeviceRepository {
       include: {
         profile: true,
         site: true,
+        asset: true,
         settings: true,
         rules: {
           where: { isActive: true },
@@ -114,6 +118,7 @@ export class DeviceRepository {
       where,
       data: updateData,
       include: {
+        asset: true,
         settings: true,
         rules: {
           where: { isActive: true },
@@ -450,6 +455,7 @@ export class DeviceRepository {
         profile: true,
         area: true,
         building: true,
+        asset: true,
         energyGroup: true,
         settings: {
           orderBy: { displayOrder: 'asc' as const },
@@ -474,6 +480,7 @@ export class DeviceRepository {
     if (parts.includes('profile')) inc.profile = true;
     if (parts.includes('area')) inc.area = true;
     if (parts.includes('building')) inc.building = true;
+    if (parts.includes('asset')) inc.asset = true;
     if (parts.includes('energygroup')) inc.energyGroup = true;
     if (parts.includes('settings')) {
       inc.settings = { orderBy: { displayOrder: 'asc' as const } };
@@ -500,6 +507,7 @@ export class DeviceRepository {
       category?: any;
       areaId?: number;
       buildingId?: number;
+      assetId?: string;
       functionalSystem?: string;
       isActive?: boolean;
       search?: string;
@@ -512,6 +520,7 @@ export class DeviceRepository {
       ...(filters?.category && { category: filters.category }),
       ...(filters?.areaId && { areaId: filters.areaId }),
       ...(filters?.buildingId && { buildingId: filters.buildingId }),
+      ...(filters?.assetId && { assetId: filters.assetId }),
       ...(filters?.isActive !== undefined && { isActive: filters.isActive }),
       ...(filters?.templateName && { templateName: { contains: filters.templateName, mode: 'insensitive' } }),
       ...(filters?.functionalSystem && {
@@ -550,6 +559,7 @@ export class DeviceRepository {
       category?: any;
       areaId?: number;
       buildingId?: number;
+      assetId?: string;
       functionalSystem?: string;
       isActive?: boolean;
       search?: string;
@@ -580,6 +590,7 @@ export class DeviceRepository {
       ...(filters?.category && { category: filters.category }),
       ...(filters?.areaId && { areaId: filters.areaId }),
       ...(filters?.buildingId && { buildingId: filters.buildingId }),
+      ...(filters?.assetId && { assetId: filters.assetId }),
       ...(filters?.isActive !== undefined && { isActive: filters.isActive }),
       ...(filters?.templateName && { templateName: { contains: filters.templateName, mode: 'insensitive' } }),
       ...(filters?.functionalSystem && {
@@ -601,6 +612,7 @@ export class DeviceRepository {
           profile: true,
           area: true,
           building: true,
+          asset: true,
           energyGroup: true,
           rules: {
             where: { isActive: true },

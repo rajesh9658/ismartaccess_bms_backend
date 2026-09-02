@@ -5459,6 +5459,9 @@ components:
           type: integer
         buildingId:
           type: integer
+        assetId:
+          type: string
+          example: "ast_cm71"
         roomNo:
           type: integer
         floorNo:
@@ -5495,6 +5498,9 @@ components:
           type: integer
         buildingId:
           type: integer
+        assetId:
+          type: string
+          example: "ast_cm71"
         roomNo:
           type: integer
         floorNo:
@@ -5531,6 +5537,9 @@ components:
           type: integer
         buildingId:
           type: integer
+        assetId:
+          type: string
+          example: "ast_cm71"
         templateName:
           type: string
           example: "EnergyMeter_Template_V1"

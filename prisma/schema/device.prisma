@@ -41,7 +41,7 @@ model Device {
   floorNo           Int?
 
   assetId           String?
-  asset             Asset?   @relation(fields: [assetId], references: [id])
+  asset             Asset?   @relation(fields: [assetId], references: [id], onDelete: SetNull)
   
   // Basic info
   name              String

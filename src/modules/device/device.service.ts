@@ -69,6 +69,14 @@ export class DeviceService {
         if (data.energyGroupId) {
             await energyGroupService.findById(siteId, data.energyGroupId);
         }
+        if (data.assetId) {
+            const asset = await prisma.asset.findFirst({
+                where: { id: data.assetId, siteId, deletedAt: null },
+            });
+            if (!asset) {
+                throw new NotFoundError(`Asset with id ${data.assetId} not found in site ${siteId}`, 'ASSET_NOT_FOUND');
+            }
+        }
     }
 
     private async validateUniqueSochiotDeviceId(sochiotDeviceIds: number | number[], excludeId?: number) {
@@ -655,6 +663,17 @@ export class DeviceService {
             meta: setting.meta || {},
         }));
 
+        // Validate relations if passed
+        if (template.areaId || template.buildingId || template.energyGroupId || template.assetId) {
+            await this.validateRelations(siteId, {
+                profileId,
+                areaId: template.areaId || undefined,
+                buildingId: template.buildingId || undefined,
+                assetId: template.assetId || undefined,
+                energyGroupId: template.energyGroupId || undefined,
+            } as any);
+        }
+
         // Build device create input
         const deviceInput: CreateDeviceInput = {
             sochiotDeviceIds: template.sochiotDeviceIds,
@@ -665,6 +684,7 @@ export class DeviceService {
             profileId: profileId,
             areaId: template.areaId || null,
             buildingId: template.buildingId || null,
+            assetId: template.assetId || null,
             roomNo: template.roomNo || null,
             floorNo: template.floorNo || null,
             energyGroupId: template.energyGroupId || null,
@@ -889,7 +909,7 @@ export class DeviceService {
         if (data.sochiotDeviceIds) {
             await this.validateUniqueSochiotDeviceId(data.sochiotDeviceIds, deviceId);
         }
-        if (data.profileId || data.areaId || data.buildingId || data.energyGroupId) {
+        if (data.profileId || data.areaId || data.buildingId || data.energyGroupId || data.assetId) {
             await this.validateRelations(siteId, data);
         }
 

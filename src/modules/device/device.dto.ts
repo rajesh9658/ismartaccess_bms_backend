@@ -110,6 +110,7 @@ export const deviceTemplateSchema = z.object({
   profileId: z.string().optional().nullable(),
   areaId: z.number().int().optional().nullable(),
   buildingId: z.number().int().optional().nullable(),
+  assetId: z.string().optional().nullable(),
   roomNo: z.number().int().optional().nullable(),
   floorNo: z.number().int().optional().nullable(),
   energyGroupId: z.number().int().optional().nullable(),
@@ -147,6 +148,7 @@ export const createDeviceSchema = z.object({
   profileId: z.string().min(1),
   areaId: z.number().int().optional().nullable(),
   buildingId: z.number().int().optional().nullable(),
+  assetId: z.string().optional().nullable(),
   roomNo: z.number().int().optional().nullable(),
   floorNo: z.number().int().optional().nullable(),
   energyGroupId: z.number().int().optional().nullable(),
@@ -182,6 +184,7 @@ export const deviceQuerySchema = z.object({
   category: z.nativeEnum(DeviceCategory).optional(),
   areaId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
   buildingId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+  assetId: z.string().optional(),
   functionalSystem: z.string().optional(),
   isActive: z.preprocess(
     (val) => val === 'true' || val === true ? true : val === 'false' || val === false ? false : undefined,
@@ -197,6 +200,7 @@ export const superAdminDeviceQuerySchema = z.object({
   category: z.nativeEnum(DeviceCategory).optional(),
   areaId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
   buildingId: z.preprocess((val) => val === undefined || val === '' ? undefined : Number(val), z.number().int().optional()),
+  assetId: z.string().optional(),
   functionalSystem: z.string().optional(),
   isActive: z.preprocess(
     (val) => val === 'true' || val === true ? true : val === 'false' || val === false ? false : undefined,
