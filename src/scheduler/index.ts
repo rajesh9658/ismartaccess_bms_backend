@@ -18,10 +18,16 @@ import { SnapshotInterval } from '../generated/prisma/client';
  * - Daily rollup: At 18:40 UTC (00:10 IST) — just after IST midnight
  */
 
+import { withDistributedLock } from '../common/utils/distributedLock';
+
 let fifteenMinJob: ScheduledTask | null = null;
 let hourlyJob: ScheduledTask | null = null;
 let dailyJob: ScheduledTask | null = null;
 let isSchedulerInitialized = false;
+
+let isFifteenMinRunning = false;
+let isHourlyRunning = false;
+let isDailyRunning = false;
 
 /**
  * Initialize all scheduled jobs
@@ -45,36 +51,65 @@ export function startScheduler(): void {
 
   // 15-min rollup - runs at */15 * * * *
   fifteenMinJob = cron.schedule('*/15 * * * *', async () => {
-    logger.info('Running 15-min telemetry rollup...');
-    try {
-      // Run old rollup (updates telemetry_snapshots)
-      await runTelemetryRollup(SnapshotInterval.MIN_15);
-      logger.info('15-min telemetry rollup completed');
-    } catch (error) {
-      logger.error('15-min telemetry rollup/aggregation failed:', error);
+    if (isFifteenMinRunning) {
+      logger.warn('15-min telemetry rollup already in progress, skipping overlap.');
+      return;
     }
+
+    await withDistributedLock('rollup:15min', 14 * 60, async () => {
+      isFifteenMinRunning = true;
+      logger.info('Running 15-min telemetry rollup...');
+      try {
+        await runTelemetryRollup(SnapshotInterval.MIN_15);
+        logger.info('15-min telemetry rollup completed');
+      } catch (error) {
+        logger.error('15-min telemetry rollup/aggregation failed:', error);
+      } finally {
+        isFifteenMinRunning = false;
+      }
+    });
   });
 
   // Hourly rollup - runs at 5 minutes past each hour (5 * * * *)
   hourlyJob = cron.schedule('5 * * * *', async () => {
-    logger.info('Running hourly telemetry rollup...');
-    try {
-      await runTelemetryRollup(SnapshotInterval.HOURLY);
-      logger.info('Hourly telemetry rollup completed');
-    } catch (error) {
-      logger.error('Hourly telemetry rollup failed:', error);
+    if (isHourlyRunning) {
+      logger.warn('Hourly telemetry rollup already in progress, skipping overlap.');
+      return;
     }
+
+    await withDistributedLock('rollup:hourly', 50 * 60, async () => {
+      isHourlyRunning = true;
+      logger.info('Running hourly telemetry rollup...');
+      try {
+        await runTelemetryRollup(SnapshotInterval.HOURLY);
+        logger.info('Hourly telemetry rollup completed');
+      } catch (error) {
+        logger.error('Hourly telemetry rollup failed:', error);
+      } finally {
+        isHourlyRunning = false;
+      }
+    });
   });
 
   // Daily rollup - runs at 18:40 UTC = 00:10 IST (just after IST midnight)
   dailyJob = cron.schedule('40 18 * * *', async () => {
-    logger.info('Running daily telemetry rollup...');
-    try {
-      await runTelemetryRollup(SnapshotInterval.DAILY);
-      logger.info('Daily telemetry rollup completed');
-    } catch (error) {
-      logger.error('Daily telemetry rollup failed:', error);
+    if (isDailyRunning) {
+      logger.warn('Daily telemetry rollup already in progress, skipping overlap.');
+      return;
     }
+
+    await withDistributedLock('rollup:daily', 12 * 3600, async () => {
+      isDailyRunning = true;
+      logger.info('Running daily telemetry rollup...');
+      try {
+        await runTelemetryRollup(SnapshotInterval.DAILY);
+        logger.info('Daily telemetry rollup completed');
+      } catch (error) {
+        logger.error('Daily telemetry rollup failed:', error);
+      } finally {
+        isDailyRunning = false;
+      }
+    });
   });
 
   isSchedulerInitialized = true;

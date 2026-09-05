@@ -57,38 +57,54 @@ export class DeviceService {
     }
 
     private async validateRelations(siteId: number, data: CreateDeviceInput | UpdateDeviceInput) {
+        const checks: Promise<any>[] = [];
         if (data.profileId) {
-            await this.validateProfile(data.profileId);
+            checks.push(this.validateProfile(data.profileId));
         }
         if (data.areaId) {
-            await areaService.findById(siteId, data.areaId);
+            checks.push(areaService.findById(siteId, data.areaId));
         }
         if (data.buildingId) {
-            await buildingService.findById(siteId, data.buildingId);
+            checks.push(buildingService.findById(siteId, data.buildingId));
         }
         if (data.energyGroupId) {
-            await energyGroupService.findById(siteId, data.energyGroupId);
+            checks.push(energyGroupService.findById(siteId, data.energyGroupId));
         }
         if (data.assetId) {
-            const asset = await prisma.asset.findFirst({
-                where: { id: data.assetId, siteId, deletedAt: null },
-            });
-            if (!asset) {
-                throw new NotFoundError(`Asset with id ${data.assetId} not found in site ${siteId}`, 'ASSET_NOT_FOUND');
-            }
+            checks.push(
+                prisma.asset.findFirst({
+                    where: { id: data.assetId, siteId, deletedAt: null },
+                }).then((asset) => {
+                    if (!asset) {
+                        throw new NotFoundError(`Asset with id ${data.assetId} not found in site ${siteId}`, 'ASSET_NOT_FOUND');
+                    }
+                    return asset;
+                })
+            );
         }
+        await Promise.all(checks);
     }
 
     private async validateUniqueSochiotDeviceId(sochiotDeviceIds: number | number[], excludeId?: number) {
         const ids = Array.isArray(sochiotDeviceIds) ? sochiotDeviceIds : [sochiotDeviceIds];
-        for (const id of ids) {
-            const existing = await this.repository.findBySochiotDeviceId(id);
-            if (existing && (!excludeId || existing.id !== excludeId)) {
-                throw new ConflictError(
-                    `Device with sochiotDeviceId ${id} already exists`,
-                    'DUPLICATE_SOCHIOT_DEVICE_ID'
-                );
-            }
+        if (ids.length === 0) return;
+
+        const existing = await prisma.device.findFirst({
+            where: {
+                sochiotDeviceIds: {
+                    hasSome: ids,
+                },
+                ...(excludeId ? { id: { not: excludeId } } : {}),
+            },
+            select: { id: true, sochiotDeviceIds: true },
+        });
+
+        if (existing) {
+            const conflictId = ids.find((id) => existing.sochiotDeviceIds.includes(id)) ?? ids[0];
+            throw new ConflictError(
+                `Device with sochiotDeviceId ${conflictId} already exists`,
+                'DUPLICATE_SOCHIOT_DEVICE_ID'
+            );
         }
     }
 

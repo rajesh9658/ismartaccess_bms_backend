@@ -1,5 +1,6 @@
 import { Response } from 'express';
 import { AssetService } from './asset.service';
+import { SiteService } from '../site/site.service';
 import { createAssetSchema, updateAssetSchema, assetQuerySchema } from './asset.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -8,6 +9,7 @@ import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 
 const assetService = new AssetService();
+const siteService = new SiteService();
 
 export class AssetController {
   /**
@@ -37,19 +39,48 @@ export class AssetController {
 
   /**
    * GET /api/v1/sites/:siteId/assets or GET /api/v1/assets
-   * Get all assets for a site with pagination and filtering
+   * Get all assets for a site or across user's accessible sites with pagination and filtering
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const siteId = Number(req.params.siteId || req.query?.siteId);
-    if (!siteId || isNaN(siteId)) {
-      throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
+    const rawSiteId = req.params.siteId || req.query?.siteId;
+    const siteId = rawSiteId !== undefined ? Number(rawSiteId) : undefined;
+    if (rawSiteId !== undefined && (isNaN(siteId!) || siteId! <= 0)) {
+      throw new BadRequestError('Invalid siteId', 'INVALID_SITE_ID');
     }
+
     const { page, pageSize } = parsePagination(req.query);
     const filters = assetQuerySchema.parse(req.query);
-    
-    const { data, total } = await assetService.findAll(siteId, page, pageSize, filters);
+
+    const user = req.user;
+    const isSuperAdmin = Boolean(
+      user?.isRootUser ||
+      user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      user?.roles?.includes('SUPER_ADMIN') ||
+      (user as any)?.role === 'SUPER_ADMIN'
+    );
+
+    let permittedSiteIds: number[] | undefined = undefined;
+
+    if (!isSuperAdmin) {
+      const accessibleSites = await siteService.getAccessibleSites(null, user);
+      permittedSiteIds = accessibleSites.map((s: any) => s.id);
+
+      // If user has access to zero sites, return empty list immediately
+      if (permittedSiteIds.length === 0) {
+        sendSuccess(res, [], buildMeta(0, page, pageSize));
+        return;
+      }
+
+      // If a specific siteId was requested, verify user has permission for that site
+      if (siteId !== undefined && !permittedSiteIds.includes(siteId)) {
+        sendSuccess(res, [], buildMeta(0, page, pageSize));
+        return;
+      }
+    }
+
+    const { data, total } = await assetService.findAll(siteId, page, pageSize, filters, permittedSiteIds);
     const meta = buildMeta(total, page, pageSize);
-    
+
     sendSuccess(res, data, meta);
   });
 

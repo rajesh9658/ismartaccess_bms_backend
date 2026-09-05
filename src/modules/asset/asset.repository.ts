@@ -165,18 +165,26 @@ export class AssetRepository {
   }
 
   /**
-   * Get all assets for a site with pagination and advanced filtering
+   * Get all assets for a site or permitted sites with pagination and advanced filtering
    */
   async findAll(
-    siteId: number,
+    siteId: number | undefined,
     skip: number,
     take: number,
-    filters?: AssetQueryParams
+    filters?: AssetQueryParams,
+    permittedSiteIds?: number[]
   ) {
     const parentId = filters?.parentId !== undefined ? filters.parentId : filters?.parentAssetId;
 
+    let siteFilter: Prisma.IntFilter | number | undefined = undefined;
+    if (siteId !== undefined) {
+      siteFilter = siteId;
+    } else if (permittedSiteIds !== undefined) {
+      siteFilter = { in: permittedSiteIds };
+    }
+
     const where: Prisma.AssetWhereInput = {
-      siteId,
+      ...(siteFilter !== undefined ? { siteId: siteFilter } : {}),
       deletedAt: null,
       ...(filters?.assetType && { assetType: filters.assetType }),
       ...(filters?.status && { status: filters.status }),
@@ -205,6 +213,12 @@ export class AssetRepository {
         take,
         orderBy: [{ depth: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
         include: {
+          site: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
           parent: {
             select: {
               id: true,

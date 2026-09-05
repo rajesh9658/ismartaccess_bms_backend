@@ -1697,14 +1697,17 @@ paths:
   /assets:
     get:
       tags: [Assets]
-      summary: List Assets
+      summary: List Assets Across Accessible Sites
+      description: Returns all assets across all sites accessible to the authenticated user based on their authtoken and permissions. If the `siteId` query parameter is provided, verifies user site access permission and returns assets for that specific site (or empty array if access is not permitted).
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/LimitQuery'
         - name: siteId
           in: query
+          description: Optional site ID to filter assets. User must have access permission to this site.
           schema:
             type: integer
+            example: 7
         - name: assetType
           in: query
           schema:
@@ -1713,17 +1716,42 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/AssetStatus'
+        - name: search
+          in: query
+          description: Search term matching asset name, description, or serial number
+          schema:
+            type: string
         - name: parentId
           in: query
+          description: Parent asset ID (or 'null' for root assets)
           schema:
             type: string
         - name: depth
           in: query
+          description: Exact hierarchy depth level (0 for root, 1 for floor, 2 for area, etc.)
           schema:
             type: integer
+        - name: minDepth
+          in: query
+          schema:
+            type: integer
+        - name: maxDepth
+          in: query
+          schema:
+            type: integer
+        - name: pathPrefix
+          in: query
+          description: Materialized path prefix to query subtrees (e.g., /building_main/floor_1)
+          schema:
+            type: string
+        - name: includeChildren
+          in: query
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
-          description: Paginated assets list
+          description: Paginated assets list with site details
           content:
             application/json:
               schema:
@@ -1735,6 +1763,8 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Asset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       tags: [Assets]
       summary: Create Asset
@@ -4189,6 +4219,16 @@ components:
         siteId:
           type: integer
           example: 7
+        site:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+              example: 7
+            name:
+              type: string
+              example: "Noida Testing Site"
         name:
           type: string
           example: "Area 1 - Floor 1"

@@ -117,12 +117,20 @@ export class AssetService {
   }
 
   /**
-   * Get all assets for a site
+   * Get all assets for a site or across permitted sites
    */
-  async findAll(siteId: number, page: number, pageSize: number, filters?: AssetQueryParams) {
-    await siteService.findById(siteId);
+  async findAll(
+    siteId: number | undefined,
+    page: number,
+    pageSize: number,
+    filters?: AssetQueryParams,
+    permittedSiteIds?: number[]
+  ) {
+    if (siteId) {
+      await siteService.findById(siteId);
+    }
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(siteId, skip, pageSize, filters);
+    return this.repository.findAll(siteId, skip, pageSize, filters, permittedSiteIds);
   }
 
   /**

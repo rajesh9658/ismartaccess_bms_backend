@@ -14,18 +14,18 @@ import { startConsumer } from './consumer/rabbitmq.consumer';
 /**
  * Bootstraps the BMS application
  *
- * Single-process architecture:
- *  - Express HTTP server + Socket.IO (via SocketGateway)
- *  - RabbitMQ consumer (event processing)
- *  - node-cron scheduler (telemetry rollups)
- *
- * All run in one process. No cluster/worker overhead needed
- * since the real heavy lifting (Postgres, Redis, Mongo, RabbitMQ)
- * is already offloaded to external services.
+ * Supports workload isolation via PROCESS_ROLE env var:
+ *  - 'all' (default): Runs HTTP API, Socket.IO, RabbitMQ consumer, and cron scheduler in a single process.
+ *  - 'web': Runs HTTP API and Socket.IO server only (horizontally scalable behind load balancers).
+ *  - 'worker': Runs RabbitMQ consumer and cron scheduler only (background processing).
  */
 async function bootstrap() {
   try {
-    logger.info('🚀 Starting BMS Backend Service...');
+    const processRole = (process.env.PROCESS_ROLE || 'all').toLowerCase();
+    const isWeb = processRole === 'all' || processRole === 'web';
+    const isWorker = processRole === 'all' || processRole === 'worker';
+
+    logger.info(`🚀 Starting BMS Backend Service [Role: ${processRole}]...`);
     logger.info(`Environment: ${env.NODE_ENV}`);
 
     // 1. Connect to databases
@@ -37,47 +37,49 @@ async function bootstrap() {
     await redis.ping();
     logger.info('✅ Redis connected');
 
-    // 3. Create Express app and HTTP server
-    const app = createApp();
-    const server = http.createServer(app);
+    let server: http.Server | null = null;
 
-    // 4. Initialize Socket.IO gateway — MUST happen before startConsumer()
-    //    so getSocketGateway() is ready when the first MQTT messages arrive
-    const gateway = initSocketGateway(server);
-    
-    // Set up Redis adapter for Socket.IO
-    const pubClient = redis;
-    const subClient = redis.duplicate();
-    const { createAdapter } = require('@socket.io/redis-adapter');
-    gateway.setRedisAdapter(createAdapter(pubClient, subClient));
-    
-    logger.info('✅ Socket.IO gateway initialized with Redis adapter');
+    // 3. Web workload: HTTP server + Socket.IO
+    if (isWeb) {
+      const app = createApp();
+      server = http.createServer(app);
 
-    // 5. Start HTTP server
-    const port = parseInt(env.PORT, 10);
-    server.listen(port, () => {
-      logger.info(`✅ HTTP server listening on port ${port}`);
-      logger.info(`✅ Socket.IO available at /socket.io`);
-      logger.info(`✅ API available at http://localhost:${port}/api/v1`);
-    });
+      // Initialize Socket.IO gateway
+      const gateway = initSocketGateway(server);
+      
+      // Set up Redis adapter for Socket.IO multi-instance pub/sub
+      const pubClient = redis;
+      const subClient = redis.duplicate();
+      const { createAdapter } = require('@socket.io/redis-adapter');
+      gateway.setRedisAdapter(createAdapter(pubClient, subClient));
+      
+      logger.info('✅ Socket.IO gateway initialized with Redis adapter');
 
-    // 6. Connect to RabbitMQ (event consumer) — temporarily disabled in production
-    if (env.NODE_ENV !== 'production') {
-      await connectRabbitMQ();
-
-      // Start RabbitMQ consumers and aggregation workers
-      await startConsumer();
-      // await startTelemetryAggregateWorker(); // Paused for now
-      logger.info('✅ RabbitMQ consumers and workers started');
-    } else {
-      logger.info('⚠️ RabbitMQ consumers and workers are temporarily disabled in production');
+      const port = parseInt(env.PORT, 10);
+      server.listen(port, () => {
+        logger.info(`✅ HTTP server listening on port ${port}`);
+        logger.info(`✅ Socket.IO available at /socket.io`);
+        logger.info(`✅ API available at http://localhost:${port}/api/v1`);
+      });
     }
 
-    // 7. Start cron scheduler (telemetry rollups, raw telemetry sync)
-    startScheduler();
-    logger.info('✅ Scheduler started');
+    // 4. Worker workload: RabbitMQ consumer + Cron scheduler
+    if (isWorker) {
+      // Connect to RabbitMQ (event consumer) — temporarily disabled in production
+      if (env.NODE_ENV !== 'production') {
+        await connectRabbitMQ();
+        await startConsumer();
+        logger.info('✅ RabbitMQ consumers and workers started');
+      } else {
+        logger.info('⚠️ RabbitMQ consumers and workers are temporarily disabled in production');
+      }
 
-    // 8. Graceful shutdown
+      // Start cron scheduler (telemetry rollups, raw telemetry sync)
+      startScheduler();
+      logger.info('✅ Scheduler started');
+    }
+
+    // 5. Graceful shutdown
     const shutdown = async (signal: string) => {
       logger.info(`Received ${signal}. Starting graceful shutdown...`);
 
@@ -87,20 +89,22 @@ async function bootstrap() {
       }, 30000);
 
       try {
-        // Stop background cron jobs
-        stopScheduler();
+        if (isWorker) {
+          stopScheduler();
+          await closeRabbitMQ();
+        }
 
-        // Wait for existing HTTP requests to finish
-        await new Promise<void>((resolve, reject) => {
-          server.close((err) => {
-            if (err) return reject(err);
-            logger.info('HTTP server closed');
-            resolve();
+        if (server) {
+          await new Promise<void>((resolve, reject) => {
+            server!.close((err) => {
+              if (err) return reject(err);
+              logger.info('HTTP server closed');
+              resolve();
+            });
           });
-        });
+        }
 
         // Close downstream connections
-        await closeRabbitMQ();
         await prisma.$disconnect();
         await disconnectMongo();
         await redis.quit();
@@ -117,7 +121,7 @@ async function bootstrap() {
     process.on('SIGTERM', () => shutdown('SIGTERM'));
     process.on('SIGINT', () => shutdown('SIGINT'));
 
-    logger.info('✅ BMS Backend Service started successfully');
+    logger.info(`✅ BMS Backend Service [${processRole}] started successfully`);
 
   } catch (error) {
     logger.error('❌ Failed to start BMS Backend Service:', error);
