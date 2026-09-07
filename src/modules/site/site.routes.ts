@@ -54,6 +54,12 @@ router.get('/', catchAsync(SiteController.getAll));
  */
 router.get('/filter', catchAsync(SiteController.getFiltered));
 
+/**
+ * GET /api/v1/sites/templates-and-features
+ * Get available site templates and features metadata enums
+ */
+router.get('/templates-and-features', catchAsync(SiteController.getTemplatesAndFeatures));
+
 router.get('/:siteId', catchAsync(SiteController.getOne));
 router.patch('/:siteId', requirePermission('ADMIN'), catchAsync(SiteController.update));
 router.delete('/:siteId', requirePermission('ADMIN'), catchAsync(SiteController.delete));

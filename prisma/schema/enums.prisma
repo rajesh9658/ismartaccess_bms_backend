@@ -311,3 +311,40 @@ enum SamplingInterval {
   WEEKLY
   MONTHLY
 }
+
+// ============================================================
+// SITE TEMPLATES & FEATURES ENUMS
+// ============================================================
+
+enum SiteTemplate {
+  SMART_DG        @map("Smart-DG")
+  ENERGY_METER    @map("EnergyMeter")
+  AIR_COMPRESSOR  @map("AirCompressor")
+  SOLAR_SYSTEM    @map("SolarSystem")
+  PUMPS           @map("Pumps")
+  CHILLERS        @map("Chillers")
+  AHUS            @map("AHUs")
+  COOLING_TOWERS  @map("Cooling-Towers")
+  BOILERS         @map("Boilers")
+  HVAC_SYSTEM     @map("HVAC-System")
+}
+
+enum SiteFeature {
+  DASHBOARD        @map("Dashboard")
+  WATER_MANAGEMENT @map("Water-Management")
+  MOTORS           @map("Motors")
+  DG_SET           @map("DG-Set")
+  ALARM_SYSTEM     @map("Alarm-System")
+  LT_PANEL         @map("LT-Panel")
+  TRANSFORMER      @map("Transformer")
+  FIRE             @map("Fire")
+  TICKETING        @map("Ticketing")
+  SERVICE_HISTORY  @map("Service-History")
+  MAINTENANCE      @map("Maintenance")
+  ENERGY_METERING  @map("Energy-Metering")
+  DAILY_DPR        @map("Daily-DPR")
+  VRV              @map("VRV")
+  AQI_SENSOR       @map("AQI-Sensor")
+  HVAC             @map("HVAC")
+  AC               @map("AC")
+}

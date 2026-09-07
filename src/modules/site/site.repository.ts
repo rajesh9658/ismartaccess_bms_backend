@@ -35,6 +35,16 @@ export class SiteRepository {
    * Create a new site with multi-tenant support
    */
   async create(data: CreateSiteInput) {
+    const featurePermissionsData = {
+      ...(data.featurePermissions && typeof data.featurePermissions === 'object' && !Array.isArray(data.featurePermissions)
+        ? data.featurePermissions
+        : {}),
+      ...(Array.isArray(data.selectedTemplates) ? { selectedTemplates: data.selectedTemplates } : {}),
+      ...(Array.isArray(data.selectedFeatures) ? { selectedFeatures: data.selectedFeatures } : {}),
+      ...(Array.isArray(data.featurePermissions) ? { legacyPermissions: data.featurePermissions } : {}),
+    };
+    const hasFeaturePermissions = Object.keys(featurePermissionsData).length > 0;
+
     return prisma.site.create({
       data: {
         sochiotLocationId: data.sochiotLocationId as any,
@@ -45,7 +55,7 @@ export class SiteRepository {
         city: data.city,
         state: data.state,
         contacts: data.contacts === null ? Prisma.DbNull : (data.contacts as Prisma.InputJsonValue),
-        feature_permissions: data.featurePermissions === null ? Prisma.DbNull : (data.featurePermissions as Prisma.InputJsonValue),
+        feature_permissions: hasFeaturePermissions ? (featurePermissionsData as Prisma.InputJsonValue) : Prisma.DbNull,
         pincode: data.pincode,
         latitude: data.latitude,
         longitude: data.longitude,
@@ -242,8 +252,17 @@ export class SiteRepository {
       updateData.contacts = data.contacts === null ? Prisma.DbNull : (data.contacts as Prisma.InputJsonValue);
     }
 
-    if (data.featurePermissions !== undefined) {
-      updateData.feature_permissions = data.featurePermissions === null ? Prisma.DbNull : (data.featurePermissions as Prisma.InputJsonValue);
+    if (data.featurePermissions !== undefined || data.selectedTemplates !== undefined || data.selectedFeatures !== undefined) {
+      const featurePermissionsData = {
+        ...(data.featurePermissions && typeof data.featurePermissions === 'object' && !Array.isArray(data.featurePermissions)
+          ? data.featurePermissions
+          : {}),
+        ...(Array.isArray(data.selectedTemplates) ? { selectedTemplates: data.selectedTemplates } : {}),
+        ...(Array.isArray(data.selectedFeatures) ? { selectedFeatures: data.selectedFeatures } : {}),
+        ...(Array.isArray(data.featurePermissions) ? { legacyPermissions: data.featurePermissions } : {}),
+      };
+      const hasFeaturePermissions = Object.keys(featurePermissionsData).length > 0;
+      updateData.feature_permissions = hasFeaturePermissions ? (featurePermissionsData as Prisma.InputJsonValue) : Prisma.DbNull;
     }
 
     return prisma.site.update({
@@ -537,7 +556,7 @@ export class SiteRepository {
   }
 
   /**
-   * Get all active sites (for super admin)
+   * Get all active sites
    */
   async findAllActive() {
     return prisma.site.findMany({
@@ -572,15 +591,52 @@ export class SiteRepository {
   }
 
   /**
+   * Get all sites including inactive (for super admin)
+   */
+  async findAllSites() {
+    return prisma.site.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
    * Find sites matching any of the given tenantIds, zoneIds, areaIds, siteIds, or sochiotLocationIds
    */
-  async findAccessibleSites(params: {
-    tenantIds: string[];
-    zoneIds: string[];
-    areaIds: string[];
-    siteIds: number[];
-    sochiotLocationIds: number[];
-  }) {
+  async findAccessibleSites(
+    params: {
+      tenantIds: string[];
+      zoneIds: string[];
+      areaIds: string[];
+      siteIds: number[];
+      sochiotLocationIds: number[];
+    },
+    includeInactive: boolean = true
+  ) {
     const orConditions: Prisma.SiteWhereInput[] = [];
 
     if (params.tenantIds.length > 0) {
@@ -603,11 +659,16 @@ export class SiteRepository {
       return [];
     }
 
+    const where: Prisma.SiteWhereInput = {
+      OR: orConditions,
+    };
+
+    if (!includeInactive) {
+      where.isActive = true;
+    }
+
     return prisma.site.findMany({
-      where: {
-        isActive: true,
-        OR: orConditions,
-      },
+      where,
       orderBy: { createdAt: 'desc' },
       include: {
         tenant: {

@@ -14,6 +14,13 @@ const zoneService = new ZoneService();
 const areaService = new TenantAreaService();
 const companyService = new CompanyService();
 
+import {
+  SiteTemplate,
+  SiteFeature,
+  SITE_TEMPLATES_METADATA,
+  SITE_FEATURES_METADATA,
+} from './site.enums';
+
 /**
  * Sanitize site object to remove sensitive and unnecessary fields from API response
  */
@@ -30,7 +37,25 @@ export function sanitizeSite<T extends Record<string, any>>(site: T | null): any
     feature_permissions,
     ...cleanSite
   } = site;
-  return cleanSite;
+
+  let selectedTemplates: string[] = [];
+  let selectedFeatures: string[] = [];
+
+  if (feature_permissions && typeof feature_permissions === 'object') {
+    if (Array.isArray((feature_permissions as any).selectedTemplates)) {
+      selectedTemplates = (feature_permissions as any).selectedTemplates;
+    }
+    if (Array.isArray((feature_permissions as any).selectedFeatures)) {
+      selectedFeatures = (feature_permissions as any).selectedFeatures;
+    }
+  }
+
+  return {
+    ...cleanSite,
+    selectedTemplates: cleanSite.selectedTemplates || selectedTemplates,
+    selectedFeatures: cleanSite.selectedFeatures || selectedFeatures,
+    contacts: contacts || [],
+  };
 }
 
 /**
@@ -51,11 +76,15 @@ export class SiteService {
       user?.isRootUser ||
       user?.permissions?.includes('PERM_SUPER_ADMIN') ||
       user?.roles?.includes('SUPER_ADMIN') ||
+      user?.role === 'SUPER_ADMIN' ||
       meResponse?.userZoneLocationVO?.rootUser;
 
     if (isSuperAdmin) {
-      const sites = await this.repository.findAllActive();
-      return sites.map(sanitizeSite);
+      const sites = await this.repository.findAllSites();
+      return sites.map((s) => ({
+        ...sanitizeSite(s),
+        status: s.isActive ? 'ACTIVE' : 'INACTIVE',
+      }));
     }
 
     const locationsFromMe = meResponse ? this.parseAccessibleLocations(meResponse) : [];
@@ -149,15 +178,26 @@ export class SiteService {
       return [];
     }
 
-    const sites = await this.repository.findAccessibleSites({
-      tenantIds: Array.from(tenantIds),
-      zoneIds: Array.from(zoneIds),
-      areaIds: Array.from(areaIds),
-      siteIds: Array.from(siteIds),
-      sochiotLocationIds: Array.from(extraSochiotLocIds),
-    });
+    const sites = await this.repository.findAccessibleSites(
+      {
+        tenantIds: Array.from(tenantIds),
+        zoneIds: Array.from(zoneIds),
+        areaIds: Array.from(areaIds),
+        siteIds: Array.from(siteIds),
+        sochiotLocationIds: Array.from(extraSochiotLocIds),
+      },
+      true
+    );
 
-    return sites.map(sanitizeSite);
+    return sites.map((s) => {
+      const clean = sanitizeSite(s);
+      const isInactive = s.isActive === false;
+      return {
+        ...clean,
+        status: isInactive ? 'INACTIVE' : 'ACTIVE',
+        ...(isInactive ? { message: 'Site is inactive' } : {}),
+      };
+    });
   }
 
   /**
@@ -418,10 +458,10 @@ export class SiteService {
   }
 
   /**
-   * Get site by ID with cache
+   * Find site by ID
    */
-  async findById(id: number) {
-    if (!id || isNaN(id)) {
+  async findById(id: number, includeInactive: boolean = false) {
+    if (!id || isNaN(id) || id <= 0) {
       throw new BadRequestError('Valid site ID is required', 'INVALID_SITE_ID');
     }
 
@@ -431,15 +471,21 @@ export class SiteService {
     
     if (cached) {
       const site = JSON.parse(cached);
-      if (!site || site.isActive === false) {
+      if (!site) {
         throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
+      }
+      if (!includeInactive && site.isActive === false) {
+        throw new BadRequestError('Site is inactive', 'SITE_INACTIVE');
       }
       return site;
     }
 
     const site = await this.repository.findById(id);
-    if (!site || site.isActive === false) {
+    if (!site) {
       throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
+    }
+    if (!includeInactive && site.isActive === false) {
+      throw new BadRequestError('Site is inactive', 'SITE_INACTIVE');
     }
 
     // Cache for 5 minutes
@@ -452,32 +498,38 @@ export class SiteService {
    * Update site by ID
    */
   async update(id: number, data: UpdateSiteInput, userId?: string) {
-    // Verify site exists
-    const site = await this.findById(id);
+    // Verify site exists (include inactive sites so admin can re-enable)
+    const site = await this.findById(id, true);
+
+    // Sync status string ('ACTIVE' | 'INACTIVE') with isActive boolean if provided
+    const updatePayload = { ...data };
+    if (updatePayload.isActive === undefined && (updatePayload as any).status !== undefined) {
+      updatePayload.isActive = (updatePayload as any).status === 'ACTIVE' || (updatePayload as any).status === 'ENABLED';
+    }
 
     // If updating sochiotLocationId, check for duplicate
-    if (data.sochiotLocationId && data.sochiotLocationId !== site.sochiotLocationId) {
-      const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
+    if (updatePayload.sochiotLocationId && updatePayload.sochiotLocationId !== site.sochiotLocationId) {
+      const existing = await this.repository.findBySochiotLocationId(updatePayload.sochiotLocationId);
       if (existing && existing.id !== id) {
         throw new ConflictError(
-          `Site with sochiotLocationId ${data.sochiotLocationId} already exists`,
+          `Site with sochiotLocationId ${updatePayload.sochiotLocationId} already exists`,
           'DUPLICATE_SOCHIOT_LOCATION'
         );
       }
     }
 
     // Validate hierarchy if updating
-    if (data.tenantId) {
-      await tenantService.findById(data.tenantId);
+    if (updatePayload.tenantId) {
+      await tenantService.findById(updatePayload.tenantId);
     }
-    if (data.zoneId) {
-      await zoneService.findById(data.zoneId);
+    if (updatePayload.zoneId) {
+      await zoneService.findById(updatePayload.zoneId);
     }
-    if (data.areaId) {
-      await areaService.findById(data.areaId);
+    if (updatePayload.areaId) {
+      await areaService.findById(updatePayload.areaId);
     }
 
-    const updated = await this.repository.update(id, data);
+    const updated = await this.repository.update(id, updatePayload);
 
     // Invalidate cache
     await this.invalidateCache(id);
@@ -487,7 +539,10 @@ export class SiteService {
       changes: Object.keys(data),
     });
 
-    return updated;
+    return {
+      ...sanitizeSite(updated),
+      status: updated.isActive ? 'ACTIVE' : 'INACTIVE',
+    };
   }
 
   /**
@@ -564,6 +619,18 @@ export class SiteService {
   async getStats(id: number) {
     await this.findById(id);
     return this.repository.getStats(id);
+  }
+
+  /**
+   * Get available site templates and features metadata
+   */
+  getTemplatesAndFeatures() {
+    return {
+      templates: SITE_TEMPLATES_METADATA,
+      features: SITE_FEATURES_METADATA,
+      rawTemplateEnums: Object.values(SiteTemplate),
+      rawFeatureEnums: Object.values(SiteFeature),
+    };
   }
 
   /**

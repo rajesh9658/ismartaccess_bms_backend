@@ -5,7 +5,7 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
-import { ForbiddenError } from '../../common/errors/HttpErrors';
+import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 
 const siteService = new SiteService();
 
@@ -31,10 +31,22 @@ export class SiteController {
     // Call getAccessibleSites using req.user (authenticated & cached by middleware)
     const sites = await siteService.getAccessibleSites(null, req.user);
 
+    const isSuperAdmin =
+      req.user?.isRootUser ||
+      req.user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      req.user?.roles?.includes('SUPER_ADMIN') ||
+      (req.user as any)?.role === 'SUPER_ADMIN';
+
+    // If non-superadmin user and all accessible sites are inactive
+    let message: string | undefined;
+    if (!isSuperAdmin && sites.length > 0 && sites.every((s: any) => s.isActive === false)) {
+      message = 'Site is inactive';
+    }
+
     const { page, pageSize } = parsePagination(req.query);
     const meta = buildMeta(sites.length, page, pageSize);
 
-    sendSuccess(res, sites, meta);
+    sendSuccess(res, sites, meta, message);
   });
 
   /**
@@ -52,13 +64,29 @@ export class SiteController {
   });
 
   /**
+   * GET /api/v1/sites/templates-and-features
+   * Get available site templates and features metadata enums
+   */
+  static getTemplatesAndFeatures = catchAsync(async (_req: AuthenticatedRequest, res: Response) => {
+    const data = siteService.getTemplatesAndFeatures();
+    sendSuccess(res, data);
+  });
+
+  /**
    * GET /api/v1/sites/:siteId
    * Get site by ID
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     
-    const site = await siteService.findById(siteId);
+    const isSuperAdmin =
+      req.user?.isRootUser ||
+      req.user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      req.user?.roles?.includes('SUPER_ADMIN') ||
+      (req.user as any)?.role === 'SUPER_ADMIN';
+
+    // Superadmin can view even inactive site
+    const site = await siteService.findById(siteId, isSuperAdmin);
 
     // Check if user has access to this site
     const accessibleSites = await siteService.getAccessibleSites(null, req.user);
@@ -66,7 +94,14 @@ export class SiteController {
       throw new ForbiddenError('You do not have access to this site');
     }
 
-    sendSuccess(res, site);
+    if (!isSuperAdmin && site.isActive === false) {
+      throw new BadRequestError('Site is inactive', 'SITE_INACTIVE');
+    }
+
+    sendSuccess(res, {
+      ...site,
+      status: site.isActive ? 'ACTIVE' : 'INACTIVE',
+    });
   });
 
   /**

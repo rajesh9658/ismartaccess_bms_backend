@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { optionalSochiotInt, strictCuidString } from '../../common/utils/dto-validators';
+import { SiteTemplate, SiteFeature } from './site.enums';
+
+export { SiteTemplate, SiteFeature } from './site.enums';
 
 /**
  * DTOs for Site module
@@ -26,14 +29,20 @@ const baseSiteSchema = z.object({
       email: z.string().email('Invalid email').optional().nullable(),
     })
   ).optional().nullable(),
-  featurePermissions: z.array(
-    z.object({
-      name: z.string().min(1, 'Name is required').max(255),
-      value: z.boolean().default(true),
-    })
-  ).optional().nullable(),
+  selectedTemplates: z.array(z.nativeEnum(SiteTemplate)).optional().default([]),
+  selectedFeatures: z.array(z.nativeEnum(SiteFeature)).optional().default([]),
+  featurePermissions: z.union([
+    z.array(
+      z.object({
+        name: z.string().min(1, 'Name is required').max(255),
+        value: z.boolean().default(true),
+      })
+    ),
+    z.record(z.string(), z.any()),
+  ]).optional().nullable(),
   timezone: z.string().default('Asia/Kolkata'),
   isActive: z.boolean().default(true),
+  status: z.string().optional(),
   
   // Multi-tenant hierarchy fields (CUID strings)
   tenantId: strictCuidString.optional().nullable(),
