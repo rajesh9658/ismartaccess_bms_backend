@@ -60,10 +60,10 @@ router.post('/reset-password', catchAsync(AuthController.resetPassword));
 router.get('/me', authenticate, catchAsync(AuthController.getMe));
 
 /**
- * GET /api/v1/auth/sochiot-token
+ * GET /api/v1/auth/Access-token
  * Get a valid Sochiot auth token — superadmin only.
  * Cached in Redis for 14 minutes.
  */
-router.get('/sochiot-token', authenticate, catchAsync(AuthController.getSochiotToken));
+router.get('/Access-token', authenticate, catchAsync(AuthController.getSochiotToken));
 
 export default router;

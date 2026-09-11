@@ -241,7 +241,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
 
-  /auth/sochiot-token:
+  /auth/Access-token:
     get:
       tags: [Auth]
       summary: Get Sochiot Auth Token

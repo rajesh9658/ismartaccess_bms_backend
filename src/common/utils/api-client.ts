@@ -679,7 +679,7 @@ const SOCHIOT_TOKEN_TTL_SECONDS = 840; // 14 minutes
  *  2. Otherwise POST credentials to Sochiot auth engine.
  *  3. Cache the returned token for 14 minutes.
  *
- * Superadmin credentials come from env.USER_NAME / env.PASSWORD.
+ * Superadmin credentials come from env.SOCHIOT_EMAIL / env.USER_NAME and env.SOCHIOT_PASSWORD / env.PASSWORD.
  */
 export async function getSochiotToken(): Promise<string> {
   // 1. Cache hit
@@ -690,14 +690,21 @@ export async function getSochiotToken(): Promise<string> {
   }
 
   // 2. Fresh login
-  logger.info('Requesting fresh Sochiot service token');
-  const response = await apiRequest<{ token?: string; accessToken?: string }>(
+  const email = (env.SOCHIOT_EMAIL || env.USER_NAME || '').trim();
+  const password = (env.SOCHIOT_PASSWORD || env.PASSWORD || '').trim();
+
+  if (!email || !password) {
+    throw new Error('Sochiot superadmin credentials (email and password) are not configured in environment variables');
+  }
+
+  logger.info('Requesting fresh Sochiot service token', { email });
+  const response = await apiRequest<{ token?: string; accessToken?: string; data?: { token?: string; accessToken?: string } }>(
     'POST',
     '/api/auth-engine/login',
-    { username: env.USER_NAME, password: env.PASSWORD }
+    { email, password }
   );
 
-  const token = response.token || response.accessToken;
+  const token = response.token || response.accessToken || response.data?.token || response.data?.accessToken;
   if (!token) {
     throw new Error('Sochiot auth login did not return a token');
   }

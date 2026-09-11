@@ -114,7 +114,7 @@ export class AuthController {
   });
 
   /**
-   * GET /api/v1/auth/sochiot-token
+   * GET /api/v1/auth/Access-token
    * Returns a valid Sochiot auth token (superadmin only).
    * Token is cached in Redis for 14 minutes; re-fetched when stale.
    */

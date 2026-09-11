@@ -64,9 +64,17 @@ const envSchema = z.object({
   SMTP_TLS: z.string().optional(),
 
   // Sochiot superadmin credentials (for service-to-service token)
-  USER_NAME: z.string().min(1, 'USER_NAME is required for sochiot auth'),
-  PASSWORD: z.string().min(1, 'PASSWORD is required for sochiot auth'),
-});
+  USER_NAME: z.string().optional(),
+  SOCHIOT_EMAIL: z.string().optional(),
+  PASSWORD: z.string().optional(),
+  SOCHIOT_PASSWORD: z.string().optional(),
+}).refine(
+  (data) => Boolean(data.SOCHIOT_EMAIL || data.USER_NAME),
+  { message: 'Either SOCHIOT_EMAIL or USER_NAME is required for Sochiot auth', path: ['SOCHIOT_EMAIL'] }
+).refine(
+  (data) => Boolean(data.SOCHIOT_PASSWORD || data.PASSWORD),
+  { message: 'Either SOCHIOT_PASSWORD or PASSWORD is required for Sochiot auth', path: ['SOCHIOT_PASSWORD'] }
+);
 
 const result = envSchema.safeParse(process.env);
 
