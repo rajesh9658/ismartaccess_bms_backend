@@ -62,6 +62,10 @@ const envSchema = z.object({
   SMTP_FROM_NAME: z.string().optional().default('iSmartAccess BMS'),
   SMTP_REPLY_TO: z.string().optional(),
   SMTP_TLS: z.string().optional(),
+
+  // Sochiot superadmin credentials (for service-to-service token)
+  USER_NAME: z.string().min(1, 'USER_NAME is required for sochiot auth'),
+  PASSWORD: z.string().min(1, 'PASSWORD is required for sochiot auth'),
 });
 
 const result = envSchema.safeParse(process.env);

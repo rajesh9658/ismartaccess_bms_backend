@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig, Method } from 'axios';
 import logger from './logger';
 import { env } from '../../config/env';
+import { redis, redisKey } from '../../config/redis';
 
 /**
  * API Client for making requests through the API Gateway
@@ -666,3 +667,44 @@ export async function getModuleById(moduleId: number): Promise<any> {
   }
  
 }
+
+const SOCHIOT_TOKEN_CACHE_KEY = redisKey('sochiot', 'service_token');
+const SOCHIOT_TOKEN_TTL_SECONDS = 840; // 14 minutes
+
+/**
+ * Get (or refresh) a service-level Sochiot auth token.
+ *
+ * Flow:
+ *  1. Check Redis for a cached token — return immediately if found.
+ *  2. Otherwise POST credentials to Sochiot auth engine.
+ *  3. Cache the returned token for 14 minutes.
+ *
+ * Superadmin credentials come from env.USER_NAME / env.PASSWORD.
+ */
+export async function getSochiotToken(): Promise<string> {
+  // 1. Cache hit
+  const cached = await redis.get(SOCHIOT_TOKEN_CACHE_KEY);
+  if (cached) {
+    logger.debug('Sochiot service token served from cache');
+    return cached;
+  }
+
+  // 2. Fresh login
+  logger.info('Requesting fresh Sochiot service token');
+  const response = await apiRequest<{ token?: string; accessToken?: string }>(
+    'POST',
+    '/api/auth-engine/login',
+    { username: env.USER_NAME, password: env.PASSWORD }
+  );
+
+  const token = response.token || response.accessToken;
+  if (!token) {
+    throw new Error('Sochiot auth login did not return a token');
+  }
+
+  // 3. Cache for 14 min
+  await redis.set(SOCHIOT_TOKEN_CACHE_KEY, token, 'EX', SOCHIOT_TOKEN_TTL_SECONDS);
+  logger.info('Sochiot service token cached for 14 minutes');
+
+  return token;
+}

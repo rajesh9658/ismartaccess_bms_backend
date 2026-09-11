@@ -10,6 +10,8 @@ import {
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { getSochiotToken, isSuperAdminUser } from '../../common/utils/api-client';
+import { ForbiddenError } from '../../common/errors/HttpErrors';
 
 const authService = new AuthService();
 
@@ -109,5 +111,18 @@ export class AuthController {
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     sendSuccess(res, req.user);
+  });
+
+  /**
+   * GET /api/v1/auth/sochiot-token
+   * Returns a valid Sochiot auth token (superadmin only).
+   * Token is cached in Redis for 14 minutes; re-fetched when stale.
+   */
+  static getSochiotToken = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isSuperAdminUser(req.user)) {
+      throw new ForbiddenError('Superadmin access required', 'FORBIDDEN');
+    }
+    const token = await getSochiotToken();
+    sendSuccess(res, { token });
   });
 }
