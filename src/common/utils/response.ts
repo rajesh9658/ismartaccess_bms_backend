@@ -78,6 +78,7 @@ export function sendError(res: Response, error: Error | AppError): void {
       error: {
         code: error.code,
         message: error.message,
+        details: (error as any).details,
       },
     };
     res.status(error.statusCode).json(response);
@@ -86,11 +87,12 @@ export function sendError(res: Response, error: Error | AppError): void {
     const response: ErrorResponse = {
       success: false,
       error: {
-        code: 'UNKNOWN_ERROR',
+        code: (error as any).code || 'UNKNOWN_ERROR',
         message: error.message || 'An unknown error occurred',
+        details: (error as any).details,
       },
     };
-    res.status(500).json(response);
+    res.status((error as any).statusCode || 500).json(response);
   }
 }
 

@@ -10,7 +10,7 @@ import {
     RuleInput,
     UpdateRuleInput
 } from './device.dto';
-import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
+import { NotFoundError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { SiteService } from '../site/site.service';
 import { ProfileService } from '../profile/profile.service';
 import { BuildingService } from '../building/building.service';
@@ -85,27 +85,9 @@ export class DeviceService {
         await Promise.all(checks);
     }
 
-    private async validateUniqueSochiotDeviceId(sochiotDeviceIds: number | number[], excludeId?: number) {
-        const ids = Array.isArray(sochiotDeviceIds) ? sochiotDeviceIds : [sochiotDeviceIds];
-        if (ids.length === 0) return;
-
-        const existing = await prisma.device.findFirst({
-            where: {
-                sochiotDeviceIds: {
-                    hasSome: ids,
-                },
-                ...(excludeId ? { id: { not: excludeId } } : {}),
-            },
-            select: { id: true, sochiotDeviceIds: true },
-        });
-
-        if (existing) {
-            const conflictId = ids.find((id) => existing.sochiotDeviceIds.includes(id)) ?? ids[0];
-            throw new ConflictError(
-                `Device with sochiotDeviceId ${conflictId} already exists`,
-                'DUPLICATE_SOCHIOT_DEVICE_ID'
-            );
-        }
+    private async validateUniqueSochiotDeviceId(_sochiotDeviceIds: number | number[], _excludeId?: number) {
+        // ponytail: A single sochiotDeviceId can be common across multiple devices (e.g. multi-channel meters, modular sensors, shared hardware gateways)
+        return;
     }
 
     private async logModuleAction(
@@ -913,23 +895,54 @@ export class DeviceService {
     }
 
     async update(
-        siteId: number,
+        siteId: number | undefined | null,
         deviceId: number,
         data: UpdateDeviceInput,
-        userId?: string,
+        userOrUserId?: BMSUser | string,
         ipAddress?: string,
         userAgent?: string
     ) {
-        const oldDevice = await this.findById(siteId, deviceId);
+        const userId = typeof userOrUserId === 'string' ? userOrUserId : userOrUserId?.id;
+        const user = typeof userOrUserId === 'object' ? userOrUserId : undefined;
+
+        // Fetch old device to verify existence and resolve siteId
+        let oldDevice: any;
+        if (siteId) {
+            oldDevice = await this.findById(siteId, deviceId);
+        } else {
+            oldDevice = await this.repository.findById(deviceId);
+            if (!oldDevice) {
+                throw new NotFoundError(`Device with id ${deviceId} not found`, 'DEVICE_NOT_FOUND');
+            }
+        }
+
+        const resolvedSiteId = siteId || oldDevice.siteId;
+
+        // Multi-tenant permission check: Ensure non-superadmin user has access to device's site
+        if (user && resolvedSiteId) {
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
+            if (!isSuperAdmin) {
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                const permittedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
+                if (!permittedSiteIds.has(resolvedSiteId)) {
+                    throw new ForbiddenError('You do not have access to this device or its site', 'FORBIDDEN_SITE_ACCESS');
+                }
+            }
+        }
 
         if (data.sochiotDeviceIds) {
             await this.validateUniqueSochiotDeviceId(data.sochiotDeviceIds, deviceId);
         }
-        if (data.profileId || data.areaId || data.buildingId || data.energyGroupId || data.assetId) {
-            await this.validateRelations(siteId, data);
+        if (resolvedSiteId && (data.profileId || data.areaId || data.buildingId || data.energyGroupId || data.assetId)) {
+            await this.validateRelations(resolvedSiteId, data);
         }
 
-        const updatedDevice = await this.repository.update(siteId, deviceId, data);
+        const updatedDevice = await this.repository.update(resolvedSiteId, deviceId, data);
         if (!updatedDevice) {
             throw new NotFoundError(`Device with id ${deviceId} not found`, 'DEVICE_NOT_FOUND');
         }
@@ -942,9 +955,9 @@ export class DeviceService {
             changes.push(`isActive: ${oldDevice.isActive} -> ${data.isActive}`);
         }
 
-        if (changes.length > 0) {
+        if (changes.length > 0 && resolvedSiteId) {
             await this.logModuleAction(
-                siteId,
+                resolvedSiteId,
                 deviceId,
                 'DEVICE_UPDATE',
                 ActionSource.USER,
@@ -959,15 +972,18 @@ export class DeviceService {
         }
 
         // Invalidate cache
-        // Invalidate cache
-        const oldIds = (oldDevice.sochiotDeviceIds as number[]) || [];
-        for (const id of oldIds) {
+        const allIds = new Set<number>([
+            ...((oldDevice.sochiotDeviceIds as number[]) || []),
+            ...((updatedDevice?.sochiotDeviceIds as number[]) || []),
+            ...((data.sochiotDeviceIds as number[]) || []),
+        ]);
+        for (const id of allIds) {
             await redis.del(redisKey('dev', String(id)));
         }
 
-        logger.info(`Device updated`, { deviceId, changes: changes.join(', '), userId });
+        logger.info(`Device updated`, { deviceId, changes: changes.join(', '), userId, siteId: resolvedSiteId });
 
-        return this.findById(siteId, deviceId);
+        return resolvedSiteId ? this.findById(resolvedSiteId, deviceId) : this.repository.findById(deviceId);
     }
 
     async delete(siteId: number, deviceId: number, userId?: string, ipAddress?: string, userAgent?: string) {

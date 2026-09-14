@@ -78,6 +78,7 @@ export const deviceSettingSchema = z.object({
   graphable: z.boolean().default(true),
   
   // Additional metadata
+  deviceName: z.string().optional().nullable(),
   moduleName: z.string().optional().nullable(),
   meta: z.record(z.string(), z.unknown()).optional().nullable(),
 });
@@ -146,6 +147,7 @@ export const createDeviceSchema = z.object({
   serialNumber: z.string().optional().nullable(),
   category: z.nativeEnum(DeviceCategory),
   profileId: z.string().min(1),
+  siteId: z.number().int().positive().optional().nullable(),
   areaId: z.number().int().optional().nullable(),
   buildingId: z.number().int().optional().nullable(),
   assetId: z.string().optional().nullable(),
@@ -157,7 +159,9 @@ export const createDeviceSchema = z.object({
   displayOrder: z.number().int().default(0),
   isActive: z.boolean().default(true),
   installedAt: z.string().datetime().optional().nullable(),
-  settings: z.array(deviceSettingSchema).optional()
+  settings: z.array(deviceSettingSchema).optional(),
+  template_settings: z.array(deviceSettingSchema).optional(),
+  moduleIds: z.array(z.number().int()).optional()
 });
 
 // Update Device request schema

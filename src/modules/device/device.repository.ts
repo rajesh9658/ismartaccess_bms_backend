@@ -105,29 +105,27 @@ export class DeviceRepository {
     });
   }
 
-  async update(siteId: number, deviceId: number, data: UpdateDeviceInput) {
-    const updateData: any = { ...data };
-    if (data.installedAt !== undefined) {
-      updateData.installedAt = data.installedAt ? new Date(data.installedAt) : null;
+  async update(siteId: number | undefined | null, deviceId: number, data: UpdateDeviceInput) {
+    const { settings, template_settings, moduleIds, siteId: _bodySiteId, ...deviceFields } = data as any;
+    const updateData: any = { ...deviceFields };
+    if (updateData.installedAt !== undefined) {
+      updateData.installedAt = updateData.installedAt ? new Date(updateData.installedAt) : null;
     }
 
     const where: any = { id: deviceId };
     if (siteId) where.siteId = siteId;
 
-    return prisma.device.update({
+    await prisma.device.update({
       where,
       data: updateData,
-      include: {
-        asset: true,
-        settings: true,
-        rules: {
-          where: { isActive: true },
-          include: {
-            fields: true,
-          },
-        },
-      },
     });
+
+    const incomingSettings = settings || template_settings;
+    if (incomingSettings && Array.isArray(incomingSettings) && incomingSettings.length > 0) {
+      await this.updateSettings(deviceId, incomingSettings);
+    }
+
+    return this.findById(deviceId, siteId ?? undefined);
   }
 
   async softDelete(deviceId: number, siteId?: number) {
@@ -234,46 +232,46 @@ export class DeviceRepository {
           },
         },
         update: {
-          sochiotFieldId: setting.fieldId,
+          sochiotFieldId: setting.fieldId || null,
           moduleId: setting.moduleId,
           displayName: setting.displayName,
           dataType: setting.dataType,
-          unit: setting.unit,
-          enumValues: setting.enumValues,
-          warningHigh: setting.warningHigh,
-          criticalHigh: setting.criticalHigh,
-          warningLow: setting.warningLow,
-          criticalLow: setting.criticalLow,
-          isCommand: setting.isCommand,
-          commandAlias: setting.commandAlias,
-          isReadable: setting.isReadable,
-          isDisplayed: setting.isDisplayed,
-          graphable: setting.graphable,
-          displayOrder: setting.displayOrder,
-          moduleName: setting.moduleName,
-          meta: setting.meta as any,
+          unit: setting.unit || null,
+          enumValues: setting.enumValues || [],
+          warningHigh: setting.warningHigh !== undefined ? setting.warningHigh : null,
+          criticalHigh: setting.criticalHigh !== undefined ? setting.criticalHigh : null,
+          warningLow: setting.warningLow !== undefined ? setting.warningLow : null,
+          criticalLow: setting.criticalLow !== undefined ? setting.criticalLow : null,
+          isCommand: setting.isCommand !== undefined ? setting.isCommand : false,
+          commandAlias: setting.commandAlias || null,
+          isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
+          isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
+          graphable: setting.graphable !== undefined ? setting.graphable : true,
+          displayOrder: setting.displayOrder || 0,
+          moduleName: setting.moduleName || null,
+          meta: (setting.meta as any) || undefined,
         },
         create: {
           deviceId,
-          sochiotFieldId: setting.fieldId,
+          sochiotFieldId: setting.fieldId || null,
           moduleId: setting.moduleId,
           sochiotFieldName: setting.sochiotFieldName,
           displayName: setting.displayName,
           dataType: setting.dataType,
-          unit: setting.unit,
-          enumValues: setting.enumValues,
-          warningHigh: setting.warningHigh,
-          criticalHigh: setting.criticalHigh,
-          warningLow: setting.warningLow,
-          criticalLow: setting.criticalLow,
-          isCommand: setting.isCommand,
-          commandAlias: setting.commandAlias,
-          isReadable: setting.isReadable,
-          isDisplayed: setting.isDisplayed,
-          graphable: setting.graphable,
-          displayOrder: setting.displayOrder,
-          moduleName: setting.moduleName,
-          meta: setting.meta as any,
+          unit: setting.unit || null,
+          enumValues: setting.enumValues || [],
+          warningHigh: setting.warningHigh !== undefined ? setting.warningHigh : null,
+          criticalHigh: setting.criticalHigh !== undefined ? setting.criticalHigh : null,
+          warningLow: setting.warningLow !== undefined ? setting.warningLow : null,
+          criticalLow: setting.criticalLow !== undefined ? setting.criticalLow : null,
+          isCommand: setting.isCommand !== undefined ? setting.isCommand : false,
+          commandAlias: setting.commandAlias || null,
+          isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
+          isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
+          graphable: setting.graphable !== undefined ? setting.graphable : true,
+          displayOrder: setting.displayOrder || 0,
+          moduleName: setting.moduleName || null,
+          meta: (setting.meta as any) || undefined,
         },
       });
     }

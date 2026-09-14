@@ -2399,6 +2399,67 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /devices/{id}:
+    patch:
+      tags: [Devices]
+      summary: Update Device
+      description: |
+        Update device attributes, category, relations (area, building, asset, energy group), or configuration by internal device ID.
+        The associated `siteId` can be supplied via query parameter (`?siteId=...`), in the request body (`siteId`), or omitted completely (in which case it is automatically resolved from the device record).
+        Requires `PERM_INST_MANAGE_DEVICE` permission. For non-superadmin users, multi-tenant site access is strictly verified against the user's permitted sites.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Internal Device ID
+          schema:
+            type: integer
+            example: 1
+        - name: siteId
+          in: query
+          required: false
+          description: Optional site ID to verify or scope device update
+          schema:
+            type: integer
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDeviceRequest'
+            example:
+              name: "Main Air Handling Unit"
+              category: "HVAC_AHU"
+              areaId: 2
+              buildingId: 1
+              displayOrder: 1
+      responses:
+        '200':
+          description: Device updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Device'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /resync-event-stats:
     post:
       tags: [Devices]
@@ -2689,7 +2750,8 @@ paths:
 
     patch:
       tags: [Devices]
-      summary: Update Device
+      summary: Update Device (Site-scoped)
+      description: Updates device within a specific site. Also accessible directly via PATCH `/api/v1/devices/{id}` where siteId is automatically resolved.
       parameters:
         - name: siteId
           in: path
@@ -5616,6 +5678,10 @@ components:
           $ref: '#/components/schemas/DeviceCategory'
         profileId:
           type: string
+        siteId:
+          type: integer
+          description: Optional site ID to verify or scope device association
+          example: 1
         sochiotDeviceIds:
           type: array
           items:

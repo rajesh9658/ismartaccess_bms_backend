@@ -44,6 +44,61 @@ export function errorHandler(
     return;
   }
 
+  // Handle Prisma Validation Errors (e.g. invalid arguments or types in Prisma queries)
+  if (err.name === 'PrismaClientValidationError' || err.constructor?.name === 'PrismaClientValidationError') {
+    logger.warn(`[PRISMA_VALIDATION_ERROR] ${err.message}`, { ...logContext });
+
+    const lines = err.message.split('\n');
+    const argumentErrorLines = lines.filter(l => l.includes('Argument') || l.includes('Unknown argument') || l.includes('Expected') || l.includes('provided'));
+    const cleanMessage = argumentErrorLines.length > 0
+      ? argumentErrorLines.join(' ').trim()
+      : (lines[lines.length - 1]?.trim() || err.message);
+
+    res.status(400).json({
+      success: false as const,
+      error: {
+        code: 'DATABASE_VALIDATION_ERROR',
+        message: cleanMessage,
+        details: err.message,
+      },
+    });
+    return;
+  }
+
+  // Handle Prisma Known Request Errors (e.g. P2002, P2025, P2003)
+  if (err.name === 'PrismaClientKnownRequestError' || (err as any).code?.startsWith?.('P')) {
+    logger.warn(`[PRISMA_KNOWN_ERROR] ${err.message}`, { ...logContext });
+    const prismaErr = err as any;
+    let statusCode = 400;
+    let code = 'DATABASE_ERROR';
+    let message = prismaErr.message;
+
+    if (prismaErr.code === 'P2002') {
+      statusCode = 409;
+      code = 'UNIQUE_CONSTRAINT_VIOLATION';
+      const targets = Array.isArray(prismaErr.meta?.target) ? prismaErr.meta.target.join(', ') : prismaErr.meta?.target;
+      message = `A record with this ${targets || 'unique field'} already exists.`;
+    } else if (prismaErr.code === 'P2025') {
+      statusCode = 404;
+      code = 'RECORD_NOT_FOUND';
+      message = prismaErr.meta?.cause || 'Record not found';
+    } else if (prismaErr.code === 'P2003') {
+      statusCode = 400;
+      code = 'FOREIGN_KEY_VIOLATION';
+      message = `Foreign key constraint failed on field ${prismaErr.meta?.field_name || 'relation'}`;
+    }
+
+    res.status(statusCode).json({
+      success: false as const,
+      error: {
+        code,
+        message,
+        details: prismaErr.meta,
+      },
+    });
+    return;
+  }
+
   if (err instanceof AppError) {
     logger.warn(`[${err.code}] ${err.message}`, { ...logContext });
     sendError(res, err);
@@ -55,11 +110,9 @@ export function errorHandler(
     } else {
       logger.error(`Unhandled error: ${err.message}`, { ...logContext, stack: err.stack });
       
-      const statusCode = 500;
-      const code = 'INTERNAL_SERVER_ERROR';
-      const message = process.env.NODE_ENV === 'production'
-        ? 'An unexpected error occurred'
-        : err.message;
+      const statusCode = (err as any).statusCode || 500;
+      const code = (err as any).code || 'INTERNAL_SERVER_ERROR';
+      const message = err.message || 'An unexpected error occurred';
       
       sendError(res, new AppError(statusCode, code, message, false));
     }

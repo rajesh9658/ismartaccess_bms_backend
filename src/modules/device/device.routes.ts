@@ -257,6 +257,16 @@ crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
 crossSiteDeviceRouter.get('/:deviceId/events/latest', catchAsync(DeviceController.getLatestEventsDirect));
 crossSiteDeviceRouter.get('/:deviceId/latest', catchAsync(DeviceController.getLatestEventsDirect));
 
+/**
+ * PATCH /api/v1/devices/:id
+ * Update device directly by ID (siteId is optional via query/body or auto-resolved)
+ */
+crossSiteDeviceRouter.patch(
+    '/:id',
+    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    catchAsync(DeviceController.update)
+);
+
 // ============================================================
 // Global resync route
 // ============================================================
