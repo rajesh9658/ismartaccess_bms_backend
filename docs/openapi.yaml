@@ -2395,40 +2395,6 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /devices/{deviceId}/events/latest:
-    get:
-      tags: [Devices]
-      summary: Get Latest Device Events Directly
-      description: Retrieves the most recent telemetry event from MongoDB for each module of the device by internal device ID, Sochiot device ID, or BMS device ID, formatted with device settings.
-      parameters:
-        - name: deviceId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Internal Device ID, Sochiot Device ID, or BMS Device ID
-          example: "1277"
-      responses:
-        '200':
-          description: Latest formatted device events per module
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/DeviceLatestEventModule'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  /devices/{id}:
     patch:
       tags: [Devices]
       summary: Update Device
@@ -2488,6 +2454,39 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+
+  /devices/{deviceId}/events/latest:
+    get:
+      tags: [Devices]
+      summary: Get Latest Device Events Directly
+      description: Retrieves the most recent telemetry event from MongoDB for each module of the device by internal device ID, Sochiot device ID, or BMS device ID, formatted with device settings.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Internal Device ID, Sochiot Device ID, or BMS Device ID
+          example: "1277"
+      responses:
+        '200':
+          description: Latest formatted device events per module
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceLatestEventModule'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /resync-event-stats:
     post:
