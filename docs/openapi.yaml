@@ -2364,7 +2364,36 @@ paths:
                       data:
                         type: array
                         items:
-                          $ref: '#/components/schemas/Device'
+                          $ref: '#/components/schemas/DeviceListItem'
+
+  /devices/{id}:
+    get:
+      tags: [Devices]
+      summary: Get Device Details Directly
+      description: Retrieves complete detailed information for a single device by its numeric ID or BMS device ID, including full profiles, settings, rules, and hardware links.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Numeric device ID or unique BMS Device ID (e.g. BMS-0001)
+          example: "9"
+      responses:
+        '200':
+          description: Complete device detail record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Device'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /devices/{deviceId}/events/latest:
     get:
@@ -4731,6 +4760,104 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DeviceRule'
+
+    DeviceListItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 10
+        bmsDeviceId:
+          type: string
+          nullable: true
+          example: "BMS-0001"
+        name:
+          type: string
+          example: "EM_LIVEWIZE_178"
+        category:
+          $ref: '#/components/schemas/DeviceCategory'
+        serialNumber:
+          type: string
+          nullable: true
+          example: "9454c5f385e821"
+        description:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+          example: true
+        siteId:
+          type: integer
+          nullable: true
+          example: 7
+        buildingId:
+          type: integer
+          nullable: true
+        areaId:
+          type: integer
+          nullable: true
+        assetId:
+          type: string
+          nullable: true
+        profileId:
+          type: string
+          nullable: true
+        sochiotDeviceIds:
+          type: array
+          items:
+            type: integer
+          example: [1231]
+        installedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        asset:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            assetType:
+              type: string
+            serialNumber:
+              type: string
+              nullable: true
+        building:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        area:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        energyGroup:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
 
     DeviceSummary:
       type: object

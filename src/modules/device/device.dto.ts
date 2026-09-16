@@ -287,3 +287,149 @@ export type RuleInput = z.infer<typeof ruleSchema>;
 export type RuleFieldInput = z.infer<typeof ruleFieldSchema>;
 export type UpdateRuleInput = z.infer<typeof updateRuleSchema>;
 export type UpdateRuleFieldInput = z.infer<typeof updateRuleFieldSchema>;
+
+// ============================================================
+// Response DTOs & Serialization Helpers
+// ============================================================
+
+export interface DeviceListItemDto {
+  id: number;
+  bmsDeviceId: string | null;
+  name: string;
+  category: DeviceCategory;
+  serialNumber: string | null;
+  description: string | null;
+  isActive: boolean;
+  siteId: number | null;
+  buildingId: number | null;
+  areaId: number | null;
+  assetId: string | null;
+  profileId: string | null;
+  sochiotDeviceIds: number[];
+  installedAt: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  asset?: {
+    id: string;
+    name: string;
+    assetType: string;
+    serialNumber?: string | null;
+  } | null;
+  building?: {
+    id: number;
+    name: string;
+  } | null;
+  area?: {
+    id: number;
+    name: string;
+  } | null;
+  energyGroup?: {
+    id: number;
+    name: string;
+  } | null;
+  profile?: {
+    id: string;
+    name: string;
+    category: DeviceCategory;
+    functionalSystem: string;
+  } | null;
+  settings?: any[];
+  rules?: any[];
+}
+
+export interface DeviceDetailDto extends DeviceListItemDto {
+  roomNo: number | null;
+  floorNo: number | null;
+  displayOrder: number;
+  templateType: string;
+  templateView: string;
+  dashboardView: string;
+  sochiotTemplateId: number | null;
+  templateName: string | null;
+  thresholdConfig: Record<string, any> | null;
+  sochiotMeta: Record<string, any> | null;
+  liveFields: Record<string, any> | null;
+  profile?: any;
+  asset?: any;
+  settings?: any[];
+  rules?: any[];
+  widgets?: any[];
+}
+
+export function serializeDeviceListItem(dev: any): DeviceListItemDto {
+  const item: DeviceListItemDto = {
+    id: dev.id,
+    bmsDeviceId: dev.bmsDeviceId ?? null,
+    name: dev.name,
+    category: dev.category,
+    serialNumber: dev.serialNumber ?? null,
+    description: dev.description ?? null,
+    isActive: dev.isActive !== false,
+    siteId: dev.siteId ?? null,
+    buildingId: dev.buildingId ?? null,
+    areaId: dev.areaId ?? null,
+    assetId: dev.assetId ?? null,
+    profileId: dev.profileId ?? null,
+    sochiotDeviceIds: Array.isArray(dev.sochiotDeviceIds) ? dev.sochiotDeviceIds : [],
+    installedAt: dev.installedAt ? (dev.installedAt instanceof Date ? dev.installedAt.toISOString() : dev.installedAt) : null,
+    lastSeenAt: dev.lastSeenAt ? (dev.lastSeenAt instanceof Date ? dev.lastSeenAt.toISOString() : dev.lastSeenAt) : null,
+    createdAt: dev.createdAt instanceof Date ? dev.createdAt.toISOString() : dev.createdAt,
+    updatedAt: dev.updatedAt instanceof Date ? dev.updatedAt.toISOString() : dev.updatedAt,
+  };
+
+  if (dev.asset) {
+    item.asset = {
+      id: dev.asset.id,
+      name: dev.asset.name,
+      assetType: dev.asset.assetType,
+      serialNumber: dev.asset.serialNumber ?? null,
+    };
+  } else {
+    item.asset = null;
+  }
+
+  if (dev.building) {
+    item.building = {
+      id: dev.building.id,
+      name: dev.building.name,
+    };
+  } else {
+    item.building = null;
+  }
+
+  if (dev.area) {
+    item.area = {
+      id: dev.area.id,
+      name: dev.area.name,
+    };
+  } else {
+    item.area = null;
+  }
+
+  if (dev.energyGroup) {
+    item.energyGroup = {
+      id: dev.energyGroup.id,
+      name: dev.energyGroup.name,
+    };
+  }
+
+  if (dev.profile) {
+    item.profile = {
+      id: dev.profile.id,
+      name: dev.profile.name,
+      category: dev.profile.category,
+      functionalSystem: dev.profile.functionalSystem,
+    };
+  }
+
+  // Preserve explicit relation inclusions if present
+  if (Array.isArray(dev.settings)) {
+    item.settings = dev.settings;
+  }
+  if (Array.isArray(dev.rules)) {
+    item.rules = dev.rules;
+  }
+
+  return item;
+}

@@ -1440,6 +1440,31 @@ export class DeviceService {
         return this.repository.findAllCrossSite(skip, pageSize, filters, permittedSiteIds);
     }
 
+    async findByIdCrossSite(idOrBmsId: string | number, user?: BMSUser) {
+        const device = await this.repository.findByIdOrBmsId(idOrBmsId);
+        if (!device) {
+            throw new NotFoundError(`Device ${idOrBmsId} not found`, 'DEVICE_NOT_FOUND');
+        }
+
+        if (user && device.siteId) {
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
+            if (!isSuperAdmin) {
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                const permittedSiteIds = accessibleSites.map((s: any) => s.id);
+                if (!permittedSiteIds.includes(device.siteId)) {
+                    throw new ForbiddenError('You do not have access to this device', 'SITE_ACCESS_DENIED');
+                }
+            }
+        }
+
+        return device;
+    }
+
     /**
      * Get recent events for all devices in a site.
      * 1. Collect all moduleIds from device settings (DeviceSetting.moduleId)

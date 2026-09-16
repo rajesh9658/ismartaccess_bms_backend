@@ -258,6 +258,12 @@ crossSiteDeviceRouter.get('/:deviceId/events/latest', catchAsync(DeviceControlle
 crossSiteDeviceRouter.get('/:deviceId/latest', catchAsync(DeviceController.getLatestEventsDirect));
 
 /**
+ * GET /api/v1/devices/:id
+ * Get device detail directly by numeric ID or bmsDeviceId
+ */
+crossSiteDeviceRouter.get('/:id', catchAsync(DeviceController.getOneCrossSite));
+
+/**
  * PATCH /api/v1/devices/:id
  * Update device directly by ID (siteId is optional via query/body or auto-resolved)
  */

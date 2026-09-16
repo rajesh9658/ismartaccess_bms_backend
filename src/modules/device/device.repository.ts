@@ -83,6 +83,36 @@ export class DeviceRepository {
     });
   }
 
+  async findByIdOrBmsId(idOrBmsId: string | number) {
+    const isNum = typeof idOrBmsId === 'number' || /^\d+$/.test(String(idOrBmsId));
+    const where: any = isNum
+      ? { OR: [{ id: Number(idOrBmsId) }, { bmsDeviceId: String(idOrBmsId) }] }
+      : { bmsDeviceId: String(idOrBmsId) };
+
+    return prisma.device.findFirst({
+      where,
+      include: {
+        profile: true,
+        area: true,
+        building: true,
+        asset: true,
+        energyGroup: true,
+        settings: {
+          orderBy: { displayOrder: 'asc' },
+        },
+        site: true,
+        rules: {
+          where: { isActive: true },
+          include: {
+            fields: {
+              orderBy: { displayOrder: 'asc' },
+            },
+          },
+        },
+      },
+    });
+  }
+
   async findBySochiotDeviceId(sochiotDeviceId: number) {
     return prisma.device.findFirst({
       where: {
@@ -448,22 +478,40 @@ export class DeviceRepository {
 
   private buildDeviceInclude(includeParam?: string) {
     if (!includeParam) {
-      // Default: full rich object graph with all details
+      // Default: lightweight relations for list view
       return {
-        profile: true,
-        area: true,
-        building: true,
-        asset: true,
-        energyGroup: true,
-        settings: {
-          orderBy: { displayOrder: 'asc' as const },
+        profile: {
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            functionalSystem: true,
+          },
         },
-        rules: {
-          where: { isActive: true },
-          include: {
-            fields: {
-              orderBy: { displayOrder: 'asc' as const },
-            },
+        area: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        building: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        asset: {
+          select: {
+            id: true,
+            name: true,
+            assetType: true,
+            serialNumber: true,
+          },
+        },
+        energyGroup: {
+          select: {
+            id: true,
+            name: true,
           },
         },
       };
@@ -604,25 +652,7 @@ export class DeviceRepository {
       }),
     };
 
-    const include = filters?.include
-      ? this.buildDeviceInclude(filters.include)
-      : {
-          profile: true,
-          area: true,
-          building: true,
-          asset: true,
-          energyGroup: true,
-          rules: {
-            where: { isActive: true },
-            select: {
-              id: true,
-              name: true,
-              ruleType: true,
-              priority: true,
-              isActive: true,
-            },
-          },
-        };
+    const include = this.buildDeviceInclude(filters?.include);
 
     const [data, total] = await Promise.all([
       prisma.device.findMany({

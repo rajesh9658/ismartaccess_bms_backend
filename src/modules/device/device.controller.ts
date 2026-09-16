@@ -12,6 +12,7 @@ import {
   resyncEventStatsSchema,
   updateRuleSchema,
   updateRuleFieldSchema,
+  serializeDeviceListItem,
 } from './device.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -109,8 +110,9 @@ export class DeviceController {
     
     const { data, total } = await deviceService.findAll(siteId, page, pageSize, filters);
     const meta = buildMeta(total, page, pageSize);
+    const serializedData = data.map(serializeDeviceListItem);
     
-    sendSuccess(res, data, meta);
+    sendSuccess(res, serializedData, meta);
   });
 
   /**
@@ -329,8 +331,19 @@ export class DeviceController {
     
     const { data, total } = await deviceService.findAllCrossSite(page, pageSize, filters, req.user);
     const meta = buildMeta(total, page, pageSize);
+    const serializedData = data.map(serializeDeviceListItem);
     
-    sendSuccess(res, data, meta);
+    sendSuccess(res, serializedData, meta);
+  });
+
+  /**
+   * GET /api/v1/devices/:id
+   * Get device detail directly by numeric ID or bmsDeviceId
+   */
+  static getOneCrossSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const rawId = String(req.params.id);
+    const device = await deviceService.findByIdCrossSite(rawId, req.user);
+    sendSuccess(res, device);
   });
 
   /**
