@@ -3985,6 +3985,8 @@ components:
       type: string
       enum:
         - ENERGY_METER
+        - MAIN_ENERGY_METER
+        - SUB_ENERGY_METER
         - UG_TANK
         - AG_TANK
         - PUMP
