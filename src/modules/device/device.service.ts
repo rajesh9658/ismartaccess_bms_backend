@@ -1539,7 +1539,9 @@ export class DeviceService {
 
     /**
      * Get latest event telemetry for a specific device formatted with its settings.
-     * Matches the format of https://app.sochiot.com/api/event-engine/events/device/:deviceId/latest
+     * Matches the device by bmsDeviceId, numeric ID, or sochiotDeviceIds,
+     * extracts unique moduleIds using a Set, batch fetches the latest event for each moduleId from MongoDB,
+     * parses the values with device settings, and returns a single-device response.
      */
     async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number, user?: BMSUser) {
         // Fast-path Redis cache check at entry point (sub-millisecond return for polling)
@@ -1553,66 +1555,38 @@ export class DeviceService {
             logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
         }
 
-        let device: any = null;
         const numericId = Number(deviceIdOrSochiotId);
+        const isNumeric = !isNaN(numericId);
 
-        if (!isNaN(numericId)) {
-            // First try finding by internal device ID
-            device = await prisma.device.findFirst({
-                where: {
-                    id: numericId,
-                    ...(siteId ? { siteId } : {}),
-                    isActive: true,
+        // Find device by bmsDeviceId, numeric internal ID, or sochiotDeviceIds
+        const device = await prisma.device.findFirst({
+            where: {
+                OR: [
+                    { bmsDeviceId: String(deviceIdOrSochiotId) },
+                    ...(isNumeric ? [{ id: numericId }, { sochiotDeviceIds: { has: numericId } }] : []),
+                ],
+                ...(siteId ? { siteId } : {}),
+                isActive: true,
+            },
+            select: {
+                id: true,
+                bmsDeviceId: true,
+                name: true,
+                category: true,
+                templateName: true,
+                buildingId: true,
+                assetId: true,
+                siteId: true,
+                sochiotMeta: true,
+                site: { select: { sochiotLocationId: true } },
+                building: { select: { name: true } },
+                asset: { select: { id: true, name: true, assetType: true } },
+                settings: {
+                    where: { isDisplayed: true },
+                    orderBy: { displayOrder: 'asc' },
                 },
-                include: {
-                    site: true,
-                    building: true,
-                    settings: {
-                        where: { isDisplayed: true },
-                        orderBy: { displayOrder: 'asc' },
-                    },
-                    profile: true,
-                },
-            });
-
-            // If not found by internal ID, try finding by sochiotDeviceIds array
-            if (!device) {
-                device = await prisma.device.findFirst({
-                    where: {
-                        sochiotDeviceIds: { has: numericId },
-                        ...(siteId ? { siteId } : {}),
-                        isActive: true,
-                    },
-                    include: {
-                        site: true,
-                        building: true,
-                        settings: {
-                            where: { isDisplayed: true },
-                            orderBy: { displayOrder: 'asc' },
-                        },
-                        profile: true,
-                    },
-                });
-            }
-        } else {
-            // Try finding by bmsDeviceId string (e.g. cuid)
-            device = await prisma.device.findFirst({
-                where: {
-                    bmsDeviceId: String(deviceIdOrSochiotId),
-                    ...(siteId ? { siteId } : {}),
-                    isActive: true,
-                },
-                include: {
-                    site: true,
-                    building: true,
-                    settings: {
-                        where: { isDisplayed: true },
-                        orderBy: { displayOrder: 'asc' },
-                    },
-                    profile: true,
-                },
-            });
-        }
+            },
+        });
 
         if (!device) {
             throw new NotFoundError(`Device with identifier ${deviceIdOrSochiotId} not found`, 'DEVICE_NOT_FOUND');
@@ -1635,7 +1609,7 @@ export class DeviceService {
             }
         }
 
-        // If displayed settings are empty, load all settings for this device
+        // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)
         let settings = device.settings || [];
         if (settings.length === 0) {
             settings = await prisma.deviceSetting.findMany({
@@ -1644,121 +1618,167 @@ export class DeviceService {
             });
         }
 
-        // Group settings by moduleId
-        const moduleSettingsMap = new Map<number, typeof settings>();
+        // 2. Module IDs repeat in multiple settings -> extract unique moduleIds using a Set
+        const moduleIdSet = new Set<number>();
         for (const setting of settings) {
             if (setting.moduleId != null) {
-                const list = moduleSettingsMap.get(setting.moduleId) || [];
-                list.push(setting);
-                moduleSettingsMap.set(setting.moduleId, list);
+                moduleIdSet.add(setting.moduleId);
             }
         }
 
-        // Also check sochiotMeta.modules to ensure any module present there is included
+        // Also check sochiotMeta.modules in case settings were not yet configured in DB
         const meta = device.sochiotMeta as Record<string, any> | null;
-        if (meta?.modules && Array.isArray(meta.modules)) {
+        if (moduleIdSet.size === 0 && meta?.modules && Array.isArray(meta.modules)) {
             for (const mod of meta.modules) {
-                if (mod?.id != null && !moduleSettingsMap.has(Number(mod.id))) {
-                    moduleSettingsMap.set(Number(mod.id), []);
+                if (mod?.id != null) {
+                    moduleIdSet.add(Number(mod.id));
                 }
             }
         }
 
-        const moduleIds = Array.from(moduleSettingsMap.keys());
-        const buildingName = device.building?.name || meta?.locationName || device.site?.name || "";
-        const fallbackLocationId = device.site?.sochiotLocationId || meta?.locationId || 0;
-        const fallbackDeviceId = meta?.deviceId || device.bmsDeviceId || String(device.id);
+        const moduleIds = Array.from(moduleIdSet);
+        const buildingName = device.building?.name || device.asset?.name || null;
+        const fallbackLocationId = device.site?.sochiotLocationId || 0;
 
-        // Fetch latest events from MongoDB in a single round-trip using aggregation
+        // 3. Batch fetch latest event for each unique moduleId from MongoDB in parallel (leveraging { module_id: 1, createdAt: -1 } index)
         const eventMap = new Map<number, Record<string, any>>();
         if (moduleIds.length > 0) {
-            if (moduleIds.length === 1) {
-                const singleEv = await DeviceEventModel.findOne({ module_id: moduleIds[0] })
-                    .sort({ createdAt: -1 })
-                    .lean()
-                    .exec();
-                if (singleEv) {
-                    eventMap.set(moduleIds[0], singleEv as Record<string, any>);
-                }
-            } else {
-                const aggResults: Array<{ _id: number; doc: Record<string, any> }> = await DeviceEventModel.aggregate([
-                    { $match: { module_id: { $in: moduleIds } } },
-                    { $sort: { createdAt: -1 } },
-                    { $group: { _id: '$module_id', doc: { $first: '$$ROOT' } } },
-                ]).exec();
-
-                for (const item of aggResults) {
-                    if (item?._id != null && item.doc) {
-                        eventMap.set(item._id, item.doc);
+            let projection: Record<string, 1> | undefined;
+            if (settings.length > 0) {
+                projection = { module_id: 1, createdAt: 1, generated_at: 1, module_type: 1 };
+                for (const setting of settings) {
+                    if (setting.sochiotFieldName) {
+                        projection[setting.sochiotFieldName] = 1;
                     }
                 }
             }
+
+            const eventDocs = await Promise.all(
+                moduleIds.map((mId) =>
+                    DeviceEventModel.findOne({ module_id: mId }, projection)
+                        .sort({ createdAt: -1 })
+                        .lean()
+                        .exec()
+                )
+            );
+
+            eventDocs.forEach((doc, idx) => {
+                if (doc) {
+                    eventMap.set(moduleIds[idx], doc as Record<string, any>);
+                }
+            });
         }
 
-        const resultData = moduleIds.map((moduleId) => {
-            const event = eventMap.get(moduleId);
-            const moduleSettings = moduleSettingsMap.get(moduleId) || [];
+        // 4. Parse settings with latest MongoDB events
+        let latestOverallTimestamp = 0;
+        let parsedFields: any[] = [];
 
-            const lastModuleEvent = event
-                ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
-                : 0;
+        if (settings.length > 0) {
+            parsedFields = settings.map((setting) => {
+                const event = setting.moduleId ? eventMap.get(setting.moduleId) : null;
+                const eventTime = event
+                    ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
+                    : 0;
 
-            const lastModuleEventTimeFormatted = lastModuleEvent
-                ? dayjs(lastModuleEvent).format('DD MMM YYYY hh:mm a')
-                : "";
+                if (eventTime > latestOverallTimestamp) {
+                    latestOverallTimestamp = eventTime;
+                }
 
-            const locationId = event?.location_id ?? fallbackLocationId;
-            const deviceIdStr = event?.device_id ?? fallbackDeviceId;
-            const moduleType = event?.module_type || "general";
-
-            let eventFields = moduleSettings.map((setting: any) => {
                 const hasValue = event && event[setting.sochiotFieldName] !== undefined && event[setting.sochiotFieldName] !== null;
-                const fieldCurrentValue = hasValue ? event[setting.sochiotFieldName] : "";
-                const time = hasValue ? lastModuleEvent : 0;
-                const timeFormatted = hasValue ? lastModuleEventTimeFormatted : "";
+                const currentValue = hasValue ? event[setting.sochiotFieldName] : null;
 
                 return {
-                    eventFieldName: setting.sochiotFieldName,
-                    eventFieldDisplayName: setting.displayName,
+                    id: setting.id,
+                    moduleId: setting.moduleId,
+                    moduleName: setting.moduleName || null,
+                    fieldName: setting.sochiotFieldName,
+                    displayName: setting.displayName,
+                    dataType: setting.dataType,
                     unit: setting.unit ?? null,
-                    time,
-                    fieldCurrentValue,
-                    timeFormatted,
+                    currentValue,
+                    time: hasValue ? eventTime : null,
+                    timeFormatted: hasValue && eventTime ? dayjs(eventTime).format('DD MMM YYYY hh:mm a') : null,
                 };
             });
+        } else {
+            // Fallback: If no settings configured in DB, parse fields directly from raw events
+            for (const mId of moduleIds) {
+                const event = eventMap.get(mId);
+                if (!event) continue;
 
-            // Fallback: If no settings were defined in PostgreSQL for this module, extract fields from the event directly
-            if (eventFields.length === 0 && event) {
-                const dynamicKeys = Object.keys(event).filter(key => /^\d+,\d+/.test(key));
-                eventFields = dynamicKeys.map((key) => ({
-                    eventFieldName: key,
-                    eventFieldDisplayName: key,
-                    unit: null,
-                    time: lastModuleEvent,
-                    fieldCurrentValue: event[key],
-                    timeFormatted: lastModuleEventTimeFormatted,
-                }));
+                const eventTime = event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0);
+                if (eventTime > latestOverallTimestamp) {
+                    latestOverallTimestamp = eventTime;
+                }
+
+                const dynamicKeys = Object.keys(event).filter((k) => /^\d+,\d+/.test(k));
+                for (const key of dynamicKeys) {
+                    parsedFields.push({
+                        id: null,
+                        moduleId: mId,
+                        moduleName: event.module_type || null,
+                        fieldName: key,
+                        displayName: key,
+                        dataType: 'NUMBER',
+                        unit: null,
+                        currentValue: event[key],
+                        time: eventTime || null,
+                        timeFormatted: eventTime ? dayjs(eventTime).format('DD MMM YYYY hh:mm a') : null,
+                    });
+                }
             }
+        }
 
+        // Summary of modules
+        const moduleSummaries = moduleIds.map((mId) => {
+            const event = eventMap.get(mId);
+            const mTime = event
+                ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
+                : 0;
             return {
-                buildingName,
-                deviceId: deviceIdStr,
-                eventFields,
-                locationId,
-                moduleId,
-                moduleType,
-                lastModuleEvent,
-                lastModuleEventTimeFormatted,
+                moduleId: mId,
+                moduleType: event?.module_type || 'general',
+                lastModuleEvent: mTime || null,
+                lastModuleEventTimeFormatted: mTime ? dayjs(mTime).format('DD MMM YYYY hh:mm a') : null,
             };
         });
 
-        // Cache result in Redis for 5 seconds
+        const resultData = {
+            deviceId: device.id,
+            bmsDeviceId: device.bmsDeviceId || null,
+            name: device.name,
+            category: device.category,
+            templateName: device.templateName,
+            buildingId: device.buildingId || null,
+            buildingName,
+            assetId: device.assetId || null,
+            assetName: device.asset?.name || null,
+            asset: device.asset
+                ? {
+                    id: device.asset.id,
+                    name: device.asset.name,
+                    assetType: device.asset.assetType,
+                }
+                : null,
+            locationId: fallbackLocationId || null,
+            lastEventTime: latestOverallTimestamp || null,
+            lastEventTimeFormatted: latestOverallTimestamp ? dayjs(latestOverallTimestamp).format('DD MMM YYYY hh:mm a') : null,
+            fields: parsedFields,
+            modules: moduleSummaries,
+        };
+
+        // Cache result in Redis for 30 seconds
+        const CACHE_TTL = 30;
         try {
-            await redis.set(cacheKey, JSON.stringify(resultData), 'EX', 5);
-            // Also cache by internal device ID if queried by sochiot ID or vice versa
+            await redis.set(cacheKey, JSON.stringify(resultData), 'EX', CACHE_TTL);
+            // Also cache by internal device ID and bmsDeviceId
             if (device?.id) {
-                const altKey = redisKey('dev_latest_events', `${siteId || 'all'}_${device.id}`);
-                await redis.set(altKey, JSON.stringify(resultData), 'EX', 5);
+                const altKeyId = redisKey('dev_latest_events', `${siteId || 'all'}_${device.id}`);
+                await redis.set(altKeyId, JSON.stringify(resultData), 'EX', CACHE_TTL);
+            }
+            if (device?.bmsDeviceId) {
+                const altKeyBms = redisKey('dev_latest_events', `${siteId || 'all'}_${device.bmsDeviceId}`);
+                await redis.set(altKeyBms, JSON.stringify(resultData), 'EX', CACHE_TTL);
             }
         } catch (cacheErr) {
             logger.warn('Redis cache set error in getLatestDeviceEvents', { error: cacheErr });

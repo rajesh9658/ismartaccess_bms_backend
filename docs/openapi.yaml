@@ -2470,7 +2470,7 @@ paths:
           example: "1277"
       responses:
         '200':
-          description: Latest formatted device events per module
+          description: Latest formatted device telemetry and module events
           content:
             application/json:
               schema:
@@ -2480,9 +2480,7 @@ paths:
                     type: boolean
                     example: true
                   data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/DeviceLatestEventModule'
+                    $ref: '#/components/schemas/DeviceLatestEventsData'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -2920,7 +2918,7 @@ paths:
           example: "1277"
       responses:
         '200':
-          description: Latest formatted device events per module
+          description: Latest formatted device telemetry and module events
           content:
             application/json:
               schema:
@@ -2930,9 +2928,7 @@ paths:
                     type: boolean
                     example: true
                   data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/DeviceLatestEventModule'
+                    $ref: '#/components/schemas/DeviceLatestEventsData'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -6216,3 +6212,120 @@ components:
           type: number
         severity:
           $ref: '#/components/schemas/AlarmSeverity'
+
+    DeviceLatestEventsData:
+      type: object
+      properties:
+        deviceId:
+          type: integer
+          example: 142
+        bmsDeviceId:
+          type: string
+          example: "85865132-44f0-4a69-9d67-116a7b2482f6"
+        name:
+          type: string
+          example: "Main Incomer"
+        category:
+          type: string
+          example: "ENERGY_METER"
+        templateName:
+          type: string
+          example: "Schneider EM6400"
+        buildingId:
+          type: integer
+          nullable: true
+          example: 10
+        buildingName:
+          type: string
+          nullable: true
+          example: "Tower A"
+        assetId:
+          type: string
+          nullable: true
+          example: "clz1234567890"
+        assetName:
+          type: string
+          nullable: true
+          example: "Main Electrical Panel"
+        asset:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            assetType:
+              type: string
+        locationId:
+          type: integer
+          nullable: true
+          example: 50
+        lastEventTime:
+          type: integer
+          nullable: true
+          example: 1789643456000
+        lastEventTimeFormatted:
+          type: string
+          nullable: true
+          example: "17 Sep 2026 04:40 pm"
+        fields:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+                nullable: true
+              moduleId:
+                type: integer
+                nullable: true
+              moduleName:
+                type: string
+                nullable: true
+              fieldName:
+                type: string
+                example: "3,184"
+              displayName:
+                type: string
+                example: "Eq"
+              dataType:
+                type: string
+                example: "NUMBER"
+              unit:
+                type: string
+                nullable: true
+                example: "KVAH"
+              currentValue:
+                oneOf:
+                  - type: number
+                  - type: string
+                  - type: boolean
+                nullable: true
+              time:
+                type: integer
+                nullable: true
+                example: 1789643456000
+              timeFormatted:
+                type: string
+                nullable: true
+                example: "17 Sep 2026 04:40 pm"
+        modules:
+          type: array
+          items:
+            type: object
+            properties:
+              moduleId:
+                type: integer
+                example: 4237
+              moduleType:
+                type: string
+                example: "general"
+              lastModuleEvent:
+                type: integer
+                nullable: true
+                example: 1789643456000
+              lastModuleEventTimeFormatted:
+                type: string
+                nullable: true
+                example: "17 Sep 2026 04:40 pm"
