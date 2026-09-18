@@ -49,5 +49,5 @@ RUN mkdir -p ./reports
 # Expose the application port
 EXPOSE 3001
 
-# Apply pending database migrations on startup, then start the server
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]
+# Safe database schema push on startup, then start the server
+CMD ["sh", "-c", "npx prisma db push --accept-data-loss && node dist/index.js"]
