@@ -254,6 +254,13 @@ export default router;
 export const crossSiteDeviceRouter = Router();
 crossSiteDeviceRouter.use(authenticate);
 crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
+
+/**
+ * POST /api/v1/devices/events/latest/batch
+ * Batch fetch latest telemetry for up to 20 devices by bmsDeviceId
+ */
+crossSiteDeviceRouter.post('/events/latest/batch', catchAsync(DeviceController.getBatchLatestEventsDirect));
+
 crossSiteDeviceRouter.get('/:deviceId/events/latest', catchAsync(DeviceController.getLatestEventsDirect));
 crossSiteDeviceRouter.get('/:deviceId/latest', catchAsync(DeviceController.getLatestEventsDirect));
 

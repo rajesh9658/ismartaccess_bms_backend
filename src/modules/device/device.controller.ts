@@ -385,6 +385,46 @@ export class DeviceController {
     sendSuccess(res, data);
   });
 
+  /**
+   * POST /api/v1/devices/events/latest/batch
+   * Batch fetch latest telemetry for multiple devices in one call.
+   * Body: { deviceIds: string[], siteId?: number }
+   */
+  static getBatchLatestEventsDirect = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const BATCH_LIMIT = 20;
+    const { deviceIds, siteId } = req.body as { deviceIds: unknown; siteId?: unknown };
+
+    if (!Array.isArray(deviceIds) || deviceIds.length === 0) {
+      throw new BadRequestError('deviceIds must be a non-empty array', 'INVALID_BODY');
+    }
+    if (deviceIds.length > BATCH_LIMIT) {
+      throw new BadRequestError(`deviceIds exceeds the limit of ${BATCH_LIMIT}`, 'BATCH_LIMIT_EXCEEDED');
+    }
+    // Only bmsDeviceId strings accepted
+    if (deviceIds.some((id) => typeof id !== 'string' || id.trim() === '')) {
+      throw new BadRequestError('All deviceIds must be non-empty strings (bmsDeviceId)', 'INVALID_DEVICE_ID_TYPE');
+    }
+
+    const resolvedSiteId = siteId !== undefined ? Number(siteId) : undefined;
+
+    const settled = await Promise.allSettled(
+      deviceIds.map((id: string) => deviceService.getLatestDeviceEvents(id, resolvedSiteId, req.user))
+    );
+
+    const results: any[] = [];
+    const errors: { deviceId: string; error: string }[] = [];
+
+    settled.forEach((outcome, idx) => {
+      if (outcome.status === 'fulfilled') {
+        results.push(outcome.value);
+      } else {
+        errors.push({ deviceId: deviceIds[idx], error: outcome.reason?.message ?? 'Unknown error' });
+      }
+    });
+
+    sendSuccess(res, { results, errors });
+  });
+
   // ============================================================
   // RULE ENDPOINTS (NEW)
   // ============================================================

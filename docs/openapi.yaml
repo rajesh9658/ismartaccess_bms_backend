@@ -2459,15 +2459,19 @@ paths:
     get:
       tags: [Devices]
       summary: Get Latest Device Events Directly
-      description: Retrieves the most recent telemetry event from MongoDB for each module of the device by internal device ID, Sochiot device ID, or BMS device ID, formatted with device settings.
+      description: |
+        Retrieves the latest telemetry readings from MongoDB for all unique modules configured on the device.
+        Matches the device by BMS device ID (`bmsDeviceId`), numeric internal ID, or Sochiot device ID.
+        Values are mapped against configured device settings (`DeviceSetting`) with display names, units, data types, and formatted timestamps.
+        Responses are cached in Redis with a 30-second TTL for high-throughput dashboard polling.
       parameters:
         - name: deviceId
           in: path
           required: true
           schema:
             type: string
-          description: Internal Device ID, Sochiot Device ID, or BMS Device ID
-          example: "1277"
+          description: Internal Device ID (integer), Sochiot Device ID (integer), or BMS Device ID (string/CUID/UUID)
+          example: "85865132-44f0-4a69-9d67-116a7b2482f6"
       responses:
         '200':
           description: Latest formatted device telemetry and module events
@@ -2485,6 +2489,100 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /devices/{deviceId}/latest:
+    get:
+      tags: [Devices]
+      summary: Get Latest Device Events Directly (Alias)
+      description: Alias endpoint for `GET /api/v1/devices/{deviceId}/events/latest`. Retrieves latest formatted telemetry event data cached for 30 seconds.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Internal Device ID (integer), Sochiot Device ID (integer), or BMS Device ID (string/CUID/UUID)
+          example: "85865132-44f0-4a69-9d67-116a7b2482f6"
+      responses:
+        '200':
+          description: Latest formatted device telemetry and module events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceLatestEventsData'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /devices/events/latest/batch:
+    post:
+      tags: [Devices]
+      summary: Batch Get Latest Device Events
+      description: |
+        Fetches the latest formatted telemetry for **up to 20 devices** in a single request.
+        Each device is resolved by its `bmsDeviceId` string. Devices already cached in Redis
+        are returned instantly (30-second cache). Per-device errors are isolated — a failed
+        lookup for one device does not affect the rest.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceIds]
+              properties:
+                deviceIds:
+                  type: array
+                  items:
+                    type: string
+                  minItems: 1
+                  maxItems: 20
+                  description: List of bmsDeviceId strings (max 20)
+                  example: ["DEV001", "85865132-44f0-4a69-9d67-116a7b2482f6"]
+                siteId:
+                  type: integer
+                  description: Optional — restricts device lookup to a specific site
+                  example: 5
+      responses:
+        '200':
+          description: Batch latest events response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DeviceLatestEventsData'
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            deviceId:
+                              type: string
+                              example: "BAD_ID"
+                            error:
+                              type: string
+                              example: "Device with identifier BAD_ID not found"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /resync-event-stats:
     post:
@@ -2901,7 +2999,11 @@ paths:
     get:
       tags: [Devices]
       summary: Get Latest Device Events Formatted With Settings
-      description: Retrieves the most recent telemetry event from MongoDB for each module of the device, formatted and mapped to device settings.
+      description: |
+        Retrieves the latest telemetry readings from MongoDB for all unique modules of the device within a specific site.
+        Matches the device by BMS device ID (`bmsDeviceId`), numeric internal ID, or Sochiot device ID.
+        Values are mapped against configured device settings (`DeviceSetting`) with display names, units, data types, and formatted timestamps.
+        Responses are cached in Redis with a 30-second TTL.
       parameters:
         - name: siteId
           in: path
@@ -2914,8 +3016,45 @@ paths:
           required: true
           schema:
             type: string
-          description: Internal Device ID, Sochiot Device ID, or BMS Device ID
-          example: "1277"
+          description: Internal Device ID (integer), Sochiot Device ID (integer), or BMS Device ID (string/CUID/UUID)
+          example: "85865132-44f0-4a69-9d67-116a7b2482f6"
+      responses:
+        '200':
+          description: Latest formatted device telemetry and module events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceLatestEventsData'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sites/{siteId}/devices/{deviceId}/latest:
+    get:
+      tags: [Devices]
+      summary: Get Latest Device Events Formatted With Settings (Alias)
+      description: Alias endpoint for `GET /api/v1/sites/{siteId}/devices/{deviceId}/events/latest`. Retrieves latest formatted telemetry event data cached for 30 seconds.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+          example: 1
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Internal Device ID (integer), Sochiot Device ID (integer), or BMS Device ID (string/CUID/UUID)
+          example: "85865132-44f0-4a69-9d67-116a7b2482f6"
       responses:
         '200':
           description: Latest formatted device telemetry and module events
