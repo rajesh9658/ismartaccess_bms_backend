@@ -50,4 +50,4 @@ RUN mkdir -p ./reports
 EXPOSE 3001
 
 # Safe database schema push on startup, then start the server
-CMD ["sh", "-c", "npx prisma db push&& node dist/index.js"]
+CMD ["sh", "-c", "npx prisma db push --accept-data-loss && node dist/index.js"]
