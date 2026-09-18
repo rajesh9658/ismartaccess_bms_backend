@@ -392,7 +392,7 @@ export class DeviceController {
    */
   static getBatchLatestEventsDirect = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const BATCH_LIMIT = 20;
-    const { deviceIds, siteId } = req.body as { deviceIds: unknown; siteId?: unknown };
+    const { deviceIds } = req.body as { deviceIds: unknown };
 
     if (!Array.isArray(deviceIds) || deviceIds.length === 0) {
       throw new BadRequestError('deviceIds must be a non-empty array', 'INVALID_BODY');
@@ -405,10 +405,8 @@ export class DeviceController {
       throw new BadRequestError('All deviceIds must be non-empty strings (bmsDeviceId)', 'INVALID_DEVICE_ID_TYPE');
     }
 
-    const resolvedSiteId = siteId !== undefined ? Number(siteId) : undefined;
-
     const settled = await Promise.allSettled(
-      deviceIds.map((id: string) => deviceService.getLatestDeviceEvents(id, resolvedSiteId, req.user))
+      deviceIds.map((id: string) => deviceService.getLatestDeviceEvents(id, undefined, req.user))
     );
 
     const results: any[] = [];

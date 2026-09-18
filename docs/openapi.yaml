@@ -2546,10 +2546,6 @@ paths:
                   maxItems: 20
                   description: List of bmsDeviceId strings (max 20)
                   example: ["DEV001", "85865132-44f0-4a69-9d67-116a7b2482f6"]
-                siteId:
-                  type: integer
-                  description: Optional — restricts device lookup to a specific site
-                  example: 5
       responses:
         '200':
           description: Batch latest events response
