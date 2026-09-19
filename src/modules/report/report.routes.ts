@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { ReportController } from './report.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All report routes require authentication
+// All report routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // Report CRUD
 router.post('/', requirePermission('ADMIN'), catchAsync(ReportController.create));

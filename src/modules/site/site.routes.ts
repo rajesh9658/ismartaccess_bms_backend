@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { SiteController } from './site.controller';
 import { DeviceController } from '../device/device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();
@@ -60,21 +60,21 @@ router.get('/filter', catchAsync(SiteController.getFiltered));
  */
 router.get('/templates-and-features', catchAsync(SiteController.getTemplatesAndFeatures));
 
-router.get('/:siteId', catchAsync(SiteController.getOne));
-router.patch('/:siteId', requirePermission('ADMIN'), catchAsync(SiteController.update));
-router.delete('/:siteId', requirePermission('ADMIN'), catchAsync(SiteController.delete));
+router.get('/:siteId', requireSiteAccess(), catchAsync(SiteController.getOne));
+router.patch('/:siteId', requirePermission('ADMIN'), requireSiteAccess(), catchAsync(SiteController.update));
+router.delete('/:siteId', requirePermission('ADMIN'), requireSiteAccess(), catchAsync(SiteController.delete));
 
 /**
  * GET /api/v1/sites/:siteId/hierarchy
  * Get site hierarchy
  */
-router.get('/:siteId/hierarchy', catchAsync(SiteController.getHierarchy));
+router.get('/:siteId/hierarchy', requireSiteAccess(), catchAsync(SiteController.getHierarchy));
 
 /**
  * GET /api/v1/sites/:siteId/stats
  * Get site statistics
  */
-router.get('/:siteId/stats', catchAsync(SiteController.getStats));
+router.get('/:siteId/stats', requireSiteAccess(), catchAsync(SiteController.getStats));
 
 /**
  * GET /api/v1/sites/:siteId/recent_events
@@ -82,6 +82,6 @@ router.get('/:siteId/stats', catchAsync(SiteController.getStats));
  * Collects moduleIds from device settings and sochiotMeta,
  * then returns the latest events from MongoDB.
  */
-router.get('/:siteId/recent_events', catchAsync(DeviceController.getRecentEvents));
+router.get('/:siteId/recent_events', requireSiteAccess(), catchAsync(DeviceController.getRecentEvents));
 
 export default router;

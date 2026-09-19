@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { AqiDeviationController } from './aqi-deviation.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 
 const router = Router({ mergeParams: true });
 
-// Require authentication for all routes
+// Require authentication and site access verification for all routes
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // GET /api/v1/sites/:siteId/aqi-deviation-range
 router.get('/', AqiDeviationController.getRange);

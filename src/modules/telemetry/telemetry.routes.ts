@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { TelemetryController } from './telemetry.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All telemetry routes require authentication
+// All telemetry routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // Telemetry endpoints
 router.get('/devices/:deviceId/telemetry/snapshots', catchAsync(TelemetryController.getDeviceSnapshots));

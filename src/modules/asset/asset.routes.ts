@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { AssetController } from './asset.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All asset routes require authentication
+// All asset routes require authentication and site access verification (when site-scoped)
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 /**
  * POST /api/v1/assets

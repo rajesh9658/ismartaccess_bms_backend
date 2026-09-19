@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { WidgetController } from './widget.controller';
 import { authenticate } from '../../../common/middleware/authenticate';
-import { requirePermission } from '../../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../../common/middleware/requirePermission';
 import { catchAsync } from '../../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All widget routes require authentication
+// All widget routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 /**
  * POST /api/v1/sites/:siteId/devices/:deviceId/widgets

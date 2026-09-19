@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { RuleController } from './device_rule.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All rule routes require authentication
+// All rule routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 /**
  * POST /api/v1/sites/:siteId/devices/:deviceId/rules/:ruleId/sync

@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { DeviceController } from './device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All device routes require authentication
+// All device routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // ==================== Template-based Routes ====================
 // These must come before parameterized routes like /:deviceId
