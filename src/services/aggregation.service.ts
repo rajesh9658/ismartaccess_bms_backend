@@ -234,10 +234,10 @@ export class AggregationService {
         return;
       }
 
-      // 2. Group by deviceId and fieldKey
+      // 2. Group by deviceId and settingId (coalesced to fk:fieldKey for unbackfilled rows)
       const groups = new Map<string, typeof subRecords>();
       for (const record of subRecords) {
-        const key = `${record.deviceId}_${record.fieldKey}`;
+        const key = `${record.deviceId}_${record.settingId ? `id:${record.settingId}` : `fk:${record.fieldKey}`}`;
         if (!groups.has(key)) {
           groups.set(key, []);
         }
@@ -270,6 +270,7 @@ export class AggregationService {
           siteId: firstRecord.siteId,
           deviceId: firstRecord.deviceId,
           fieldKey: firstRecord.fieldKey,
+          settingId: firstRecord.settingId ?? null,
           interval: targetInterval,
           windowStart,
           windowEnd,

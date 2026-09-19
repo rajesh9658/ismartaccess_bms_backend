@@ -176,6 +176,7 @@ model DeviceSetting {
   commandAlias String?
 
   lastsyncedat DateTime?
+  isActive     Boolean   @default(true)
   isReadable   Boolean   @default(true)
   isDisplayed  Boolean   @default(true)
   graphable    Boolean   @default(true)
@@ -187,9 +188,13 @@ model DeviceSetting {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  telemetrySnapshots  TelemetrySnapshot[]
+  telemetryAggregates TelemetryAggregate[]
+
   @@unique([deviceId, sochiotFieldName])
   @@index([deviceId])
   @@index([deviceId, isCommand])
+  @@index([deviceId, isActive])
   @@map("device_settings")
 }
 

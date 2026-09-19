@@ -14,6 +14,7 @@ export class TelemetryAggregateRepository {
     siteId: number;
     deviceId: number;
     fieldKey: string;
+    settingId?: number | null;
     interval: SnapshotInterval;
     windowStart: Date;
     windowEnd: Date;
@@ -38,6 +39,7 @@ export class TelemetryAggregateRepository {
         },
       },
       update: {
+        settingId: data.settingId,
         avgValue: data.avgValue,
         minValue: data.minValue,
         maxValue: data.maxValue,
@@ -52,6 +54,7 @@ export class TelemetryAggregateRepository {
         siteId: data.siteId,
         deviceId: data.deviceId,
         fieldKey: data.fieldKey,
+        settingId: data.settingId,
         interval: data.interval,
         windowStart: istStart,
         windowEnd: istEnd,
@@ -73,6 +76,7 @@ export class TelemetryAggregateRepository {
     siteId: number;
     deviceId: number;
     fieldKey: string;
+    settingId?: number | null;
     interval: SnapshotInterval;
     windowStart: Date;
     windowEnd: Date;

@@ -951,6 +951,7 @@ export class DeviceService {
         const rawSettings = data.template_settings || data.settings;
         if (rawSettings && Array.isArray(rawSettings)) {
             const settingsToUpdate: DeviceSettingInput[] = rawSettings.map(setting => ({
+                id: setting.id,
                 fieldId: setting.fieldId || null,
                 moduleId: setting.moduleId,
                 sochiotFieldName: setting.sochiotFieldName,
@@ -1085,9 +1086,10 @@ export class DeviceService {
                 for (const module of (configData.modules || [])) {
                     // Process eventFieldVOs (telemetry fields)
                     for (const eventField of (module.eventFieldVOS || [])) {
-                        // Check if this field already exists in settings
+                        // Check if this field already exists in settings - prefer stable hardware key (moduleId, eventField.id), fallback to fieldName
                         const existingSetting = device.settings?.find(
-                            s => s.sochiotFieldName === eventField.fieldName
+                            s => (eventField.id && s.sochiotFieldId === eventField.id && s.moduleId === module.id) ||
+                                 s.sochiotFieldName === eventField.fieldName
                         );
 
                         settingsToUpsert.push({
@@ -1121,7 +1123,8 @@ export class DeviceService {
                     // Process settingFieldVOList (configurable/setting fields)
                     for (const settingField of (module.settingFieldVOList || [])) {
                         const existingSetting = device.settings?.find(
-                            s => s.sochiotFieldName === settingField.fieldName
+                            s => (settingField.id && s.sochiotFieldId === settingField.id && s.moduleId === module.id) ||
+                                 s.sochiotFieldName === settingField.fieldName
                         );
 
                         settingsToUpsert.push({

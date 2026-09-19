@@ -4,6 +4,8 @@ model TelemetrySnapshot {
   sochiotDeviceId  Int
   deviceId         String
   fieldKey         String
+  settingId        Int?
+  setting          DeviceSetting?   @relation(fields: [settingId], references: [id], onDelete: SetNull)
   interval         SnapshotInterval
   windowStart      DateTime
   windowEnd        DateTime
@@ -28,6 +30,7 @@ model TelemetrySnapshot {
   @@index([sochiotDeviceId, interval, windowStart])
   @@index([deviceId, interval, windowStart])
   @@index([deviceId, fieldKey, interval, windowStart])
+  @@index([settingId, interval, windowStart])
   @@map("telemetry_snapshots")
 }
 
@@ -37,7 +40,9 @@ model TelemetryAggregate {
   siteId   Int
   deviceId Int
 
-  fieldKey String
+  fieldKey  String
+  settingId Int?
+  setting   DeviceSetting? @relation(fields: [settingId], references: [id], onDelete: SetNull)
 
   interval SnapshotInterval
 
@@ -60,6 +65,7 @@ model TelemetryAggregate {
   @@unique([deviceId, fieldKey, interval, windowStart])
   @@index([deviceId])
   @@index([windowStart])
+  @@index([settingId, interval, windowStart])
   @@map("telemetry_aggregates")
 }
 

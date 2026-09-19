@@ -398,6 +398,7 @@ async function rollupDeviceField(
         },
       },
       update: {
+        settingId: setting?.id ?? null,
         avgValue: avg,
         minValue: min,
         maxValue: max,
@@ -418,6 +419,7 @@ async function rollupDeviceField(
         sochiotDeviceId,
         deviceId: String(deviceId),
         fieldKey,
+        settingId: setting?.id ?? null,
         interval,
         windowStart,
         windowEnd,

@@ -8,17 +8,21 @@ import { SnapshotInterval } from '../../generated/prisma/client';
 export class TelemetryRepository {
   async getSnapshots(
     deviceId: number,
-    fieldKey: string,
-    interval: SnapshotInterval,
-    from: Date,
-    to: Date
+    fieldKey?: string,
+    interval: SnapshotInterval = SnapshotInterval.HOURLY,
+    from?: Date,
+    to?: Date,
+    settingId?: number
   ) {
     const snapshots = await prisma.telemetrySnapshot.findMany({
       where: {
         deviceId: String(deviceId),
-        fieldKey,
         interval,
-        windowStart: { gte: from, lte: to },
+        ...(from && to ? { windowStart: { gte: from, lte: to } } : {}),
+        OR: [
+          ...(settingId ? [{ settingId }] : []),
+          ...(fieldKey ? [{ fieldKey }] : []),
+        ],
       },
       orderBy: { windowStart: 'asc' },
     });

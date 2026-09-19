@@ -32,26 +32,47 @@ export class TelemetryService {
   async getDeviceSnapshots(
     siteId: number,
     deviceId: number,
-    fieldKey: string,
+    fieldKey: string | undefined,
     interval: SnapshotInterval,
     from: Date,
-    to: Date
+    to: Date,
+    settingId?: number
   ) {
     const device = await deviceService.findById(siteId, deviceId);
     
-    // Find the field definition from device settings instead of profile fieldMappings
-    const fieldDef = device.settings?.find((s: any) => s.sochiotFieldName === fieldKey);
+    // Find the field definition from device settings
+    // If settingId is provided, prefer matching by id; else by sochiotFieldName
+    const fieldDef = device.settings?.find((s: any) => 
+      (settingId !== undefined && s.id === settingId) ||
+      (fieldKey !== undefined && s.sochiotFieldName === fieldKey)
+    );
     
     if (!fieldDef) {
-      throw new NotFoundError(`Field key "${fieldKey}" not found for device`, 'FIELD_NOT_FOUND');
+      throw new NotFoundError(
+        settingId !== undefined
+          ? `Setting id "${settingId}" not found for device`
+          : `Field key "${fieldKey}" not found for device`,
+        'FIELD_NOT_FOUND'
+      );
     }
+
+    const resolvedSettingId = fieldDef.id;
+    const resolvedFieldKey = fieldDef.sochiotFieldName;
     
-    const snapshots = await this.repository.getSnapshots(deviceId, fieldKey, interval, from, to);
+    const snapshots = await this.repository.getSnapshots(
+      deviceId,
+      resolvedFieldKey,
+      interval,
+      from,
+      to,
+      resolvedSettingId
+    );
     
     return {
       deviceId: device.id,
       deviceName: device.name,
-      fieldKey,
+      settingId: resolvedSettingId,
+      fieldKey: resolvedFieldKey,
       displayName: fieldDef.displayName,
       unit: fieldDef.unit,
       interval,
@@ -61,6 +82,7 @@ export class TelemetryService {
         firstValue: number | null; lastValue: number | null; sumValue: number | null;
         delta: number | null;
         readingCount: number; alarmState: string; alarmCount: number;
+        settingId?: number | null; fieldKey?: string;
       }) => ({
         windowStart: s.windowStart,
         windowEnd: s.windowEnd,
@@ -74,6 +96,8 @@ export class TelemetryService {
         readingCount: s.readingCount,
         alarmState: s.alarmState,
         alarmCount: s.alarmCount,
+        settingId: s.settingId ?? resolvedSettingId,
+        fieldKey: s.fieldKey ?? resolvedFieldKey,
       })),
     };
   }

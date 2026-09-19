@@ -229,9 +229,12 @@ export class DeviceRepository {
     }
   }
 
-  async getSettings(deviceId: number) {
+  async getSettings(deviceId: number, includeInactive = false) {
     return prisma.deviceSetting.findMany({
-      where: { deviceId },
+      where: {
+        deviceId,
+        ...(includeInactive ? {} : { isActive: true }),
+      },
       orderBy: { displayOrder: 'asc' },
     });
   }
@@ -244,68 +247,75 @@ export class DeviceRepository {
       });
     }
 
-    // Delete settings not in the update list
+    // Soft-delete settings omitted from the update list (preserves setting identity and snapshot links)
+    const incomingIds = new Set(settings.filter(s => s.id !== undefined && s.id !== null).map(s => s.id!));
     const incomingFieldNames = new Set(settings.map(s => s.sochiotFieldName));
 
-    await prisma.deviceSetting.deleteMany({
+    await prisma.deviceSetting.updateMany({
       where: {
         deviceId,
-        sochiotFieldName: { notIn: Array.from(incomingFieldNames) },
+        ...(incomingIds.size > 0
+          ? {
+              id: { notIn: Array.from(incomingIds) },
+              sochiotFieldName: { notIn: Array.from(incomingFieldNames) },
+            }
+          : {
+              sochiotFieldName: { notIn: Array.from(incomingFieldNames) },
+            }),
+      },
+      data: {
+        isActive: false,
+        isDisplayed: false,
+        graphable: false,
       },
     });
 
-    // Upsert each setting
+    // Upsert each setting (ensuring isActive is true)
     for (const setting of settings) {
-      await prisma.deviceSetting.upsert({
-        where: {
-          deviceId_sochiotFieldName: {
-            deviceId,
-            sochiotFieldName: setting.sochiotFieldName,
+      const dataPayload = {
+        sochiotFieldId: setting.fieldId || null,
+        moduleId: setting.moduleId,
+        sochiotFieldName: setting.sochiotFieldName,
+        displayName: setting.displayName,
+        dataType: setting.dataType,
+        unit: setting.unit || null,
+        enumValues: setting.enumValues || [],
+        warningHigh: setting.warningHigh !== undefined ? setting.warningHigh : null,
+        criticalHigh: setting.criticalHigh !== undefined ? setting.criticalHigh : null,
+        warningLow: setting.warningLow !== undefined ? setting.warningLow : null,
+        criticalLow: setting.criticalLow !== undefined ? setting.criticalLow : null,
+        isCommand: setting.isCommand !== undefined ? setting.isCommand : false,
+        commandAlias: setting.commandAlias || null,
+        isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
+        isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
+        graphable: setting.graphable !== undefined ? setting.graphable : true,
+        isActive: true,
+        displayOrder: setting.displayOrder || 0,
+        moduleName: setting.moduleName || null,
+        meta: (setting.meta as any) || undefined,
+      };
+
+      if (setting.id) {
+        // Direct update by primary key ID (preserves identity and historical links)
+        await prisma.deviceSetting.update({
+          where: { id: setting.id },
+          data: dataPayload,
+        });
+      } else {
+        await prisma.deviceSetting.upsert({
+          where: {
+            deviceId_sochiotFieldName: {
+              deviceId,
+              sochiotFieldName: setting.sochiotFieldName,
+            },
           },
-        },
-        update: {
-          sochiotFieldId: setting.fieldId || null,
-          moduleId: setting.moduleId,
-          displayName: setting.displayName,
-          dataType: setting.dataType,
-          unit: setting.unit || null,
-          enumValues: setting.enumValues || [],
-          warningHigh: setting.warningHigh !== undefined ? setting.warningHigh : null,
-          criticalHigh: setting.criticalHigh !== undefined ? setting.criticalHigh : null,
-          warningLow: setting.warningLow !== undefined ? setting.warningLow : null,
-          criticalLow: setting.criticalLow !== undefined ? setting.criticalLow : null,
-          isCommand: setting.isCommand !== undefined ? setting.isCommand : false,
-          commandAlias: setting.commandAlias || null,
-          isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
-          isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
-          graphable: setting.graphable !== undefined ? setting.graphable : true,
-          displayOrder: setting.displayOrder || 0,
-          moduleName: setting.moduleName || null,
-          meta: (setting.meta as any) || undefined,
-        },
-        create: {
-          deviceId,
-          sochiotFieldId: setting.fieldId || null,
-          moduleId: setting.moduleId,
-          sochiotFieldName: setting.sochiotFieldName,
-          displayName: setting.displayName,
-          dataType: setting.dataType,
-          unit: setting.unit || null,
-          enumValues: setting.enumValues || [],
-          warningHigh: setting.warningHigh !== undefined ? setting.warningHigh : null,
-          criticalHigh: setting.criticalHigh !== undefined ? setting.criticalHigh : null,
-          warningLow: setting.warningLow !== undefined ? setting.warningLow : null,
-          criticalLow: setting.criticalLow !== undefined ? setting.criticalLow : null,
-          isCommand: setting.isCommand !== undefined ? setting.isCommand : false,
-          commandAlias: setting.commandAlias || null,
-          isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
-          isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
-          graphable: setting.graphable !== undefined ? setting.graphable : true,
-          displayOrder: setting.displayOrder || 0,
-          moduleName: setting.moduleName || null,
-          meta: (setting.meta as any) || undefined,
-        },
-      });
+          update: dataPayload,
+          create: {
+            deviceId,
+            ...dataPayload,
+          },
+        });
+      }
     }
 
     return this.getSettings(deviceId);
