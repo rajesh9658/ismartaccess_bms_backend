@@ -1,17 +1,25 @@
--- CreateEnum
-CREATE TYPE "SiteTemplate" AS ENUM ('Smart-DG', 'EnergyMeter', 'AirCompressor', 'SolarSystem', 'Pumps', 'Chillers', 'AHUs', 'Cooling-Towers', 'Boilers', 'HVAC-System');
+-- CreateEnum: SiteTemplate (idempotent)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'SiteTemplate') THEN
+    CREATE TYPE "SiteTemplate" AS ENUM ('Smart-DG', 'EnergyMeter', 'AirCompressor', 'SolarSystem', 'Pumps', 'Chillers', 'AHUs', 'Cooling-Towers', 'Boilers', 'HVAC-System');
+  END IF;
+END $$;
 
--- CreateEnum
-CREATE TYPE "SiteFeature" AS ENUM ('Dashboard', 'Water-Management', 'Motors', 'DG-Set', 'Alarm-System', 'LT-Panel', 'Transformer', 'Fire', 'Ticketing', 'Service-History', 'Maintenance', 'Energy-Metering', 'Daily-DPR', 'VRV', 'AQI-Sensor', 'HVAC', 'AC');
+-- CreateEnum: SiteFeature (idempotent)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'SiteFeature') THEN
+    CREATE TYPE "SiteFeature" AS ENUM ('Dashboard', 'Water-Management', 'Motors', 'DG-Set', 'Alarm-System', 'LT-Panel', 'Transformer', 'Fire', 'Ticketing', 'Service-History', 'Maintenance', 'Energy-Metering', 'Daily-DPR', 'VRV', 'AQI-Sensor', 'HVAC', 'AC');
+  END IF;
+END $$;
 
--- AlterEnum
-ALTER TYPE "DeviceCategory" ADD VALUE 'MAIN_ENERGY_METER';
-ALTER TYPE "DeviceCategory" ADD VALUE 'SUB_ENERGY_METER';
+-- AlterEnum: DeviceCategory (idempotent)
+ALTER TYPE "DeviceCategory" ADD VALUE IF NOT EXISTS 'MAIN_ENERGY_METER';
+ALTER TYPE "DeviceCategory" ADD VALUE IF NOT EXISTS 'SUB_ENERGY_METER';
 
--- AlterEnum
-ALTER TYPE "AssetType" ADD VALUE 'AREA';
-ALTER TYPE "AssetType" ADD VALUE 'CUBICLE';
-ALTER TYPE "AssetType" ADD VALUE 'EQUIPMENT';
+-- AlterEnum: AssetType (idempotent)
+ALTER TYPE "AssetType" ADD VALUE IF NOT EXISTS 'AREA';
+ALTER TYPE "AssetType" ADD VALUE IF NOT EXISTS 'CUBICLE';
+ALTER TYPE "AssetType" ADD VALUE IF NOT EXISTS 'EQUIPMENT';
 
 -- DropForeignKey
 ALTER TABLE "assets" DROP CONSTRAINT IF EXISTS "assets_parentAssetId_fkey";
