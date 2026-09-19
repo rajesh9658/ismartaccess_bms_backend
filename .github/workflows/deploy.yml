@@ -79,6 +79,13 @@ jobs:
             # Pull the latest image
             docker pull $ECR_REGISTRY/$ECR_REPOSITORY:latest
 
+            # Run pending database migrations before stopping the running container
+            docker run --rm \
+              --env-file /home/${{ secrets.EC2_USERNAME }}/bms-backend/.env \
+              --network host \
+              $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+              npx prisma migrate deploy
+
             # Stop & remove old container (ignore errors if not running)
             docker stop $CONTAINER_NAME 2>/dev/null || true
             docker rm   $CONTAINER_NAME 2>/dev/null || true

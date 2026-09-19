@@ -26,3 +26,8 @@ scratch
 
 change.md
 graphify-out
+
+# Sensitive text and credential notes
+details.text
+*.text
+docs/audit/BACKEND_AUDIT_REPORT.md
