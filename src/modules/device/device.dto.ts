@@ -119,7 +119,7 @@ export const deviceTemplateSchema = z.object({
   templateName: z.string().optional().nullable(),
   displayOrder: z.number().int().default(0),
   isActive: z.boolean().default(true),
-  installedAt: z.string().datetime().optional().nullable(),
+  installedAt: z.string().datetime({ offset: true }).optional().nullable(),
   
   // Settings
   template_settings: z.array(deviceSettingSchema),
@@ -158,14 +158,18 @@ export const createDeviceSchema = z.object({
   templateName: z.string().optional().nullable(),
   displayOrder: z.number().int().default(0),
   isActive: z.boolean().default(true),
-  installedAt: z.string().datetime().optional().nullable(),
+  installedAt: z.string().datetime({ offset: true }).optional().nullable(),
   settings: z.array(deviceSettingSchema).optional(),
   template_settings: z.array(deviceSettingSchema).optional(),
   moduleIds: z.array(z.number().int()).optional()
 });
 
 // Update Device request schema
-export const updateDeviceSchema = createDeviceSchema.partial();
+export const updateDeviceSchema = createDeviceSchema.partial().extend({
+  template_settings: z.array(deviceSettingSchema).optional(),
+  default_values: deviceDefaultValuesSchema.optional(),
+  rules: z.array(z.unknown()).optional(),
+});
 
 // Update thresholds request schema
 export const updateThresholdsSchema = z.object({
@@ -218,8 +222,8 @@ export const superAdminDeviceQuerySchema = z.object({
 
 // Audit log query params
 export const auditLogQuerySchema = z.object({
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
   source: z.enum(['USER', 'RULE_ENGINE', 'SCHEDULE', 'SYSTEM']).optional(),
   page: z.string().optional(),
   pageSize: z.string().optional(),

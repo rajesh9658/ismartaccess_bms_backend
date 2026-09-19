@@ -6,6 +6,7 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
+import { apiRequest } from '../../common/utils/api-client';
 
 const siteService = new SiteService();
 
@@ -28,8 +29,19 @@ export class SiteController {
    * Get all sites accessible to the logged-in user
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    // Call getAccessibleSites using req.user (authenticated & cached by middleware)
-    const sites = await siteService.getAccessibleSites(null, req.user);
+    const token = req.token;
+    let meResponse: any = null;
+
+    if (token) {
+      try {
+        meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
+      } catch (error) {
+        // Fallback if /me call fails
+      }
+    }
+
+    // Call getAccessibleSites using meResponse and req.user (authenticated & cached by middleware)
+    let sites = await siteService.getAccessibleSites(meResponse, req.user);
 
     const isSuperAdmin =
       req.user?.isRootUser ||
@@ -37,9 +49,18 @@ export class SiteController {
       req.user?.roles?.includes('SUPER_ADMIN') ||
       (req.user as any)?.role === 'SUPER_ADMIN';
 
+    // Only fallback to all sites if the user is a superadmin and no specific site list was retrieved
+    if (sites.length === 0 && isSuperAdmin) {
+      const { page, pageSize } = parsePagination(req.query);
+      const { isActive } = req.query;
+      const isActiveBool = isActive === 'true' ? true : isActive === 'false' ? false : undefined;
+      const { data } = await siteService.findAll(page, pageSize, isActiveBool ? { isActive: isActiveBool } : undefined);
+      sites = data;
+    }
+
     // If non-superadmin user and all accessible sites are inactive
     let message: string | undefined;
-    if (!isSuperAdmin && sites.length > 0 && sites.every((s: any) => s.isActive === false)) {
+    if (!isSuperAdmin && sites.length > 0 && sites.every((s: any) => s.isActive === false || s.status === 'INACTIVE')) {
       message = 'Site is inactive';
     }
 

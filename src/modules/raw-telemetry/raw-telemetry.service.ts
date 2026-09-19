@@ -5,6 +5,7 @@ import { SiteService } from '../site/site.service';
 import { DeviceService } from '../device/device.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { ResyncTelemetryInput, ResyncDeviceTelemetryInput } from './raw-telemetry.dto';
+import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
 
 const siteService = new SiteService();
@@ -77,9 +78,9 @@ export class RawTelemetryService {
         console.log(`[Resync Device Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
         const events = await DeviceEventModel.find({
           module_id: dm.moduleId,
-          createdAt: { $gte: start, $lte: end },
+          generated_at: { $gte: start.getTime(), $lte: end.getTime() },
         } as any)
-          .sort({ createdAt: 1 })
+          .sort({ generated_at: 1 })
           .lean();
 
         console.log(`[Resync Device Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
@@ -220,9 +221,9 @@ export class RawTelemetryService {
         console.log(`[Resync Site Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
         const events = await DeviceEventModel.find({
           module_id: dm.moduleId,
-          createdAt: { $gte: start, $lte: end },
+          generated_at: { $gte: start.getTime(), $lte: end.getTime() },
         } as any)
-          .sort({ createdAt: 1 })
+          .sort({ generated_at: 1 })
           .lean();
 
         console.log(`[Resync Site Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
@@ -325,13 +326,14 @@ export class RawTelemetryService {
     await siteService.findById(siteId);
 
     const now = new Date();
-    const fromDate = from ? new Date(from) : new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
-    const toDate = to ? new Date(to) : now;
+    const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
+    const requestedTo = to ? new Date(to) : now;
+    const toDate = new Date(Math.min(requestedTo.getTime(), now.getTime()));
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysDiff > 15) {
+    if (daysDiff > env.MAX_BACKFILL_DAYS) {
       throw new BadRequestError(
-        'Date range cannot exceed 15 days',
+        `Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`,
         'RESYNC_DATE_RANGE_EXCEEDED'
       );
     }
@@ -428,13 +430,14 @@ export class RawTelemetryService {
     await deviceService.findById(siteId, deviceId);
 
     const now = new Date();
-    const fromDate = from ? new Date(from) : new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
-    const toDate = to ? new Date(to) : now;
+    const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
+    const requestedTo = to ? new Date(to) : now;
+    const toDate = new Date(Math.min(requestedTo.getTime(), now.getTime()));
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysDiff > 15) {
+    if (daysDiff > env.MAX_BACKFILL_DAYS) {
       throw new BadRequestError(
-        'Date range cannot exceed 15 days',
+        `Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`,
         'RESYNC_DATE_RANGE_EXCEEDED'
       );
     }

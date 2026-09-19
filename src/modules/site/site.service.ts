@@ -219,21 +219,26 @@ export class SiteService {
       
       if (Array.isArray(node.locations)) {
         node.locations.forEach((loc: any) => {
-          locations.push({
-            locationId: loc.id,
-            name: loc.name,
-            organizationId: meResponse?.organizationId,
-            organizationType: meResponse?.organizationType,
-            address: loc.address,
-            city: loc.city,
-            state: loc.state
-          });
+          if (loc && loc.id !== undefined) {
+            locations.push({
+              locationId: loc.id,
+              name: loc.name,
+              organizationId: meResponse?.organizationId || node.organizationId,
+              organizationType: meResponse?.organizationType,
+              address: loc.address,
+              city: loc.city,
+              state: loc.state
+            });
+          }
         });
       }
     }
 
     if (meResponse?.userZoneLocationVO) {
       traverse(meResponse.userZoneLocationVO);
+    }
+    if (meResponse?.zoneList) {
+      traverse({ zoneList: meResponse.zoneList });
     }
     return locations;
   }

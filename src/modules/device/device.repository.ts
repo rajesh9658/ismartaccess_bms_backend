@@ -138,6 +138,8 @@ export class DeviceRepository {
   async update(siteId: number | undefined | null, deviceId: number, data: UpdateDeviceInput) {
     const { settings, template_settings, moduleIds, siteId: _bodySiteId, ...deviceFields } = data as any;
     const updateData: any = { ...deviceFields };
+    delete updateData.default_values;
+    delete updateData.rules;
     if (updateData.installedAt !== undefined) {
       updateData.installedAt = updateData.installedAt ? new Date(updateData.installedAt) : null;
     }

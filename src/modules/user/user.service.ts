@@ -157,7 +157,6 @@ export class UserService {
       siteId ? siteService.findById(siteId) : Promise.resolve(null),
       this.repository.findByEmail(data.email),
     ]);
-
     if (existing) {
       throw new ConflictError(
         `User with email ${data.email} already exists`,
@@ -306,7 +305,6 @@ export class UserService {
     }
   ) {
     const skip = (page - 1) * pageSize;
-
     // If siteId is provided, filter by scope
     let result;
     if (siteId !== undefined) {
@@ -341,16 +339,7 @@ export class UserService {
 
     // Check access permissions
     if (executor) {
-      const isSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
-      if (!isSuperAdmin && executorSiteId !== undefined) {
-        const userSiteId = user.scopeId ? Number(user.scopeId) : undefined;
-        if (userSiteId !== undefined && userSiteId !== executorSiteId) {
-          throw new ForbiddenError(
-            'Access denied: You can only view users within your own site',
-            'ACCESS_DENIED'
-          );
-        }
-      }
+      this.checkUserManagementAccess(executor, executorSiteId, user, 'view');
     }
 
     return sanitizeUser(user);
@@ -412,18 +401,18 @@ export class UserService {
     }
 
     // Update in Sochiot if roleId or status changed
-    const sochiotUserId = targetUser.sochiotUserId || Number(targetUser.id);
-    if (sochiotUserId && (data.roleId !== undefined || data.status !== undefined)) {
+    const sochiotUserId = targetUser.sochiotUserId || (typeof targetUser.id === 'number' ? targetUser.id : undefined);
+    if (sochiotUserId && (data.roleId !== undefined || data.status !== undefined || (data as any).enabled !== undefined || data.name || data.email)) {
       try {
         const sochiotUser = await getUserFromSochiot(sochiotUserId, token);
-        const roleType = (targetUser as any).userType || 'SYSTEM';
+        const roleType = (data as any).user_type || (targetUser as any).userType || 'SYSTEM';
 
         const updatePayload: any = {
           name: data.name || targetUser.name,
           email: data.email || targetUser.email,
           organizationId: sochiotUser?.organizationId,
           user_type: roleType,
-          enabled: data.status !== undefined ? data.status === UserStatus.ACTIVE : targetUser.status === UserStatus.ACTIVE,
+          enabled: data.status !== undefined ? data.status === UserStatus.ACTIVE : ((data as any).enabled !== undefined ? Boolean((data as any).enabled) : targetUser.status === UserStatus.ACTIVE),
           version: sochiotUser?.version,
         };
 
@@ -558,7 +547,7 @@ export class UserService {
     }
 
     // Delete from Sochiot
-    const sochiotUserId = targetUser.sochiotUserId || Number(targetUser.id);
+    const sochiotUserId = targetUser.sochiotUserId || (typeof targetUser.id === 'number' ? targetUser.id : undefined);
     if (sochiotUserId) {
       try {
         const roleType = (targetUser as any).userType || 'SYSTEM';
@@ -597,7 +586,7 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
-    const sochiotUserId = bmsUser.sochiotUserId || Number(bmsUser.id);
+    const sochiotUserId = bmsUser.sochiotUserId || (typeof bmsUser.id === 'number' ? bmsUser.id : undefined);
     if (!sochiotUserId) {
       throw new BadRequestError('User does not have a Sochiot user ID', 'SOCHIOT_USER_ID_MISSING');
     }
@@ -669,7 +658,7 @@ export class UserService {
     if (isSuperAdmin) return;
 
     // Non-superadmins must be in the same site
-    const targetSiteId = targetUser.scopeId ? Number(targetUser.scopeId) : undefined;
+    const targetSiteId = targetUser.scopeId ? Number(targetUser.scopeId) : (targetUser as any).siteId;
     if (executorSiteId !== undefined && targetSiteId !== undefined && executorSiteId !== targetSiteId) {
       throw new ForbiddenError(
         `Access denied: You can only manage users within your own site`,
@@ -687,14 +676,13 @@ export class UserService {
     }
 
     // Cannot manage self
-    if (String(executor.id) === String(targetUser.id) || Number(executor.id) === targetUser.sochiotUserId) {
+    if (String(executor.id) === String(targetUser.id) || (targetUser.sochiotUserId && Number(executor.id) === targetUser.sochiotUserId)) {
       throw new BadRequestError(
         `Access denied: You cannot ${operation} your own user account`,
         'SELF_MANAGEMENT_DENIED'
       );
     }
   }
-
   /**
    * Validate scope exists
    */

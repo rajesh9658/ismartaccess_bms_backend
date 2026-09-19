@@ -140,6 +140,19 @@ export class SiteRepository {
     return { data, total };
   }
 
+
+  /**
+   * Get sites by Sochiot organization ID
+   */
+  async findByOrganizationId(organizationId: number) {
+    return prisma.site.findMany({
+      where: {
+        organizationId,
+        isActive: true,
+      },
+    });
+  }
+
   /**
    * Find site by ID with full details
    */

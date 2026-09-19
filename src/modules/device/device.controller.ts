@@ -141,18 +141,17 @@ export class DeviceController {
    * Update device
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const rawDeviceId = req.params.id || req.params.deviceId;
+    const rawDeviceId = String(req.params.id || req.params.deviceId || '').replace(/^:/, '');
     const deviceId = Number(rawDeviceId);
     if (!deviceId || isNaN(deviceId) || deviceId <= 0) {
       throw new BadRequestError('A valid numeric device ID is required', 'INVALID_DEVICE_ID');
     }
 
     const rawSiteId = req.params.siteId || req.query.siteId || req.query.siteid || req.body.siteId || req.body.siteid;
-    const siteId = rawSiteId ? Number(rawSiteId) : undefined;
+    const siteId = rawSiteId !== undefined ? Number(String(rawSiteId).replace(/^:/, '')) : undefined;
     if (rawSiteId !== undefined && (isNaN(siteId!) || siteId! <= 0)) {
       throw new BadRequestError('Invalid siteId parameter', 'INVALID_SITE_ID');
     }
-
     const validated = updateDeviceSchema.parse(req.body);
     const device = await deviceService.update(
       siteId, 

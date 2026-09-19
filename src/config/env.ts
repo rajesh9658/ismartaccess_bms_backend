@@ -68,6 +68,11 @@ const envSchema = z.object({
   SOCHIOT_EMAIL: z.string().optional(),
   PASSWORD: z.string().optional(),
   SOCHIOT_PASSWORD: z.string().optional(),
+
+  // Auto-resync & backfill limits
+  AUTO_RESYNC_WINDOW_DAYS: z.string().default('15').transform(Number),
+  MAX_BACKFILL_DAYS: z.string().default('365').transform(Number),
+  BACKFILL_BATCH_DAYS: z.string().default('1').transform(Number),
 }).refine(
   (data) => Boolean(data.SOCHIOT_EMAIL || data.USER_NAME),
   { message: 'Either SOCHIOT_EMAIL or USER_NAME is required for Sochiot auth', path: ['SOCHIOT_EMAIL'] }

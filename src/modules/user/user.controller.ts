@@ -10,6 +10,7 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
+import { UserStatus } from '../../generated/prisma/client';
 
 const userService = new UserService();
 
@@ -69,6 +70,11 @@ export class UserController {
       }
     }
 
+    if (!siteId) {
+      res.status(400).json({ error: 'Provide siteId in request body' });
+      return;
+    }
+
     const user = await userService.createUser(
       siteId,
       validated,
@@ -85,7 +91,7 @@ export class UserController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
-    const { search, role, status, scopeType, scopeId, siteId: querySiteId } = userQuerySchema.parse(req.query);
+    const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled } = userQuerySchema.parse(req.query);
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
@@ -97,7 +103,7 @@ export class UserController {
       {
         search,
         role,
-        status,
+        status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
         scopeType,
         scopeId,
       }
@@ -105,16 +111,6 @@ export class UserController {
 
     const meta = buildMeta(total, page, pageSize);
     sendSuccess(res, data, meta);
-  });
-
-  /**
-   * GET /api/v1/users/:userId
-   * Get user by ID
-   */
-  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
-    const user = await userService.getUserById(userId, req.user, req.siteId);
-    sendSuccess(res, user);
   });
 
   /**
@@ -138,7 +134,7 @@ export class UserController {
     } else if (req.siteId) {
       try {
         const localUser = await userService.getUserById(userId, req.user, req.siteId);
-        featurePermissions = ((localUser as any)?.features || {}) as Record<string, boolean>;
+        featurePermissions = ((localUser as any)?.features || (localUser as any)?.featurePermissions || {}) as Record<string, boolean>;
       } catch (error) {
         // Not locally found
       }
@@ -158,6 +154,16 @@ export class UserController {
     };
 
     sendSuccess(res, responseUser);
+  });
+
+  /**
+   * GET /api/v1/users/:userId
+   * Get user by ID
+   */
+  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+    const user = await userService.getUserById(userId, req.user, req.siteId);
+    sendSuccess(res, user);
   });
 
   /**
@@ -270,5 +276,40 @@ export class UserController {
     );
 
     sendSuccess(res, { message: 'User account unlocked successfully', user });
+  });
+
+  /**
+   * GET /api/v1/users/site/:siteId
+   * Get all BMS users for a site
+   */
+  static getAllUsersOfSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    
+    // Authorization check
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    if (!isSuperAdmin && req.siteId !== siteId) {
+      res.status(403).json({ 
+        success: false, 
+        error: { message: 'Access denied: You can only view users for your own site', code: 'ACCESS_DENIED' } 
+      });
+      return;
+    }
+
+    const { page, pageSize } = parsePagination(req.query);
+    const { search, role, status, enabled } = userQuerySchema.parse(req.query);
+    
+    const { data, total } = await userService.getUsers(
+      siteId,
+      page,
+      pageSize,
+      {
+        search,
+        role,
+        status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
+      }
+    );
+
+    const meta = buildMeta(total, page, pageSize);
+    sendSuccess(res, data, meta);
   });
 }

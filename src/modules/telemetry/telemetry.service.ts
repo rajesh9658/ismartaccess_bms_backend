@@ -5,7 +5,8 @@ import { AreaService } from '../area/area.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
 import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../scheduler/telemetryRollup';
-// import { AggregationService } from '../../services/aggregation.service';
+import { env } from '../../config/env';
+import { prisma } from '../../config/prisma';
 import { ResyncTelemetryInput } from './telemetry.dto';
 import logger from '../../common/utils/logger';
 
@@ -243,14 +244,14 @@ export class TelemetryService {
     }
 
     const now = new Date();
-    const fromDate = from ? new Date(from) : new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
+    const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
     // Align fromDate down to nearest 15 minutes boundary in IST
     {
       const fromIST = new Date(fromDate.getTime() + IST_OFFSET_MS);
       fromIST.setUTCMinutes(Math.floor(fromIST.getUTCMinutes() / 15) * 15, 0, 0);
       fromDate.setTime(fromIST.getTime() - IST_OFFSET_MS);
     }
-    
+
     const requestedToDate = to ? new Date(to) : now;
     // Never create aggregation windows beyond the current time, even when a
     // future `to` value is supplied by the caller.
@@ -264,9 +265,9 @@ export class TelemetryService {
     }
 
     const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysDiff > 15) {
+    if (daysDiff > env.MAX_BACKFILL_DAYS) {
       throw new BadRequestError(
-        'Date range cannot exceed 15 days',
+        `Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`,
         'RESYNC_DATE_RANGE_EXCEEDED'
       );
     }
@@ -282,6 +283,13 @@ export class TelemetryService {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
       daysDiff: Math.round(daysDiff * 10) / 10,
+    });
+
+    // Clean up any premature/future snapshots where windowEnd is beyond now
+    await prisma.telemetrySnapshot.deleteMany({
+      where: {
+        windowEnd: { gt: now },
+      },
     });
 
     // Pre-fetch device-field pairs once
@@ -315,11 +323,6 @@ export class TelemetryService {
         );
         succeeded += rollupResult.succeeded;
         failed += rollupResult.failed;
-        
-        // Paused for now since telemetry aggregate is not used
-        // const aggResult = await this.aggregationService.aggregate15MinWindow(intervalStart, intervalEnd, targetDeviceId);
-        // succeeded += aggResult.succeeded;
-        // failed += aggResult.failed;
       } catch (err) {
         logger.error(`Error during telemetry resync interval batch ${i}`, err);
         failed++;
@@ -329,7 +332,7 @@ export class TelemetryService {
     }
 
     try {
-      // Align hourly windows to IST boundaries
+      // Align hourly windows to IST boundaries - ONLY completed 1-hour windows
       let hourlyStart = new Date(fromDate);
       {
         const hIST = new Date(hourlyStart.getTime() + IST_OFFSET_MS);
@@ -342,7 +345,7 @@ export class TelemetryService {
         hourlyStart = hourlyEnd;
       }
 
-      // Align daily windows to IST midnight
+      // Align daily windows to IST midnight - ONLY completed 24-hour days
       let dailyStart = new Date(fromDate);
       {
         const dIST = new Date(dailyStart.getTime() + IST_OFFSET_MS);

@@ -94,10 +94,10 @@ export class AggregationService {
           continue;
         }
 
-        // Sort events by timestamp (createdAt) to identify first and last values correctly
+        // Sort events by generated_at (device timestamp) to identify first and last values correctly
         const sortedEvents = [...moduleEvents].sort((a, b) => {
-          const tA = new Date(a.createdAt || a.created_at_timestamp || a.generated_at).getTime();
-          const tB = new Date(b.createdAt || b.created_at_timestamp || b.generated_at).getTime();
+          const tA = a.generated_at ?? a.created_at_timestamp ?? new Date(a.createdAt).getTime();
+          const tB = b.generated_at ?? b.created_at_timestamp ?? new Date(b.createdAt).getTime();
           return tA - tB;
         });
 
@@ -118,7 +118,7 @@ export class AggregationService {
               if (!isNaN(numVal)) {
                 numericValuesWithTime.push({
                   value: numVal,
-                  time: new Date(event.createdAt || event.created_at_timestamp || event.generated_at).getTime(),
+                  time: event.generated_at ?? event.created_at_timestamp ?? new Date(event.createdAt).getTime(),
                 });
               }
             }

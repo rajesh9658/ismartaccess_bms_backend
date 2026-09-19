@@ -1,11 +1,9 @@
 import cron, { ScheduledTask } from 'node-cron';
-import { runTelemetryRollup } from './telemetryRollup';
+import { runTelemetryRollup, checkAndAutoResync } from './telemetryRollup';
 import { startRawTelemetryScheduler, stopRawTelemetryScheduler } from './raw-telemetry-scheduler';
 import logger from '../common/utils/logger';
 import { SnapshotInterval } from '../generated/prisma/client';
-// import { AggregationService } from '../services/aggregation.service';
-
-// const aggregationService = new AggregationService();
+import { withDistributedLock } from '../common/utils/distributedLock';
 
 /**
  * Scheduler - Manages all cron jobs for BMS
@@ -16,18 +14,19 @@ import { SnapshotInterval } from '../generated/prisma/client';
  * - 15-min rollup: Every 15 minutes
  * - Hourly rollup: At 5 minutes past each hour
  * - Daily rollup: At 18:40 UTC (00:10 IST) — just after IST midnight
+ * - Auto-resync: At 2, 17, 32, 47 past each hour — detects offline/memory-card events
  */
-
-import { withDistributedLock } from '../common/utils/distributedLock';
 
 let fifteenMinJob: ScheduledTask | null = null;
 let hourlyJob: ScheduledTask | null = null;
 let dailyJob: ScheduledTask | null = null;
+let autoResyncJob: ScheduledTask | null = null;
 let isSchedulerInitialized = false;
 
 let isFifteenMinRunning = false;
 let isHourlyRunning = false;
 let isDailyRunning = false;
+let isAutoResyncRunning = false;
 
 /**
  * Initialize all scheduled jobs
@@ -92,28 +91,61 @@ export function startScheduler(): void {
   });
 
   // Daily rollup - runs at 18:40 UTC = 00:10 IST (just after IST midnight)
-  dailyJob = cron.schedule('40 18 * * *', async () => {
-    if (isDailyRunning) {
-      logger.warn('Daily telemetry rollup already in progress, skipping overlap.');
+  dailyJob = cron.schedule(
+    '40 18 * * *',
+    async () => {
+      if (isDailyRunning) {
+        logger.warn('Daily telemetry rollup already in progress, skipping overlap.');
+        return;
+      }
+
+      await withDistributedLock('rollup:daily', 12 * 3600, async () => {
+        isDailyRunning = true;
+        logger.info('Running daily telemetry rollup...');
+        try {
+          await runTelemetryRollup(SnapshotInterval.DAILY);
+          logger.info('Daily telemetry rollup completed');
+        } catch (error) {
+          logger.error('Daily telemetry rollup failed:', error);
+        } finally {
+          isDailyRunning = false;
+        }
+      });
+    },
+    { timezone: 'UTC' }
+  );
+
+  // ============================================
+  // 3. Auto-resync: detect memory-card events and backfill
+  // ============================================
+  // Runs at 2,17,32,47 past each hour (2 min after each 15-min rollup)
+  autoResyncJob = cron.schedule('2,17,32,47 * * * *', async () => {
+    if (isAutoResyncRunning) {
+      logger.warn('Auto-resync check already in progress, skipping overlap.');
       return;
     }
 
-    await withDistributedLock('rollup:daily', 12 * 3600, async () => {
-      isDailyRunning = true;
-      logger.info('Running daily telemetry rollup...');
+    await withDistributedLock('rollup:auto-resync', 14 * 60, async () => {
+      isAutoResyncRunning = true;
+      logger.info('Running auto-resync check for memory-card events...');
       try {
-        await runTelemetryRollup(SnapshotInterval.DAILY);
-        logger.info('Daily telemetry rollup completed');
+        await checkAndAutoResync();
+        logger.info('Auto-resync check completed');
       } catch (error) {
-        logger.error('Daily telemetry rollup failed:', error);
+        logger.error('Auto-resync check failed:', error);
       } finally {
-        isDailyRunning = false;
+        isAutoResyncRunning = false;
       }
     });
   });
 
   isSchedulerInitialized = true;
   logger.info('All scheduler jobs started successfully');
+
+  // Startup catch-up: run daily rollup once on boot to ensure completed day snapshots exist
+  runTelemetryRollup(SnapshotInterval.DAILY).catch((error) => {
+    logger.error('Startup daily telemetry rollup catch-up failed:', error);
+  });
 }
 
 /**
@@ -138,6 +170,10 @@ export function stopScheduler(): void {
   if (dailyJob) {
     dailyJob.stop();
     dailyJob = null;
+  }
+  if (autoResyncJob) {
+    autoResyncJob.stop();
+    autoResyncJob = null;
   }
   
   isSchedulerInitialized = false;

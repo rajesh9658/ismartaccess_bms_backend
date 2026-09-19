@@ -17,12 +17,12 @@ export class MongoQueryService {
 
       logger.debug(`Querying MongoDB events for modules: [${moduleIds.join(', ')}] in range: [${startDate.toISOString()} - ${endDate.toISOString()}]`);
 
-      // Query MongoDB using module_id and createdAt
+      // Query MongoDB using module_id and generated_at (device timestamp, epoch ms)
       const events = await DeviceEventModel.find({
         module_id: { $in: moduleIds },
-        createdAt: { $gte: startDate, $lt: endDate },
+        generated_at: { $gte: startDate.getTime(), $lt: endDate.getTime() },
       } as any)
-        .sort({ createdAt: 1 })
+        .sort({ generated_at: 1 })
         .lean();
 
       logger.debug(`Found ${events.length} MongoDB events for specified modules.`);

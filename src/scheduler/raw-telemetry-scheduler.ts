@@ -2,10 +2,9 @@ import cron, { ScheduledTask } from 'node-cron';
 import { prisma } from '../config/prisma';
 import { RawTelemetryService } from '../modules/raw-telemetry/raw-telemetry.service';
 import logger from '../common/utils/logger';
+import { withDistributedLock } from '../common/utils/distributedLock';
 
 const rawTelemetryService = new RawTelemetryService();
-
-import { withDistributedLock } from '../common/utils/distributedLock';
 
 let rawTelemetryJob: ScheduledTask | null = null;
 let isRawTelemetryRunning = false;
