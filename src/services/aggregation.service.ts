@@ -4,7 +4,12 @@ import { TelemetryAggregateRepository } from '../repositories/telemetry-aggregat
 import { MongoQueryService } from './mongo-query.service';
 import logger from '../common/utils/logger';
 import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
-
+/**
+ * ⚠️ DEPRECATED & DORMANT (DO NOT USE)
+ * This service previously computed aggregates for the dormant `telemetry_aggregates` table.
+ * Active rollup logic is maintained in `src/scheduler/telemetryRollup.ts` writing to `telemetry_snapshots`.
+ * Retained temporarily to prevent breakage; planned for full removal.
+ */
 export class AggregationService {
   private repository: TelemetryAggregateRepository;
   private mongoQueryService: MongoQueryService;

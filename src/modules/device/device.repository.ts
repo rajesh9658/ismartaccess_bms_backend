@@ -199,6 +199,8 @@ export class DeviceRepository {
           isReadable: setting.isReadable,
           isDisplayed: setting.isDisplayed,
           graphable: setting.graphable,
+          isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+          isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
           displayOrder: setting.displayOrder,
           moduleName: setting.moduleName,
           meta: setting.meta as any,
@@ -221,6 +223,8 @@ export class DeviceRepository {
           isReadable: setting.isReadable,
           isDisplayed: setting.isDisplayed,
           graphable: setting.graphable,
+          isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+          isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
           displayOrder: setting.displayOrder,
           moduleName: setting.moduleName,
           meta: setting.meta as any,
@@ -239,86 +243,102 @@ export class DeviceRepository {
     });
   }
 
-  async updateSettings(deviceId: number, settings: DeviceSettingInput[], meta?: any) {
-    if (meta !== undefined) {
-      await prisma.device.update({
-        where: { id: deviceId },
-        data: { sochiotMeta: meta },
-      });
-    }
-
-    // Soft-delete settings omitted from the update list (preserves setting identity and snapshot links)
-    const incomingIds = new Set(settings.filter(s => s.id !== undefined && s.id !== null).map(s => s.id!));
-    const incomingFieldNames = new Set(settings.map(s => s.sochiotFieldName));
-
-    await prisma.deviceSetting.updateMany({
-      where: {
-        deviceId,
-        ...(incomingIds.size > 0
-          ? {
-              id: { notIn: Array.from(incomingIds) },
-              sochiotFieldName: { notIn: Array.from(incomingFieldNames) },
-            }
-          : {
-              sochiotFieldName: { notIn: Array.from(incomingFieldNames) },
-            }),
-      },
-      data: {
-        isActive: false,
-        isDisplayed: false,
-        graphable: false,
-      },
-    });
-
-    // Upsert each setting (ensuring isActive is true)
-    for (const setting of settings) {
-      const dataPayload = {
-        sochiotFieldId: setting.fieldId || null,
-        moduleId: setting.moduleId,
-        sochiotFieldName: setting.sochiotFieldName,
-        displayName: setting.displayName,
-        dataType: setting.dataType,
-        unit: setting.unit || null,
-        enumValues: setting.enumValues || [],
-        warningHigh: setting.warningHigh !== undefined ? setting.warningHigh : null,
-        criticalHigh: setting.criticalHigh !== undefined ? setting.criticalHigh : null,
-        warningLow: setting.warningLow !== undefined ? setting.warningLow : null,
-        criticalLow: setting.criticalLow !== undefined ? setting.criticalLow : null,
-        isCommand: setting.isCommand !== undefined ? setting.isCommand : false,
-        commandAlias: setting.commandAlias || null,
-        isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
-        isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
-        graphable: setting.graphable !== undefined ? setting.graphable : true,
-        isActive: true,
-        displayOrder: setting.displayOrder || 0,
-        moduleName: setting.moduleName || null,
-        meta: (setting.meta as any) || undefined,
-      };
-
-      if (setting.id) {
-        // Direct update by primary key ID (preserves identity and historical links)
-        await prisma.deviceSetting.update({
-          where: { id: setting.id },
-          data: dataPayload,
-        });
-      } else {
-        await prisma.deviceSetting.upsert({
-          where: {
-            deviceId_sochiotFieldName: {
-              deviceId,
-              sochiotFieldName: setting.sochiotFieldName,
-            },
-          },
-          update: dataPayload,
-          create: {
-            deviceId,
-            ...dataPayload,
-          },
+  async updateSettings(deviceId: number, settings: Partial<DeviceSettingInput>[], meta?: any) {
+    return prisma.$transaction(async (tx) => {
+      if (meta !== undefined) {
+        await tx.device.update({
+          where: { id: deviceId },
+          data: { sochiotMeta: meta },
         });
       }
-    }
 
-    return this.getSettings(deviceId);
+      // Soft-delete settings omitted from the update list (preserves setting identity and snapshot links)
+      const incomingIds = new Set(
+        settings.filter(s => s.id !== undefined && s.id !== null).map(s => s.id!)
+      );
+      const incomingFieldNames = new Set(
+        settings
+          .map(s => s.sochiotFieldName)
+          .filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+      );
+
+      const excludeWhere: any = { deviceId };
+      if (incomingIds.size > 0 && incomingFieldNames.size > 0) {
+        excludeWhere.id = { notIn: Array.from(incomingIds) };
+        excludeWhere.sochiotFieldName = { notIn: Array.from(incomingFieldNames) };
+      } else if (incomingIds.size > 0) {
+        excludeWhere.id = { notIn: Array.from(incomingIds) };
+      } else if (incomingFieldNames.size > 0) {
+        excludeWhere.sochiotFieldName = { notIn: Array.from(incomingFieldNames) };
+      }
+
+      await tx.deviceSetting.updateMany({
+        where: excludeWhere,
+        data: {
+          isActive: false,
+          isDisplayed: false,
+          graphable: false,
+        },
+      });
+
+      // Upsert each setting (ensuring isActive is true)
+      for (const setting of settings) {
+        const dataPayload: any = {
+          isActive: true,
+        };
+        if (setting.fieldId !== undefined) dataPayload.sochiotFieldId = setting.fieldId || null;
+        if (setting.moduleId !== undefined) dataPayload.moduleId = setting.moduleId;
+        if (setting.sochiotFieldName !== undefined) dataPayload.sochiotFieldName = setting.sochiotFieldName;
+        if (setting.displayName !== undefined) dataPayload.displayName = setting.displayName;
+        if (setting.dataType !== undefined) dataPayload.dataType = setting.dataType;
+        if (setting.unit !== undefined) dataPayload.unit = setting.unit || null;
+        if (setting.enumValues !== undefined) dataPayload.enumValues = setting.enumValues || [];
+        if (setting.warningHigh !== undefined) dataPayload.warningHigh = setting.warningHigh;
+        if (setting.criticalHigh !== undefined) dataPayload.criticalHigh = setting.criticalHigh;
+        if (setting.warningLow !== undefined) dataPayload.warningLow = setting.warningLow;
+        if (setting.criticalLow !== undefined) dataPayload.criticalLow = setting.criticalLow;
+        if (setting.isCommand !== undefined) dataPayload.isCommand = setting.isCommand;
+        if (setting.commandAlias !== undefined) dataPayload.commandAlias = setting.commandAlias || null;
+        if (setting.isReadable !== undefined) dataPayload.isReadable = setting.isReadable;
+        if (setting.isDisplayed !== undefined) dataPayload.isDisplayed = setting.isDisplayed;
+        if (setting.graphable !== undefined) dataPayload.graphable = setting.graphable;
+        if (setting.isTelemetry !== undefined) dataPayload.isTelemetry = setting.isTelemetry;
+        if (setting.isCumulative !== undefined) dataPayload.isCumulative = setting.isCumulative;
+        if (setting.displayOrder !== undefined) dataPayload.displayOrder = setting.displayOrder;
+        if (setting.moduleName !== undefined) dataPayload.moduleName = setting.moduleName || null;
+        if (setting.meta !== undefined) dataPayload.meta = setting.meta;
+
+        if (setting.id) {
+          // Direct update by primary key ID (preserves identity and historical links)
+          await tx.deviceSetting.update({
+            where: { id: setting.id },
+            data: dataPayload,
+          });
+        } else if (setting.sochiotFieldName) {
+          await tx.deviceSetting.upsert({
+            where: {
+              deviceId_sochiotFieldName: {
+                deviceId,
+                sochiotFieldName: setting.sochiotFieldName,
+              },
+            },
+            update: dataPayload,
+            create: {
+              deviceId,
+              sochiotFieldName: setting.sochiotFieldName,
+              displayName: setting.displayName || setting.sochiotFieldName,
+              dataType: setting.dataType || 'STRING',
+              ...dataPayload,
+            },
+          });
+        }
+      }
+
+      return tx.deviceSetting.findMany({
+        where: { deviceId, isActive: true },
+        orderBy: { displayOrder: 'asc' },
+      });
+    });
   }
 
   // ============================================================

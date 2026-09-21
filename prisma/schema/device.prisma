@@ -180,6 +180,8 @@ model DeviceSetting {
   isReadable   Boolean   @default(true)
   isDisplayed  Boolean   @default(true)
   graphable    Boolean   @default(true)
+  isTelemetry  Boolean   @default(true)
+  isCumulative Boolean   @default(false)
 
   displayOrder Int @default(0)
 
@@ -195,6 +197,7 @@ model DeviceSetting {
   @@index([deviceId])
   @@index([deviceId, isCommand])
   @@index([deviceId, isActive])
+  @@index([deviceId, isTelemetry])
   @@map("device_settings")
 }
 

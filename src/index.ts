@@ -9,7 +9,6 @@ import { createApp } from './app';
 import http from 'http';
 import { initSocketGateway } from './gateway/socket.gateway';
 import { startConsumer } from './consumer/rabbitmq.consumer';
-// import { startTelemetryAggregateWorker } from './workers/telemetry-aggregate.worker';
 
 /**
  * Bootstraps the BMS application

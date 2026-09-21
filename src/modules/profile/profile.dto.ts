@@ -13,6 +13,8 @@ const fieldMappingSchema = z.object({
   dataType: z.enum(['FLOAT', 'INTEGER', 'BOOLEAN', 'STRING', 'ENUM']),
   isCommand: z.boolean().default(false),
   graphable: z.boolean().default(true),
+  isTelemetry: z.boolean().default(true),
+  isCumulative: z.boolean().default(false),
   displayOrder: z.number().int().default(0),
   enumValues: z.array(z.string()).default([]),
 });

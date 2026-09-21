@@ -22,6 +22,7 @@ import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
 import { getDeviceById, getDeviceDetails, BMSUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
+import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
 import dayjs from 'dayjs';
 
 const siteService = new SiteService();
@@ -656,6 +657,8 @@ export class DeviceService {
             isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
             isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
             graphable: setting.graphable !== undefined ? setting.graphable : true,
+            isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+            isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
             displayOrder: setting.displayOrder || 0,
             moduleName: setting.moduleName || null,
             meta: setting.meta || {},
@@ -968,6 +971,8 @@ export class DeviceService {
                 isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
                 isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
                 graphable: setting.graphable !== undefined ? setting.graphable : true,
+                isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+                isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
                 displayOrder: setting.displayOrder || 0,
                 moduleName: setting.moduleName || null,
                 meta: setting.meta || {},
@@ -1110,6 +1115,8 @@ export class DeviceService {
                             isReadable: true,
                             isDisplayed: true,
                             graphable: true,
+                            isTelemetry: existingSetting?.isTelemetry !== undefined ? existingSetting.isTelemetry : true,
+                            isCumulative: existingSetting?.isCumulative !== undefined ? existingSetting.isCumulative : isCumulativeEnergyField(eventField.fieldName, { displayName: eventField.displayName, unit: eventField.unit }),
                             displayOrder: existingSetting?.displayOrder || 0,
                             moduleName: module.name,
                             meta: {
@@ -1145,6 +1152,8 @@ export class DeviceService {
                             isReadable: true,
                             isDisplayed: true,
                             graphable: true,
+                            isTelemetry: existingSetting?.isTelemetry !== undefined ? existingSetting.isTelemetry : false,
+                            isCumulative: existingSetting?.isCumulative !== undefined ? existingSetting.isCumulative : false,
                             displayOrder: existingSetting?.displayOrder || 0,
                             moduleName: module.name,
                             meta: {

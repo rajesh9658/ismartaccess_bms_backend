@@ -18,13 +18,17 @@ export class TelemetryController {
   static getDeviceSnapshots = catchAsync(async (req: Request, res: Response) => {
     const siteId = Number(req.params.siteId);
     const deviceId = Number(req.params.deviceId);
-    const { fieldKey, settingId, interval, from, to } = snapshotQuerySchema.parse(req.query);
+    const { fieldKey, settingId, settingIds, interval, from, to } = snapshotQuerySchema.parse(req.query);
     
     const fromDate = from ? new Date(from) : new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const toDate = to ? new Date(to) : new Date();
+
+    const parsedSettingIds = settingIds
+      ? settingIds.split(',').map(s => Number(s.trim())).filter(n => !isNaN(n) && n > 0)
+      : undefined;
     
     const snapshots = await telemetryService.getDeviceSnapshots(
-      siteId, deviceId, fieldKey, interval, fromDate, toDate, settingId
+      siteId, deviceId, fieldKey, interval, fromDate, toDate, settingId, parsedSettingIds
     );
     
     sendSuccess(res, snapshots);

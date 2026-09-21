@@ -1,6 +1,5 @@
 import cron, { ScheduledTask } from 'node-cron';
 import { runTelemetryRollup, checkAndAutoResync } from './telemetryRollup';
-import { startRawTelemetryScheduler, stopRawTelemetryScheduler } from './raw-telemetry-scheduler';
 import logger from '../common/utils/logger';
 import { SnapshotInterval } from '../generated/prisma/client';
 import { withDistributedLock } from '../common/utils/distributedLock';
@@ -10,11 +9,10 @@ import { withDistributedLock } from '../common/utils/distributedLock';
  * 
  * All time windows are aligned to IST (UTC+5:30) boundaries.
  * Jobs:
- * - Raw telemetry: Every 15 minutes (pulls from MongoDB)
- * - 15-min rollup: Every 15 minutes
+ * - 15-min rollup: At 2, 17, 32, 47 past each hour (2 min ingestion lag buffer)
  * - Hourly rollup: At 5 minutes past each hour
  * - Daily rollup: At 18:40 UTC (00:10 IST) — just after IST midnight
- * - Auto-resync: At 2, 17, 32, 47 past each hour — detects offline/memory-card events
+ * - Auto-resync: At 5, 20, 35, 50 past each hour — detects offline/memory-card/backlog events
  */
 
 let fifteenMinJob: ScheduledTask | null = null;
@@ -40,16 +38,11 @@ export function startScheduler(): void {
   logger.info('Starting all scheduler jobs...');
 
   // ============================================
-  // 1. Raw Telemetry Scheduler (every 15 minutes)
-  // ============================================
-  startRawTelemetryScheduler();
-
-  // ============================================
-  // 2. Aggregated Telemetry Rollup Jobs
+  // 1. Aggregated Telemetry Rollup Jobs
   // ============================================
 
-  // 15-min rollup - runs at */15 * * * *
-  fifteenMinJob = cron.schedule('*/15 * * * *', async () => {
+  // 15-min rollup - runs at 2, 17, 32, 47 past each hour (2 min ingestion lag buffer)
+  fifteenMinJob = cron.schedule('2,17,32,47 * * * *', async () => {
     if (isFifteenMinRunning) {
       logger.warn('15-min telemetry rollup already in progress, skipping overlap.');
       return;
@@ -116,10 +109,10 @@ export function startScheduler(): void {
   );
 
   // ============================================
-  // 3. Auto-resync: detect memory-card events and backfill
+  // 2. Auto-resync: detect memory-card events and backfill
   // ============================================
-  // Runs at 2,17,32,47 past each hour (2 min after each 15-min rollup)
-  autoResyncJob = cron.schedule('2,17,32,47 * * * *', async () => {
+  // Runs at 5, 20, 35, 50 past each hour (3 min after each 15-min rollup completes)
+  autoResyncJob = cron.schedule('5,20,35,50 * * * *', async () => {
     if (isAutoResyncRunning) {
       logger.warn('Auto-resync check already in progress, skipping overlap.');
       return;
@@ -156,8 +149,6 @@ export function stopScheduler(): void {
     return;
   }
   logger.info('Stopping scheduler jobs...');
-  
-  stopRawTelemetryScheduler();
 
   if (fifteenMinJob) {
     fifteenMinJob.stop();

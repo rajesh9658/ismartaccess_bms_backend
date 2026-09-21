@@ -36,69 +36,154 @@ export class TelemetryService {
     interval: SnapshotInterval,
     from: Date,
     to: Date,
-    settingId?: number
+    settingId?: number,
+    settingIds?: number[]
   ) {
     const device = await deviceService.findById(siteId, deviceId);
-    
-    // Find the field definition from device settings
-    // If settingId is provided, prefer matching by id; else by sochiotFieldName
-    const fieldDef = device.settings?.find((s: any) => 
-      (settingId !== undefined && s.id === settingId) ||
-      (fieldKey !== undefined && s.sochiotFieldName === fieldKey)
-    );
-    
-    if (!fieldDef) {
-      throw new NotFoundError(
-        settingId !== undefined
-          ? `Setting id "${settingId}" not found for device`
-          : `Field key "${fieldKey}" not found for device`,
-        'FIELD_NOT_FOUND'
-      );
+    if (!device) {
+      throw new NotFoundError(`Device with id ${deviceId} not found in site ${siteId}`, 'DEVICE_NOT_FOUND');
     }
 
-    const resolvedSettingId = fieldDef.id;
-    const resolvedFieldKey = fieldDef.sochiotFieldName;
-    
-    const snapshots = await this.repository.getSnapshots(
+    const isSingleQuery = (settingId !== undefined || fieldKey !== undefined) && (!settingIds || settingIds.length === 0);
+
+    // MODE 1: Single setting lookup (by settingId or fieldKey) -> Backwards-compatible single-field payload
+    if (isSingleQuery) {
+      const fieldDef = (device.settings || []).find((s: any) => 
+        (settingId !== undefined && s.id === settingId) ||
+        (fieldKey !== undefined && s.sochiotFieldName === fieldKey)
+      );
+      
+      if (!fieldDef) {
+        throw new NotFoundError(
+          settingId !== undefined
+            ? `Setting id "${settingId}" not found for device`
+            : `Field key "${fieldKey}" not found for device`,
+          'FIELD_NOT_FOUND'
+        );
+      }
+
+      const resolvedSettingId = fieldDef.id;
+      const resolvedFieldKey = fieldDef.sochiotFieldName;
+      
+      const snapshots = await this.repository.getSnapshots(
+        deviceId,
+        resolvedFieldKey,
+        interval,
+        from,
+        to,
+        resolvedSettingId
+      );
+      
+      return {
+        deviceId: device.id,
+        deviceName: device.name,
+        settingId: resolvedSettingId,
+        fieldKey: resolvedFieldKey,
+        displayName: fieldDef.displayName,
+        unit: fieldDef.unit,
+        isCumulative: fieldDef.isCumulative ?? false,
+        interval,
+        period: {
+          from: from.toISOString(),
+          to: to.toISOString(),
+        },
+        snapshots: snapshots.map((s: any) => ({
+          windowStart: s.windowStart,
+          windowEnd: s.windowEnd,
+          avgValue: s.avgValue,
+          minValue: s.minValue,
+          maxValue: s.maxValue,
+          firstValue: s.firstValue,
+          lastValue: s.lastValue,
+          delta: s.delta,
+          sumValue: s.sumValue,
+          readingCount: s.readingCount,
+          alarmState: s.alarmState,
+          alarmCount: s.alarmCount,
+          settingId: s.settingId ?? resolvedSettingId,
+          fieldKey: s.fieldKey ?? resolvedFieldKey,
+        })),
+      };
+    }
+
+    // MODE 2: Device-wide / multi-setting retrieval
+    // Target settings: if settingIds specified, filter by them; otherwise all active telemetry fields (excluding commands)
+    const activeTelemetrySettings = (device.settings || []).filter(
+      (s: any) => s.isActive && s.isTelemetry && !s.isCommand
+    );
+
+    const targetSettings = (settingIds && settingIds.length > 0)
+      ? (device.settings || []).filter((s: any) => settingIds.includes(s.id))
+      : activeTelemetrySettings;
+
+    const targetSettingIds = targetSettings.map((s: any) => s.id);
+
+    const allSnapshots = await this.repository.getSnapshots(
       deviceId,
-      resolvedFieldKey,
+      undefined,
       interval,
       from,
       to,
-      resolvedSettingId
+      undefined,
+      targetSettingIds.length > 0 ? targetSettingIds : undefined
     );
-    
+
+    // Group snapshots by settingId with fallback to fieldKey
+    const snapshotsBySettingId = new Map<number, any[]>();
+    const snapshotsByFieldKey = new Map<string, any[]>();
+
+    for (const s of allSnapshots) {
+      if (s.settingId) {
+        if (!snapshotsBySettingId.has(s.settingId)) snapshotsBySettingId.set(s.settingId, []);
+        snapshotsBySettingId.get(s.settingId)!.push(s);
+      } else if (s.fieldKey) {
+        if (!snapshotsByFieldKey.has(s.fieldKey)) snapshotsByFieldKey.set(s.fieldKey, []);
+        snapshotsByFieldKey.get(s.fieldKey)!.push(s);
+      }
+    }
+
+    const settingsData = targetSettings.map((setting: any) => {
+      const snapshotsForSetting = snapshotsBySettingId.get(setting.id)
+        || snapshotsByFieldKey.get(setting.sochiotFieldName)
+        || [];
+
+      return {
+        settingId: setting.id,
+        fieldKey: setting.sochiotFieldName,
+        displayName: setting.displayName,
+        unit: setting.unit,
+        dataType: setting.dataType,
+        isCumulative: setting.isCumulative ?? false,
+        totalSnapshots: snapshotsForSetting.length,
+        snapshots: snapshotsForSetting.map((s: any) => ({
+          windowStart: s.windowStart,
+          windowEnd: s.windowEnd,
+          avgValue: s.avgValue,
+          minValue: s.minValue,
+          maxValue: s.maxValue,
+          firstValue: s.firstValue,
+          lastValue: s.lastValue,
+          delta: s.delta,
+          sumValue: s.sumValue,
+          readingCount: s.readingCount,
+          alarmState: s.alarmState,
+          alarmCount: s.alarmCount,
+          settingId: s.settingId ?? setting.id,
+          fieldKey: s.fieldKey ?? setting.sochiotFieldName,
+        })),
+      };
+    });
+
     return {
       deviceId: device.id,
       deviceName: device.name,
-      settingId: resolvedSettingId,
-      fieldKey: resolvedFieldKey,
-      displayName: fieldDef.displayName,
-      unit: fieldDef.unit,
       interval,
-      snapshots: snapshots.map((s: {
-        windowStart: Date; windowEnd: Date;
-        avgValue: number | null; minValue: number | null; maxValue: number | null;
-        firstValue: number | null; lastValue: number | null; sumValue: number | null;
-        delta: number | null;
-        readingCount: number; alarmState: string; alarmCount: number;
-        settingId?: number | null; fieldKey?: string;
-      }) => ({
-        windowStart: s.windowStart,
-        windowEnd: s.windowEnd,
-        avgValue: s.avgValue,
-        minValue: s.minValue,
-        maxValue: s.maxValue,
-        firstValue: s.firstValue,
-        lastValue: s.lastValue,
-        delta: s.delta,
-        sumValue: s.sumValue,
-        readingCount: s.readingCount,
-        alarmState: s.alarmState,
-        alarmCount: s.alarmCount,
-        settingId: s.settingId ?? resolvedSettingId,
-        fieldKey: s.fieldKey ?? resolvedFieldKey,
-      })),
+      period: {
+        from: from.toISOString(),
+        to: to.toISOString(),
+      },
+      settingsCount: settingsData.length,
+      settings: settingsData,
     };
   }
 
@@ -114,26 +199,28 @@ export class TelemetryService {
     const now = new Date();
     const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
     
-    const devices = area.devices.map((device: {
-      id: number; name: string; category: string;
-      lastSeenAt: Date | null; liveFields: unknown;
-      profile: { fieldMappings: unknown } | null;
-    }) => {
+    const devices = area.devices.map((device: any) => {
       const liveFields = device.liveFields as Record<string, any> || {};
       const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
+      const settingsMap = new Map<string, any>(((device as any).settings || []).map((s: any) => [s.sochiotFieldName, s]));
       
       const alarmCount = Object.values(liveFields).filter(
         (field: any) => field.alarmState !== 'NORMAL'
       ).length;
       
-      const fields = Object.entries(fieldMappings).map(([key, mapping]: [string, any]) => ({
-        fieldKey: key,
-        displayName: mapping.displayName,
-        unit: mapping.unit,
-        value: liveFields[key]?.numericValue ?? liveFields[key]?.stringValue ?? null,
-        alarmState: liveFields[key]?.alarmState || 'NORMAL',
-        receivedAt: liveFields[key]?.receivedAt,
-      }));
+      const fields = Object.entries(fieldMappings).map(([key, mapping]: [string, any]) => {
+        const setting = settingsMap.get(key);
+        return {
+          settingId: setting?.id ?? null,
+          fieldKey: key,
+          displayName: mapping.displayName || setting?.displayName,
+          unit: mapping.unit || setting?.unit,
+          isCumulative: setting?.isCumulative ?? false,
+          value: liveFields[key]?.numericValue ?? liveFields[key]?.stringValue ?? null,
+          alarmState: liveFields[key]?.alarmState || 'NORMAL',
+          receivedAt: liveFields[key]?.receivedAt,
+        };
+      });
       
       return {
         deviceId: device.id,
@@ -165,22 +252,33 @@ export class TelemetryService {
     const now = new Date();
     const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
     
-    const summary = devices.map((device: {
-      id: number; name: string; category: string;
-      lastSeenAt: Date | null; liveFields: unknown;
-      profile: { fieldMappings: unknown } | null;
-      area: { id: number; name: string } | null;
-    }) => {
+    const summary = devices.map((device: any) => {
       const liveFields = device.liveFields as Record<string, any> || {};
       const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
+      const settingsMap = new Map<string, any>(((device as any).settings || []).map((s: any) => [s.sochiotFieldName, s]));
       
       const alarmCount = Object.values(liveFields).filter(
         (field: any) => field.alarmState !== 'NORMAL'
       ).length;
       
+      const fields = Object.entries(fieldMappings).map(([key, mapping]: [string, any]) => {
+        const setting = settingsMap.get(key);
+        return {
+          settingId: setting?.id ?? null,
+          fieldKey: key,
+          displayName: mapping.displayName || setting?.displayName,
+          unit: mapping.unit || setting?.unit,
+          isCumulative: setting?.isCumulative ?? false,
+          value: liveFields[key]?.numericValue ?? liveFields[key]?.stringValue ?? null,
+          alarmState: liveFields[key]?.alarmState || 'NORMAL',
+          receivedAt: liveFields[key]?.receivedAt,
+        };
+      });
+
       // Get critical field for display
       const primaryFieldKey = Object.keys(fieldMappings)[0];
       const primaryField = liveFields[primaryFieldKey];
+      const primarySetting = primaryFieldKey ? settingsMap.get(primaryFieldKey) : null;
       
       return {
         deviceId: device.id,
@@ -191,8 +289,11 @@ export class TelemetryService {
         isOnline: device.lastSeenAt ? device.lastSeenAt > fiveMinutesAgo : false,
         lastSeenAt: device.lastSeenAt,
         alarmCount,
+        primarySettingId: primarySetting?.id ?? null,
+        primaryFieldKey,
         primaryValue: primaryField?.numericValue ?? primaryField?.stringValue ?? null,
         primaryAlarmState: primaryField?.alarmState || 'NORMAL',
+        fields,
       };
     });
     
@@ -213,17 +314,18 @@ export class TelemetryService {
     // Build snapshot map for quick lookup
     const snapshotMap = new Map<string, number>();
     for (const snapshot of snapshots) {
-      if (snapshot.sumValue !== null) {
+      const val = snapshot.delta !== null && snapshot.delta !== undefined ? snapshot.delta : snapshot.sumValue;
+      if (val !== null && val !== undefined) {
         const key = `${snapshot.deviceId}_${snapshot.windowStart.toISOString().split('T')[0]}`;
         const existing = snapshotMap.get(key) || 0;
-        snapshotMap.set(key, existing + snapshot.sumValue);
+        snapshotMap.set(key, existing + val);
       }
     }
     
     // Calculate totals per device and per group
-    const groups = energyGroups.map((group: { id: number; name: string; devices: { id: number; name: string }[] }) => {
+    const groups = (energyGroups as any[]).map((group: any) => {
       let groupTotal = 0;
-      const groupDevices = group.devices.map((device: { id: number; name: string }) => {
+      const groupDevices = (group.devices || []).map((device: any) => {
         // Sum all snapshots for this device in the period
         let deviceTotal = 0;
         for (const [key, value] of snapshotMap.entries()) {

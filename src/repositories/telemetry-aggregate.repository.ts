@@ -5,7 +5,11 @@ import { SnapshotInterval } from '../generated/prisma/client';
 const toIST = (date: Date): Date => {
   return new Date(date.getTime() + 5.5 * 60 * 60 * 1000);
 };
-
+/**
+ * ⚠️ DEPRECATED & DORMANT (DO NOT USE)
+ * This repository manages writes/reads to `telemetry_aggregates`, which is superseded by `telemetry_snapshots`.
+ * Retained temporarily to prevent breakage; planned for full removal.
+ */
 export class TelemetryAggregateRepository {
   /**
    * Idempotently upsert a single telemetry aggregate record (stored in IST)

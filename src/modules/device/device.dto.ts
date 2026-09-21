@@ -76,6 +76,8 @@ export const deviceSettingSchema = z.object({
   isReadable: z.boolean().default(true),
   isDisplayed: z.boolean().default(true),
   graphable: z.boolean().default(true),
+  isTelemetry: z.boolean().default(true),
+  isCumulative: z.boolean().default(false),
   
   // Additional metadata
   deviceName: z.string().optional().nullable(),
