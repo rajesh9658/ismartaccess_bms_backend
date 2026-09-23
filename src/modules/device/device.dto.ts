@@ -45,6 +45,7 @@ export const deviceSettingSchema = z.object({
   
   // Sochiot mapping
   fieldId: z.number().int().optional().nullable(),
+  sochiotFieldId: z.number().int().optional().nullable(),
   moduleId: z.number().int(),
   eventId: z.number().int().optional().nullable(),
   eventKey: z.string().optional().nullable(),

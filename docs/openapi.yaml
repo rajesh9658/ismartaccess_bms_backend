@@ -5395,6 +5395,26 @@ components:
           type: integer
           nullable: true
           description: Sochiot field ID
+        sochiotFieldId:
+          type: integer
+          nullable: true
+          description: Direct mapping / alias for Sochiot field ID
+          example: 102
+        graphId:
+          type: integer
+          nullable: true
+          description: Graph or dashboard panel configuration ID
+          example: 1
+        eventId:
+          type: integer
+          nullable: true
+          description: Sochiot event ID mapping
+          example: 22
+        eventKey:
+          type: string
+          nullable: true
+          description: Sochiot event key
+          example: "EVT_TEMP_01"
         moduleId:
           type: integer
           example: 4583
@@ -5402,6 +5422,11 @@ components:
           type: string
           nullable: true
           example: "Main Incomer"
+        deviceName:
+          type: string
+          nullable: true
+          description: Device name label or Sochiot source device name
+          example: "Air Handling Unit 1"
         sochiotFieldName:
           type: string
           example: "3,100F"
@@ -5481,6 +5506,10 @@ components:
           type: integer
           default: 0
           example: 1
+        isActive:
+          type: boolean
+          default: true
+          example: true
         meta:
           type: object
           description: Optional setting-level metadata

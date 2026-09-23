@@ -65,6 +65,11 @@ Each object inside the `settings` / `template_settings` array accepts the follow
 | `moduleId` | `number` | **Required** | Sochiot module ID reading or controlling this field (e.g., `4583`). |
 | `moduleName` | `string \| null` | Optional | User-friendly module label (e.g., `"Main Incomer"`, `"Sensor Board"`). |
 | `fieldId` | `number \| null` | Optional | Sochiot internal field mapping ID. |
+| `sochiotFieldId` | `number \| null` | Optional | Alias / direct mapping for `fieldId`. |
+| `graphId` | `number \| null` | Optional | Graph / dashboard panel configuration ID. |
+| `eventId` | `number \| null` | Optional | Sochiot event ID mapping. |
+| `eventKey` | `string \| null` | Optional | Sochiot event key identifier (e.g., `"EVT_TEMP_01"`). |
+| `deviceName` | `string \| null` | Optional | Custom device name label or Sochiot source device name. |
 
 ### UI Display & Data Format
 | Field | Type | Required? | Default | Description |
@@ -94,6 +99,7 @@ Each object inside the `settings` / `template_settings` array accepts the follow
 | `graphable` | `boolean` | `true` | Allows plotting this metric in trend analytics. |
 | `isDisplayed` | `boolean` | `true` | Toggles card display on device overview page. |
 | `isReadable` | `boolean` | `true` | Whether the current value can be read by users. |
+| `isActive` | `boolean` | `true` | Explicitly toggle setting active/inactive status. |
 | `meta` | `object` | `{}` | Optional arbitrary JSON metadata for custom widget rendering. |
 
 ---
@@ -243,6 +249,12 @@ export interface DeviceSettingPayload {
   moduleId: number;
   moduleName?: string | null;
   fieldId?: number | null;
+  /** Direct alias for fieldId */
+  sochiotFieldId?: number | null;
+  graphId?: number | null;
+  eventId?: number | null;
+  eventKey?: string | null;
+  deviceName?: string | null;
   sochiotFieldName: string;
   displayName: string;
   dataType: FieldDataType;
@@ -260,6 +272,7 @@ export interface DeviceSettingPayload {
   isReadable?: boolean;
   isDisplayed?: boolean;
   graphable?: boolean;
+  isActive?: boolean;
   meta?: Record<string, unknown> | null;
 }
 
