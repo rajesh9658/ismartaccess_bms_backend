@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { EnergyGroupController } from './energy-group.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All energy group routes require authentication
+// All energy group routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // EnergyGroup CRUD - Admin only for write operations
 router.post('/', requirePermission('ADMIN'), catchAsync(EnergyGroupController.create));

@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { TicketController } from './ticket.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All ticket routes require authentication
+// All ticket routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // Ticket CRUD
 router.post('/', catchAsync(TicketController.create));

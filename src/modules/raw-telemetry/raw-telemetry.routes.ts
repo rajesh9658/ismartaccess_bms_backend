@@ -2,13 +2,14 @@
 import { Router } from 'express';
 import { RawTelemetryController } from './raw-telemetry.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All raw telemetry routes require authentication
+// All raw telemetry routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 /**
  * POST /api/v1/sites/:siteId/raw-telemetry/resync

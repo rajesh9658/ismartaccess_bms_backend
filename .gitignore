@@ -22,3 +22,12 @@ T&H (1).xlsx
 src/scratch/check_roles.ts
 scratch
 .env.production
+.agent
+
+change.md
+graphify-out
+
+# Sensitive text and credential notes
+details.text
+*.text
+docs/audit/BACKEND_AUDIT_REPORT.md

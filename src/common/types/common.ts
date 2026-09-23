@@ -93,6 +93,8 @@ export interface FieldMapping {
   dataType: 'FLOAT' | 'INTEGER' | 'BOOLEAN' | 'STRING' | 'ENUM';
   isCommand: boolean;
   graphable: boolean;
+  isTelemetry?: boolean;
+  isCumulative?: boolean;
   displayOrder: number;
   enumValues: string[];
 }

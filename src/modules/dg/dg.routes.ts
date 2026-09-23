@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { DgController } from './dg.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All DG routes require authentication
+// All DG routes require authentication and site access verification
 router.use(authenticate);
+router.use(requireSiteAccess());
 
 // DG session endpoints
 router.post('/devices/:deviceId/dg/start', requirePermission('ADMIN'), catchAsync(DgController.start));

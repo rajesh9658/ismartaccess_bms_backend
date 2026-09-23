@@ -1,10 +1,11 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { SiteService } from './site.service';
-import { createSiteSchema, updateSiteSchema } from './site.dto';
+import { createSiteSchema, updateSiteSchema, siteQuerySchema } from './site.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { apiRequest } from '../../common/utils/api-client';
 
 const siteService = new SiteService();
@@ -17,9 +18,9 @@ export class SiteController {
    * POST /api/v1/sites
    * Create a new site
    */
-  static create = catchAsync(async (req: Request, res: Response) => {
+  static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const validated = createSiteSchema.parse(req.body);
-    const site = await siteService.create(validated);
+    const site = await siteService.create(validated, req.user?.id, req.user);
     sendSuccess(res, site);
   });
 
@@ -29,51 +30,109 @@ export class SiteController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const token = req.token;
-    const isSuperAdmin = req.user?.permissions?.includes('PERM_SUPER_ADMIN') || req.user?.isRootUser;
-
-    let sites: any[] = [];
+    let meResponse: any = null;
 
     if (token) {
       try {
-        const meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
-        sites = await siteService.getAccessibleSites(meResponse);
+        meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
       } catch (error) {
         // Fallback if /me call fails
       }
     }
+
+    // Call getAccessibleSites using meResponse and req.user (authenticated & cached by middleware)
+    let sites = await siteService.getAccessibleSites(meResponse, req.user);
+
+    const isSuperAdmin =
+      req.user?.isRootUser ||
+      req.user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      req.user?.roles?.includes('SUPER_ADMIN') ||
+      (req.user as any)?.role === 'SUPER_ADMIN';
 
     // Only fallback to all sites if the user is a superadmin and no specific site list was retrieved
     if (sites.length === 0 && isSuperAdmin) {
       const { page, pageSize } = parsePagination(req.query);
       const { isActive } = req.query;
       const isActiveBool = isActive === 'true' ? true : isActive === 'false' ? false : undefined;
-      const { data } = await siteService.findAll(page, pageSize, isActiveBool);
+      const { data } = await siteService.findAll(page, pageSize, isActiveBool ? { isActive: isActiveBool } : undefined);
       sites = data;
+    }
+
+    // If non-superadmin user and all accessible sites are inactive
+    let message: string | undefined;
+    if (!isSuperAdmin && sites.length > 0 && sites.every((s: any) => s.isActive === false || s.status === 'INACTIVE')) {
+      message = 'Site is inactive';
     }
 
     const { page, pageSize } = parsePagination(req.query);
     const meta = buildMeta(sites.length, page, pageSize);
-    sendSuccess(res, sites, meta);
+
+    sendSuccess(res, sites, meta, message);
+  });
+
+  /**
+   * GET /api/v1/sites/filter
+   * Get sites with multi-tenant filtering
+   */
+  static getFiltered = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const { page, pageSize } = parsePagination(req.query);
+    const filters = siteQuerySchema.parse(req.query);
+    
+    const { data, total } = await siteService.findAll(page, pageSize, filters);
+    const meta = buildMeta(total, page, pageSize);
+    
+    sendSuccess(res, data, meta);
+  });
+
+  /**
+   * GET /api/v1/sites/templates-and-features
+   * Get available site templates and features metadata enums
+   */
+  static getTemplatesAndFeatures = catchAsync(async (_req: AuthenticatedRequest, res: Response) => {
+    const data = siteService.getTemplatesAndFeatures();
+    sendSuccess(res, data);
   });
 
   /**
    * GET /api/v1/sites/:siteId
    * Get site by ID
    */
-  static getOne = catchAsync(async (req: Request, res: Response) => {
+  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
-    const site = await siteService.findById(siteId);
-    sendSuccess(res, site);
+    
+    const isSuperAdmin =
+      req.user?.isRootUser ||
+      req.user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      req.user?.roles?.includes('SUPER_ADMIN') ||
+      (req.user as any)?.role === 'SUPER_ADMIN';
+
+    // Superadmin can view even inactive site
+    const site = await siteService.findById(siteId, isSuperAdmin);
+
+    // Check if user has access to this site
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+    if (!accessibleSites.some((s: any) => s.id === siteId)) {
+      throw new ForbiddenError('You do not have access to this site');
+    }
+
+    if (!isSuperAdmin && site.isActive === false) {
+      throw new BadRequestError('Site is inactive', 'SITE_INACTIVE');
+    }
+
+    sendSuccess(res, {
+      ...site,
+      status: site.isActive ? 'ACTIVE' : 'INACTIVE',
+    });
   });
 
   /**
    * PATCH /api/v1/sites/:siteId
    * Update site
    */
-  static update = catchAsync(async (req: Request, res: Response) => {
+  static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const validated = updateSiteSchema.parse(req.body);
-    const site = await siteService.update(siteId, validated);
+    const site = await siteService.update(siteId, validated, req.user?.id);
     sendSuccess(res, site);
   });
 
@@ -81,9 +140,9 @@ export class SiteController {
    * DELETE /api/v1/sites/:siteId
    * Delete site (soft delete)
    */
-  static delete = catchAsync(async (req: Request, res: Response) => {
+  static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
-    const site = await siteService.delete(siteId);
+    const site = await siteService.delete(siteId, req.user?.id);
     sendSuccess(res, site);
   });
 
@@ -91,11 +150,67 @@ export class SiteController {
    * GET /api/v1/sites/:siteId/hierarchy
    * Get complete site hierarchy with buildings, areas, and devices
    */
-  static getHierarchy = catchAsync(async (req: Request, res: Response) => {
+  static getHierarchy = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
+    
+    await siteService.findById(siteId);
+
+    // Check if user has access to this site
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+    if (!accessibleSites.some((s: any) => s.id === siteId)) {
+      throw new ForbiddenError('You do not have access to this site');
+    }
+
     const hierarchy = await siteService.getHierarchy(siteId);
     sendSuccess(res, hierarchy);
   });
+
+  /**
+   * GET /api/v1/sites/:siteId/stats
+   * Get site statistics
+   */
+  static getStats = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    
+    await siteService.findById(siteId);
+
+    // Check if user has access to this site
+    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+    if (!accessibleSites.some((s: any) => s.id === siteId)) {
+      throw new ForbiddenError('You do not have access to this site');
+    }
+
+    const stats = await siteService.getStats(siteId);
+    sendSuccess(res, stats);
+  });
+
+  /**
+   * GET /api/v1/tenants/:tenantId/sites
+   * Get sites by tenant
+   */
+  static getByTenant = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const tenantId = req.params.tenantId as string;
+    const sites = await siteService.findByTenant(tenantId);
+    sendSuccess(res, sites);
+  });
+
+  /**
+   * GET /api/v1/zones/:zoneId/sites
+   * Get sites by zone
+   */
+  static getByZone = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const zoneId = req.params.zoneId as string;
+    const sites = await siteService.findByZone(zoneId);
+    sendSuccess(res, sites);
+  });
+
+  /**
+   * GET /api/v1/areas/:areaId/sites
+   * Get sites by area
+   */
+  static getByArea = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const areaId = req.params.areaId as string;
+    const sites = await siteService.findByArea(areaId);
+    sendSuccess(res, sites);
+  });
 }
-
-

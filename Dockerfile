@@ -49,5 +49,5 @@ RUN mkdir -p ./reports
 # Expose the application port
 EXPOSE 3001
 
-# Run migrations, then start the server
+# Apply pending database migrations on startup, then start the server
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]

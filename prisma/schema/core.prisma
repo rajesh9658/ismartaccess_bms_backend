@@ -1,0 +1,480 @@
+model Company {
+  id           String        @id @default(cuid())
+  name         String
+  code         String?       @unique
+  email        String?
+  phone        String?
+  address      String?
+  sochiotOrgId Int?          @unique
+  status       CompanyStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  deletedAt    DateTime?
+
+  tenants      Tenant[]
+  users        User[]
+
+  @@map("companies")
+}
+
+model Tenant {
+  id                String   @id @default(cuid())
+  companyId         String?
+  company           Company? @relation(fields: [companyId], references: [id])
+  name              String
+  email             String
+  phone             String?
+  address           String?
+  
+  // Sochiot mapping
+  sochiotOrgId      Int?     @unique
+  
+  // Subscription
+  subscription      SubscriptionType @default(BASIC)
+  subscriptionPeriod SubscriptionPeriod @default(MONTHLY)
+  licenseValidity   DateTime?
+  
+  // Features
+  features          Json     @default("{\"alarm\":true,\"reports\":true,\"canMakeUser\":true}")
+  
+  // BMS Service Template
+  dashboardTemplate BMSServiceTemplate @default(V1)
+  
+  // Status
+  status            TenantStatus @default(ACTIVE)
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  // Relations
+  zones             Zone[]
+  tenantAreas       TenantArea[]
+  sites             Site[]
+  users             User[]
+
+  @@index([companyId])
+  @@map("tenants")
+}
+
+// ============================================================
+// NEW: ZONE (Level 2)
+// ============================================================
+
+model Zone {
+  id                String   @id @default(cuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  name              String
+  region            String?
+  timezone          String   @default("Asia/Kolkata")
+  country           String?
+  description       String?
+  
+  // Features (inherit from tenant + override)
+  features          Json?
+  
+  // BMS Service
+  dashboardTemplate BMSServiceTemplate @default(V1)
+  
+  // Status
+  status            ZoneStatus @default(ACTIVE)
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  // Relations
+  tenantAreas       TenantArea[]
+  sites             Site[]
+  // zoneUsers       ZoneUser[]
+
+  @@unique([tenantId, name])
+  @@map("zones")
+}
+
+// ============================================================
+// NEW: TENANT AREA (Level 3)
+// ============================================================
+
+model TenantArea {
+  id                String   @id @default(cuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id])
+  zoneId            String
+  zone              Zone     @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  
+  name              String
+  description       String?
+  
+  // Features (inherit from zone + tenant)
+  features          Json?
+  
+  // BMS Service
+  dashboardTemplate BMSServiceTemplate @default(V1)
+  
+  // Status
+  status            AreaStatus @default(ACTIVE)
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  // Relations
+  sites             Site[]
+  // areaUsers        AreaUser[]
+
+  @@unique([zoneId, name])
+  @@map("tenant_areas")
+}
+
+
+
+model Site {
+  id                Int     @id @default(autoincrement())
+  sochiotLocationId Int?    @unique // optional reference to sochiot locationid
+  name              String
+
+  // Multi-tenant hierarchy fields (nullable for migration) 
+
+  tenantId          String?   // Reference to new Tenant table
+  zoneId            String?   // Reference to new Zone table
+  areaId            String?   // Reference to new Area table
+  
+  organizationId    Int?      // optional legacy sochiot organizationid
+  organizationType  String?   // can be a company or a sass etc -optional
+
+  address             String?
+  city                String?
+  state               String?
+  contacts            Json?
+  feature_permissions Json?
+  pincode             String?
+  latitude            Float?
+  longitude           Float?
+  timezone            String   @default("Asia/Kolkata")
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  buildings          Building[]
+  areas              Area[]
+  energyGroups       EnergyGroup[]
+  devices            Device[]
+  commands           DeviceCommand[]
+  actionLogs         ModuleActionLog[]
+  dgSessions         DgSession[]
+  reports            Report[]
+  tickets            Ticket[]
+  aqiDeviationRanges AqiDeviationRange[]
+  assets             Asset[]
+
+  tenant             Tenant?  @relation(fields: [tenantId], references: [id])
+  zone               Zone?    @relation(fields: [zoneId], references: [id])
+  areaRef            TenantArea? @relation(fields: [areaId], references: [id])
+
+  @@index([sochiotLocationId])
+  @@index([tenantId])
+  @@index([zoneId])
+  @@index([areaId])
+  @@map("sites")
+}
+
+model Asset {
+  id                String   @id @default(cuid())
+  siteId            Int
+  site              Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  
+  name              String
+  assetType         AssetType
+  description       String?
+  
+  // Hierarchical structure
+  parentId          String?      @map("parent_id")
+  parent            Asset?       @relation("AssetHierarchy", fields: [parentId], references: [id])
+  children          Asset[]      @relation("AssetHierarchy")
+  depth             Int          @default(0)
+  path              String?
+  order             Int          @default(0)
+  metadata          Json?
+  
+  // Asset metadata
+  status            AssetStatus  @default(ACTIVE)
+  installDate       DateTime?
+  installBy         String?
+  lastVisitDate     DateTime?
+  firmware          String?
+  serialNumber      String?
+  
+  // Sochiot mapping
+  sochiotDeviceIds  Int[]        @default([])
+  
+  // Widget configuration
+  widgetConfig      Json?
+  
+  // Timestamps
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  deletedAt         DateTime?
+
+  // Relations
+  devices           Device[]
+  // tickets           Ticket[]
+
+  @@index([siteId])
+  @@index([parentId])
+  @@index([assetType])
+  @@index([depth])
+  @@index([path])
+  @@index([order])
+  @@map("assets")
+}
+
+
+
+model User {
+  id                String   @id @default(cuid())
+  
+  // SAAS Company & Tenant (organization level)
+  companyId         String?
+  company           Company? @relation(fields: [companyId], references: [id])
+  tenantId          String?
+  tenant            Tenant?  @relation(fields: [tenantId], references: [id])
+  
+  // Sochiot user mapping (optional - for backward compatibility)
+  sochiotUserId     Int?     @unique
+  
+  // Basic info
+  name              String
+  email             String   @unique
+  phone             String?
+  employeeId        String?
+  
+  // Auth
+  passwordHash      String?  // bcrypt hash
+  salt              String?  // For future password recovery
+  
+  // ----- ROLE & PERMISSIONS -----
+  role              UserRole @default(VIEWER)
+  scopeType         ScopeType?
+  scopeId           String?
+  scopedRoles       Json?
+  
+  // ----- FEATURES & ACCESS -----
+  access            AccessLevel @default(BOTH)
+  features          Json?
+  zoneLocations     Json?    // [{ zoneNodeType: "ZONE" | "COMPANY" | "CLIENT" | "SITE" | "ASSET", zoneNodeId: "18" }]
+  preferredView     String?
+  
+  // ----- STATUS -----
+  status            UserStatus @default(ACTIVE)
+  lastLoginAt       DateTime?
+  lastLoginIP       String?
+  lastLoginUserAgent String?
+  
+  // ----- MFA -----
+  mfaEnabled        Boolean  @default(false)
+  mfaSecret         String?
+  mfaBackupCodes    Json?
+  
+  // ----- TIMESTAMPS -----
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  // ----- RELATIONS -----
+  createdBy         String?
+  refreshTokens     RefreshToken[]
+  sessions          Session[] 
+  loginHistory      LoginHistory[]
+  apiKeys           ApiKey[]
+  passwordResets    PasswordReset[]
+  inAppNotifications InAppNotification[]
+  
+  @@index([companyId])
+  @@index([tenantId])
+  @@index([email])
+  @@index([scopeType, scopeId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  token             String   @unique
+  expiresAt         DateTime
+  revoked           Boolean  @default(false)
+  userAgent         String?
+  ipAddress         String?
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  revokedAt         DateTime?
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+model Session {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  token             String   @unique
+  expiresAt         DateTime
+  userAgent         String?
+  ipAddress         String?
+  isActive          Boolean  @default(true)
+  
+  createdAt         DateTime @default(now())
+  endedAt           DateTime?
+
+  @@index([userId])
+  @@index([token])
+  @@map("sessions")
+}
+
+model LoginHistory {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  email             String
+  success           Boolean
+  message           String?
+  ipAddress         String?
+  userAgent         String?
+  location          String?
+  
+  createdAt         DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("login_history")
+}
+
+model ApiKey {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  name              String
+  key               String   @unique
+  hash              String   @unique
+  expiresAt         DateTime?
+  lastUsedAt        DateTime?
+  
+  // Permissions (scoped)
+  permissions       Json?    // ["device.read", "telemetry.write"]
+  
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
+  @@index([key])
+  @@map("api_keys")
+}
+
+model PasswordReset {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  token             String   @unique
+  resetCode         String?
+  expiresAt         DateTime
+  used              Boolean  @default(false)
+  usedAt            DateTime?
+  
+  createdAt         DateTime @default(now())
+
+  @@index([userId])
+  @@index([token])
+  @@map("password_resets")
+}
+
+model Building {
+  id           Int      @id @default(autoincrement())
+  siteId       Int
+  site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name         String
+  code         String?
+  totalFloors  Int?
+  rooms        Int?
+  description  String?
+  isActive     Boolean  @default(true)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  areas   Area[]
+  devices Device[]
+  tickets Ticket[]
+
+  @@index([siteId])
+  @@map("buildings")
+}
+
+model Area {
+  id               Int              @id @default(autoincrement())
+  siteId           Int
+  site             Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  buildingId       Int?
+  building         Building?        @relation(fields: [buildingId], references: [id])
+  scope            AreaScope
+  functionalSystem FunctionalSystem @default(GENERIC)
+  name             String
+  description      String?
+  floorNumber      Int?
+  isActive         Boolean          @default(true)
+  displayOrder     Int              @default(0)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  devices Device[]
+  tickets Ticket[]
+
+  @@index([siteId])
+  @@index([buildingId])
+  @@index([siteId, scope])
+  @@index([siteId, functionalSystem])
+  @@map("areas")
+}
+
+model EnergyGroup {
+  id           Int      @id @default(autoincrement())
+  siteId       Int
+  site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  devices Device[]
+
+  @@unique([siteId, name])
+  @@index([siteId])
+  @@map("energy_groups")
+}
+
+model AqiDeviationRange {
+  id        Int      @id @default(autoincrement())
+  siteId    Int
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  minTemp   Float    @default(4.0)
+  maxTemp   Float    @default(6.0)
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([siteId, createdAt])
+  @@map("aqi_deviation_ranges")
+}

@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig, Method } from 'axios';
 import logger from './logger';
 import { env } from '../../config/env';
+import { redis, redisKey } from '../../config/redis';
 
 /**
  * API Client for making requests through the API Gateway
@@ -90,6 +91,7 @@ export interface BMSUser {
   roles: string[];
   permissions: string[];
   isRootUser: boolean;
+  tenantId?: string;
   organizationId: number;
   organizationName: string;
   organizationType: string;
@@ -188,7 +190,7 @@ export async function apiRequest<T = any>(
     if (axios.isAxiosError(error)) {
       logger.error(`API Gateway request failed: ${method} ${path}`, {
         status: error.response?.status,
-        message: error.response?.data?.message || error.message,
+        errorDetails: error.response?.data?.message || error.response?.data || error.message,
       });
       
       if (error.response?.status === 401) {
@@ -271,10 +273,10 @@ export async function getUserMeDetails(token: string): Promise<BMSUser | null> {
       logger.error('Failed to get user details from auth engine (Axios Error)', { 
         status: error.response?.status,
         data: error.response?.data,
-        message: error.message
+        errorDetails: error.message
       });
     } else {
-      logger.error('Failed to get user details from auth engine (Unknown Error)', { message: error.message || String(error) });
+      logger.error('Failed to get user details from auth engine (Unknown Error)', { errorDetails: error?.message || String(error) });
     }
     return null;
   }
@@ -481,27 +483,41 @@ export async function getUserFromSochiot(userId: number, token: string, roleType
 }
 
 /**
+ * Helper to check if user is a Super Admin (via isRootUser, SUPER_ADMIN role, or PERM_SUPER_ADMIN permission)
+ */
+export function isSuperAdminUser(user: BMSUser): boolean {
+  if (!user) return false;
+  return (
+    user.isRootUser === true ||
+    Boolean(user.roles && user.roles.some(r => r === 'SUPER_ADMIN' || r === 'PERM_SUPER_ADMIN')) ||
+    Boolean(user.permissions && user.permissions.some(p => p === 'PERM_SUPER_ADMIN' || p === 'SUPER_ADMIN'))
+  );
+}
+
+/**
  * Check if user has specific permission
  * Handles both direct permission check and super admin override
  */
 export function hasPermission(user: BMSUser, requiredPermission: string): boolean {
+  if (!user) return false;
   // Super admin has all permissions
-  if (user.permissions.includes('PERM_SUPER_ADMIN')) {
+  if (isSuperAdminUser(user)) {
     return true;
   }
   
   // Check specific permission
-  return user.permissions.includes(requiredPermission);
+  return Boolean(user.permissions && user.permissions.includes(requiredPermission));
 }
 
 /**
  * Check if user has any of the required permissions
  */
 export function hasAnyPermission(user: BMSUser, requiredPermissions: string[]): boolean {
-  if (user.permissions.includes('PERM_SUPER_ADMIN')) {
+  if (!user) return false;
+  if (isSuperAdminUser(user)) {
     return true;
   }
-  return requiredPermissions.some(p => user.permissions.includes(p));
+  return Boolean(user.permissions && requiredPermissions.some(p => user.permissions.includes(p)));
 }
 
 /**
@@ -595,8 +611,8 @@ export async function getLocationHierarchy(locationId: number): Promise<any> {
 export function extractAccessibleLocationIds(user: BMSUser): number[] {
   const locationIds: number[] = [];
   
-  // For root users, they have access to all locations
-  if (user.isRootUser) {
+  // For root / super admin users, they have access to all locations
+  if (isSuperAdminUser(user)) {
     return [];
   }
   
@@ -629,3 +645,73 @@ export function extractPrimarySiteId(user: BMSUser): number | null {
 
   return null;
 }
+
+
+/**
+ * 
+https://app.sochiot.com/api/config-engine/module/{moduleId}
+ */
+
+export async function getModuleById(moduleId: number): Promise<any> {
+  try {
+    const response = await apiRequest(
+      'GET',
+      `/api/config-engine/module/${moduleId}`,
+      null,
+      { useHardwareKey: true }
+    );
+    return response;
+  } catch (error) {
+    logger.error('Failed to get module from config engine', { moduleId, error });
+    throw error;
+  }
+ 
+}
+
+const SOCHIOT_TOKEN_CACHE_KEY = redisKey('sochiot', 'service_token');
+const SOCHIOT_TOKEN_TTL_SECONDS = 840; // 14 minutes
+
+/**
+ * Get (or refresh) a service-level Sochiot auth token.
+ *
+ * Flow:
+ *  1. Check Redis for a cached token — return immediately if found.
+ *  2. Otherwise POST credentials to Sochiot auth engine.
+ *  3. Cache the returned token for 14 minutes.
+ *
+ * Superadmin credentials come from env.SOCHIOT_EMAIL / env.USER_NAME and env.SOCHIOT_PASSWORD / env.PASSWORD.
+ */
+export async function getSochiotToken(): Promise<string> {
+  // 1. Cache hit
+  const cached = await redis.get(SOCHIOT_TOKEN_CACHE_KEY);
+  if (cached) {
+    logger.debug('Sochiot service token served from cache');
+    return cached;
+  }
+
+  // 2. Fresh login
+  const email = (env.SOCHIOT_EMAIL || env.USER_NAME || '').trim();
+  const password = (env.SOCHIOT_PASSWORD || env.PASSWORD || '').trim();
+
+  if (!email || !password) {
+    throw new Error('Sochiot superadmin credentials (email and password) are not configured in environment variables');
+  }
+
+  logger.info('Requesting fresh Sochiot service token', { email });
+  const response = await apiRequest<{ token?: string; accessToken?: string; data?: { token?: string; accessToken?: string } }>(
+    'POST',
+    '/api/auth-engine/login',
+    { email, password }
+  );
+
+  const token = response.token || response.accessToken || response.data?.token || response.data?.accessToken;
+  if (!token) {
+    throw new Error('Sochiot auth login did not return a token');
+  }
+
+  // 3. Cache for 14 min
+  await redis.set(SOCHIOT_TOKEN_CACHE_KEY, token, 'EX', SOCHIOT_TOKEN_TTL_SECONDS);
+  logger.info('Sochiot service token cached for 14 minutes');
+
+  return token;
+}

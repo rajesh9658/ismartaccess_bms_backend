@@ -1,0 +1,234 @@
+import { TenantAreaRepository } from './tenant-area.repository';
+import { CreateTenantAreaInput, UpdateTenantAreaInput } from './tenant-area.dto';
+import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
+import { TenantService } from '../tenant/tenant.service';
+import { ZoneService } from '../zone/zone.service';
+import { prisma } from '../../config/prisma';
+import { redis, redisKey } from '../../config/redis';
+import logger from '../../common/utils/logger';
+
+const tenantService = new TenantService();
+const zoneService = new ZoneService();
+
+export class TenantAreaService {
+  private repository: TenantAreaRepository;
+
+  constructor() {
+    this.repository = new TenantAreaRepository();
+  }
+
+  /**
+   * Create a new area
+   */
+  async create(tenantId: string, zoneId: string, data: CreateTenantAreaInput, userId?: string) {
+    // Validate tenant and zone exist
+    await tenantService.findById(tenantId);
+    await zoneService.findById(zoneId);
+
+    // Check if area with same name exists in zone
+    const existing = await prisma.tenantArea.findFirst({
+      where: {
+        zoneId,
+        name: data.name,
+        deletedAt: null,
+      },
+    });
+
+    if (existing) {
+      throw new ConflictError(
+        `Area with name "${data.name}" already exists in this zone`,
+        'DUPLICATE_AREA_NAME'
+      );
+    }
+
+    const area = await this.repository.create(tenantId, zoneId, data);
+
+    // Invalidate cache
+    await this.invalidateCache(area.id);
+
+    logger.info(`Area created: ${area.name} (${area.id})`, {
+      tenantId,
+      zoneId,
+      userId,
+    });
+
+    return area;
+  }
+
+  /**
+   * Get area by ID with cache
+   */
+  async findById(areaId: string) {
+    // Check cache
+    const cacheKey = redisKey('area', areaId);
+    const cached = await redis.get(cacheKey);
+    
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
+    const area = await this.repository.findById(areaId);
+    if (!area) {
+      throw new NotFoundError(`Area with id ${areaId} not found`, 'AREA_NOT_FOUND');
+    }
+
+    // Cache for 5 minutes
+    await redis.set(cacheKey, JSON.stringify(area), 'EX', 300);
+
+    return area;
+  }
+
+  /**
+   * Get all areas with optional zoneId
+   */
+  async findAll(zoneId: string | undefined, page: number, pageSize: number, filters?: any) {
+    if (zoneId) {
+      await zoneService.findById(zoneId);
+    }
+    const skip = (page - 1) * pageSize;
+    return this.repository.findAll(zoneId, skip, pageSize, filters);
+  }
+
+  /**
+   * Get all areas for a tenant
+   */
+  async findAllByTenant(tenantId: string, page: number, pageSize: number, filters?: any) {
+    await tenantService.findById(tenantId);
+    const skip = (page - 1) * pageSize;
+    return this.repository.findAllByTenant(tenantId, skip, pageSize, filters);
+  }
+
+  /**
+   * Update area
+   */
+  async update(areaId: string, data: UpdateTenantAreaInput, userId?: string) {
+    const area = await this.findById(areaId);
+
+    // Check name uniqueness if changing
+    if (data.name && data.name !== area.name) {
+      const existing = await prisma.tenantArea.findFirst({
+        where: {
+          zoneId: area.zoneId,
+          name: data.name,
+          deletedAt: null,
+        },
+      });
+      if (existing && existing.id !== areaId) {
+        throw new ConflictError(
+          `Area with name "${data.name}" already exists in this zone`,
+          'DUPLICATE_AREA_NAME'
+        );
+      }
+    }
+
+    if (data.status === 'ACTIVE') {
+      (data as any).deletedAt = null;
+    }
+
+    const updated = await this.repository.update(areaId, data);
+
+    // Invalidate cache
+    await this.invalidateCache(areaId);
+
+    logger.info(`Area updated: ${updated.name} (${updated.id})`, {
+      tenantId: area.tenantId,
+      zoneId: area.zoneId,
+      userId,
+      changes: Object.keys(data),
+    });
+
+    return updated;
+  }
+
+  /**
+   * Delete area (soft delete)
+   */
+  async delete(areaId: string, userId?: string) {
+    const area = await this.findById(areaId);
+
+    // Check if area has active sites
+    const sites = await prisma.site.findMany({
+      where: { areaId, isActive: true },
+    });
+
+    if (sites.length > 0) {
+      // Soft delete all sites first
+      for (const site of sites) {
+        await prisma.site.update({
+          where: { id: site.id },
+          data: { isActive: false },
+        });
+      }
+    }
+
+    const deleted = await this.repository.softDelete(areaId);
+
+    // Invalidate cache
+    await this.invalidateCache(areaId);
+
+    logger.info(`Area deleted: ${area.name} (${area.id})`, {
+      tenantId: area.tenantId,
+      zoneId: area.zoneId,
+      userId,
+    });
+
+    return deleted;
+  }
+
+  /**
+   * Reactivate area (clears deletedAt, sets status to ACTIVE, and restores sites)
+   */
+  async reactivate(areaId: string, userId?: string) {
+    const area = await prisma.tenantArea.findUnique({
+      where: { id: areaId },
+    });
+
+    if (!area) {
+      throw new NotFoundError(`Area ${areaId} not found`, 'AREA_NOT_FOUND');
+    }
+
+    const reactivated = await prisma.tenantArea.update({
+      where: { id: areaId },
+      data: { deletedAt: null, status: 'ACTIVE' },
+    });
+
+    // Reactivate associated sites
+    await prisma.site.updateMany({
+      where: { areaId },
+      data: { isActive: true },
+    });
+
+    await this.invalidateCache(areaId);
+
+    logger.info(`Area reactivated: ${reactivated.name} (${reactivated.id})`, {
+      tenantId: area.tenantId,
+      zoneId: area.zoneId,
+      userId,
+    });
+
+    return reactivated;
+  }
+
+  /**
+   * Get area hierarchy
+   */
+  async getHierarchy(areaId: string) {
+    await this.findById(areaId);
+    return this.repository.getHierarchy(areaId);
+  }
+
+  /**
+   * Get area stats
+   */
+  async getStats(areaId: string) {
+    await this.findById(areaId);
+    return this.repository.getStats(areaId);
+  }
+
+  /**
+   * Invalidate area cache
+   */
+  private async invalidateCache(areaId: string) {
+    await redis.del(redisKey('area', areaId));
+  }
+}

@@ -11,6 +11,7 @@ import { AppError } from '../errors/AppError';
  */
 interface SuccessResponse<T = any> {
   success: true;
+  message?: string;
   data: T;
   meta?: Record<string, any>;
 }
@@ -33,6 +34,7 @@ interface ErrorResponse {
  * @param res - Express response object
  * @param data - Response data payload
  * @param meta - Optional metadata (pagination, etc.)
+ * @param message - Optional message
  * 
  * @example
  * sendSuccess(res, { id: '123', name: 'Site A' });
@@ -41,13 +43,18 @@ interface ErrorResponse {
 export function sendSuccess<T>(
   res: Response,
   data: T,
-  meta?: Record<string, any>
+  meta?: Record<string, any>,
+  message?: string
 ): void {
   const response: SuccessResponse<T> = {
     success: true,
     data,
   };
   
+  if (message) {
+    response.message = message;
+  }
+
   if (meta) {
     response.meta = meta;
   }
@@ -71,6 +78,7 @@ export function sendError(res: Response, error: Error | AppError): void {
       error: {
         code: error.code,
         message: error.message,
+        details: (error as any).details,
       },
     };
     res.status(error.statusCode).json(response);
@@ -79,11 +87,12 @@ export function sendError(res: Response, error: Error | AppError): void {
     const response: ErrorResponse = {
       success: false,
       error: {
-        code: 'UNKNOWN_ERROR',
+        code: (error as any).code || 'UNKNOWN_ERROR',
         message: error.message || 'An unknown error occurred',
+        details: (error as any).details,
       },
     };
-    res.status(500).json(response);
+    res.status((error as any).statusCode || 500).json(response);
   }
 }
 

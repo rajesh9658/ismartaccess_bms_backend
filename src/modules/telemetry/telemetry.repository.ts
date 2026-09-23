@@ -8,17 +8,29 @@ import { SnapshotInterval } from '../../generated/prisma/client';
 export class TelemetryRepository {
   async getSnapshots(
     deviceId: number,
-    fieldKey: string,
-    interval: SnapshotInterval,
-    from: Date,
-    to: Date
+    fieldKey?: string,
+    interval: SnapshotInterval = SnapshotInterval.HOURLY,
+    from?: Date,
+    to?: Date,
+    settingId?: number,
+    settingIds?: number[]
   ) {
+    const orClauses: any[] = [];
+    if (settingIds && settingIds.length > 0) {
+      orClauses.push({ settingId: { in: settingIds } });
+    } else if (settingId) {
+      orClauses.push({ settingId });
+    }
+    if (fieldKey) {
+      orClauses.push({ fieldKey });
+    }
+
     const snapshots = await prisma.telemetrySnapshot.findMany({
       where: {
         deviceId: String(deviceId),
-        fieldKey,
         interval,
-        windowStart: { gte: from, lte: to },
+        ...(from && to ? { windowStart: { gte: from, lte: to } } : {}),
+        ...(orClauses.length > 0 ? { OR: orClauses } : {}),
       },
       orderBy: { windowStart: 'asc' },
     });
@@ -35,6 +47,10 @@ export class TelemetryRepository {
           include: {
             profile: {
               select: { fieldMappings: true },
+            },
+            settings: {
+              where: { isActive: true, isTelemetry: true, isCommand: false },
+              select: { id: true, sochiotFieldName: true, displayName: true, unit: true, isCumulative: true },
             },
           },
         },
@@ -54,6 +70,10 @@ export class TelemetryRepository {
       include: {
         profile: {
           select: { fieldMappings: true },
+        },
+        settings: {
+          where: { isActive: true, isTelemetry: true, isCommand: false },
+          select: { id: true, sochiotFieldName: true, displayName: true, unit: true, isCumulative: true },
         },
         area: {
           select: { id: true, name: true },
@@ -82,19 +102,48 @@ export class TelemetryRepository {
             id: true,
             name: true,
             sochiotDeviceIds: true,
+            settings: {
+              where: {
+                isActive: true,
+                isCommand: false,
+                isTelemetry: true,
+                OR: [
+                  { isCumulative: true },
+                  { unit: { equals: 'KWH', mode: 'insensitive' } },
+                  { sochiotFieldName: { equals: 'KWH', mode: 'insensitive' } },
+                ],
+              },
+              select: {
+                id: true,
+                sochiotFieldName: true,
+                isCumulative: true,
+              },
+            },
           },
         },
       },
       orderBy: { displayOrder: 'asc' },
     });
+
+    const settingIds: number[] = [];
+    for (const group of energyGroups) {
+      for (const device of group.devices) {
+        for (const s of (device as any).settings || []) {
+          settingIds.push(s.id);
+        }
+      }
+    }
     
-    // Get telemetry snapshots for KWH field
+    // Get telemetry snapshots for KWH field or cumulative settingIds
     const snapshots = await prisma.telemetrySnapshot.findMany({
       where: {
         siteId: String(siteId),
-        fieldKey: { equals: 'KWH', mode: 'insensitive' },
         interval: SnapshotInterval.DAILY,
         windowStart: { gte: from, lte: to },
+        OR: [
+          { fieldKey: { equals: 'KWH', mode: 'insensitive' } },
+          ...(settingIds.length > 0 ? [{ settingId: { in: settingIds } }] : []),
+        ],
       },
     });
     

@@ -18,11 +18,24 @@ const logFormat = winston.format.combine(
   winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
   winston.format.errors({ stack: true }),
   winston.format.splat(),
-  winston.format.json(),
-  winston.format.printf(({ timestamp, level, message, stack, ...meta }) => {
+  winston.format.printf((info) => {
+    const { timestamp, level, message, stack } = info;
+
+    const meta: Record<string, any> = {};
+    for (const [key, val] of Object.entries(info)) {
+      if (['timestamp', 'level', 'message', 'stack'].includes(key)) continue;
+      if (val instanceof Error) {
+        const { message: errMsg, name: errName, stack: errStack, ...restErr } = val as any;
+        meta[key] = { message: errMsg, name: errName, stack: errStack, ...restErr };
+      } else {
+        meta[key] = val;
+      }
+    }
+
     const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(meta)}` : '';
     const stackStr = stack ? `\n${stack}` : '';
-    return `${timestamp} [${level.toUpperCase()}]: ${message}${metaStr}${stackStr}`;
+    const msgStr = typeof message === 'object' ? JSON.stringify(message) : (message ?? '');
+    return `${timestamp} [${level.toUpperCase()}]: ${msgStr}${metaStr}${stackStr}`;
   })
 );
 

@@ -1,6 +1,6 @@
 import { BuildingRepository } from './building.repository';
 import { CreateBuildingInput, UpdateBuildingInput } from './building.dto';
-import { NotFoundError } from '../../common/errors/HttpErrors';
+import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SiteService } from '../site/site.service';
 
 const siteService = new SiteService();
@@ -24,7 +24,10 @@ export class BuildingService {
   }
 
   async create(siteId: number, data: CreateBuildingInput) {
-    await this.validateSite(siteId);
+    const site = await this.validateSite(siteId);
+    if (!site.isActive) {
+      throw new BadRequestError('Cannot create building in an inactive site', 'SITE_INACTIVE');
+    }
     return this.repository.create(siteId, data);
   }
 

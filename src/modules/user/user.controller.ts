@@ -9,6 +9,8 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { BadRequestError } from '../../common/errors/HttpErrors';
+import { UserStatus } from '../../generated/prisma/client';
 
 const userService = new UserService();
 
@@ -56,8 +58,18 @@ export class UserController {
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const validated = createUserSchema.parse(req.body);
-    const siteId = validated.siteId || req.siteId;
+    let siteId = validated.siteId || req.siteId;
     
+    // Auto-extract siteId from zoneLocations if not explicitly provided
+    if (!siteId && validated.zoneLocations) {
+      const siteNode = validated.zoneLocations.find(
+        (z: any) => z.zoneNodeType === 'SITE'
+      );
+      if (siteNode && siteNode.zoneNodeId && !isNaN(Number(siteNode.zoneNodeId))) {
+        siteId = Number(siteNode.zoneNodeId);
+      }
+    }
+
     if (!siteId) {
       res.status(400).json({ error: 'Provide siteId in request body' });
       return;
@@ -79,7 +91,7 @@ export class UserController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
-    const { search, roleId, enabled, siteId: querySiteId } = userQuerySchema.parse(req.query);
+    const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled } = userQuerySchema.parse(req.query);
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
@@ -90,8 +102,10 @@ export class UserController {
       pageSize,
       {
         search,
-        roleId,
-        enabled,
+        role,
+        status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
+        scopeType,
+        scopeId,
       }
     );
 
@@ -100,21 +114,11 @@ export class UserController {
   });
 
   /**
-   * GET /api/v1/users/:userId
-   * Get user by ID
-   */
-  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
-    const user = await userService.getUserById(userId, req.user, req.siteId);
-    sendSuccess(res, user);
-  });
-
-  /**
    * GET /api/v1/users/me
    * Get current user profile
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.user.id);
+    const userId = req.user.id;
     
     const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
     let featurePermissions: Record<string, boolean> = {};
@@ -130,7 +134,7 @@ export class UserController {
     } else if (req.siteId) {
       try {
         const localUser = await userService.getUserById(userId, req.user, req.siteId);
-        featurePermissions = ((localUser as any)?.featurePermissions || {}) as Record<string, boolean>;
+        featurePermissions = ((localUser as any)?.features || (localUser as any)?.featurePermissions || {}) as Record<string, boolean>;
       } catch (error) {
         // Not locally found
       }
@@ -153,22 +157,27 @@ export class UserController {
   });
 
   /**
+   * GET /api/v1/users/:userId
+   * Get user by ID
+   */
+  static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+    const user = await userService.getUserById(userId, req.user, req.siteId);
+    sendSuccess(res, user);
+  });
+
+  /**
    * GET /api/v1/users/scope/:scopeType/:scopeId
    * Get users by scope
    */
   static getByScope = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const { page, pageSize } = parsePagination(req.query);
-    const { search, roleId, enabled } = userQuerySchema.parse(req.query);
-    const siteId = req.params.scopeType === 'SITE' ? Number(req.params.scopeId) : req.siteId;
-
-    const { data, total } = await userService.getUsers(siteId, page, pageSize, {
-      search,
-      roleId,
-      enabled,
-    });
-
-    const meta = buildMeta(total, page, pageSize);
-    sendSuccess(res, data, meta);
+    const scopeType = req.params.scopeType as string;
+    const scopeId = req.params.scopeId as string;
+    const users = await userService.getUsersByScope(
+      scopeType as any,
+      scopeId
+    );
+    sendSuccess(res, users);
   });
 
   /**
@@ -176,7 +185,7 @@ export class UserController {
    * Update user
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
     const validated = updateUserSchema.parse(req.body);
 
     const user = await userService.updateUser(
@@ -195,7 +204,7 @@ export class UserController {
    * Delete user (hard delete)
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
 
     await userService.deleteUser(userId, req.token, req.user, req.siteId);
     sendSuccess(res, { message: 'User deleted successfully' });
@@ -206,7 +215,7 @@ export class UserController {
    * Sync user from Sochiot
    */
   static sync = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
 
     const user = await userService.syncUserFromSochiot(userId, req.token);
     sendSuccess(res, user);
@@ -217,7 +226,7 @@ export class UserController {
    * Update user's feature permissions
    */
   static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = Number(req.params.userId);
+    const userId = req.params.userId as string;
     const { permissions } = req.body;
 
     const user = await userService.updateFeaturePermissions(
@@ -228,5 +237,79 @@ export class UserController {
     );
 
     sendSuccess(res, user);
+  });
+
+  /**
+   * POST /api/v1/users/:userId/change-password
+   * Admin change user password
+   */
+  static changePassword = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+    const { password, newPassword } = req.body;
+    const targetPassword = password || newPassword;
+
+    if (!targetPassword || typeof targetPassword !== 'string' || targetPassword.length < 6) {
+      throw new BadRequestError('Password must be at least 6 characters long', 'INVALID_PASSWORD');
+    }
+
+    const user = await userService.adminChangePassword(
+      userId,
+      targetPassword,
+      req.user,
+      req.siteId
+    );
+
+    sendSuccess(res, { message: 'Password updated successfully', user });
+  });
+
+  /**
+   * POST /api/v1/users/:userId/unlock
+   * Admin unlock user account
+   */
+  static unlock = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.params.userId as string;
+
+    const user = await userService.unlockUser(
+      userId,
+      req.user,
+      req.siteId
+    );
+
+    sendSuccess(res, { message: 'User account unlocked successfully', user });
+  });
+
+  /**
+   * GET /api/v1/users/site/:siteId
+   * Get all BMS users for a site
+   */
+  static getAllUsersOfSite = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const siteId = Number(req.params.siteId);
+    
+    // Authorization check
+    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    if (!isSuperAdmin && req.siteId !== siteId) {
+      res.status(403).json({ 
+        success: false, 
+        error: { message: 'Access denied: You can only view users for your own site', code: 'ACCESS_DENIED' } 
+      });
+      return;
+    }
+
+    const { page, pageSize } = parsePagination(req.query);
+    const { search, role, status, enabled } = userQuerySchema.parse(req.query);
+    
+    const { data, total } = await userService.getUsers(
+      siteId,
+      page,
+      pageSize,
+      {
+        search,
+        role,
+        status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
+      }
+    );
+
+    const meta = buildMeta(total, page, pageSize);
+    sendSuccess(res, data, meta);
   });
 }

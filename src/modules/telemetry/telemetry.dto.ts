@@ -7,7 +7,9 @@ import { SnapshotInterval } from '../../generated/prisma/client';
 
 // Snapshot query params
 export const snapshotQuerySchema = z.object({
-  fieldKey: z.string().min(1, 'fieldKey is required'),
+  fieldKey: z.string().min(1).optional(),
+  settingId: z.coerce.number().int().positive().optional(),
+  settingIds: z.string().optional(),
   interval: z.nativeEnum(SnapshotInterval).default(SnapshotInterval.HOURLY),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),

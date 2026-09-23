@@ -24,8 +24,8 @@ export async function connectMongo(): Promise<void> {
     await mongoose.connect(env.MONGODB_URI, {
       // READ ONLY configuration - prevent accidental writes
       readPreference: 'secondaryPreferred',
-      maxPoolSize: 10,
-      minPoolSize: 2,
+      maxPoolSize: 50,
+      minPoolSize: 5,
     });
 
     isConnected = true;

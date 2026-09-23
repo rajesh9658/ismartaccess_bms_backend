@@ -5,7 +5,11 @@ import { SnapshotInterval } from '../generated/prisma/client';
 const toIST = (date: Date): Date => {
   return new Date(date.getTime() + 5.5 * 60 * 60 * 1000);
 };
-
+/**
+ * ⚠️ DEPRECATED & DORMANT (DO NOT USE)
+ * This repository manages writes/reads to `telemetry_aggregates`, which is superseded by `telemetry_snapshots`.
+ * Retained temporarily to prevent breakage; planned for full removal.
+ */
 export class TelemetryAggregateRepository {
   /**
    * Idempotently upsert a single telemetry aggregate record (stored in IST)
@@ -14,6 +18,7 @@ export class TelemetryAggregateRepository {
     siteId: number;
     deviceId: number;
     fieldKey: string;
+    settingId?: number | null;
     interval: SnapshotInterval;
     windowStart: Date;
     windowEnd: Date;
@@ -38,6 +43,7 @@ export class TelemetryAggregateRepository {
         },
       },
       update: {
+        settingId: data.settingId,
         avgValue: data.avgValue,
         minValue: data.minValue,
         maxValue: data.maxValue,
@@ -52,6 +58,7 @@ export class TelemetryAggregateRepository {
         siteId: data.siteId,
         deviceId: data.deviceId,
         fieldKey: data.fieldKey,
+        settingId: data.settingId,
         interval: data.interval,
         windowStart: istStart,
         windowEnd: istEnd,
@@ -73,6 +80,7 @@ export class TelemetryAggregateRepository {
     siteId: number;
     deviceId: number;
     fieldKey: string;
+    settingId?: number | null;
     interval: SnapshotInterval;
     windowStart: Date;
     windowEnd: Date;

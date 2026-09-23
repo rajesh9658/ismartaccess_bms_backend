@@ -35,8 +35,8 @@ async sendCommand(
     const device = await deviceService.findById(siteId, deviceId);
     
     // Validate field is commandable
-    const profile = await profileService.findById(device.profileId);
-    const fieldMappings = profile.fieldMappings as Record<string, any>;
+    const profile = device.profileId ? await profileService.findById(device.profileId) : null;
+    const fieldMappings = (profile?.fieldMappings || {}) as Record<string, any>;
     const fieldDef = fieldMappings[data.fieldKey];
     
     if (!fieldDef || !fieldDef.isCommand) {

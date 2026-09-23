@@ -1,0 +1,352 @@
+enum DeviceCategory {
+  ENERGY_METER
+  MAIN_ENERGY_METER
+  SUB_ENERGY_METER
+  UG_TANK
+  AG_TANK
+  PUMP
+  VALVE
+  GENERATOR
+  LT_PANEL
+  FIRE_PUMP
+  HVAC_CHILLER
+  HVAC_AHU
+  HVAC_COOLING_TOWER
+  VRV
+  AQI_SENSOR
+  BREAKER
+  STP
+  WTP
+  LIFT
+  LIGHTING
+  FIRE_PANEL
+  CONTROLLER
+  SENSOR
+  AC
+  OTHER
+}
+
+enum AreaScope {
+  SITE
+  BUILDING
+}
+
+enum FunctionalSystem {
+  WATER_SUPPLY
+  SEWAGE
+  WATER_TREATMENT
+  DG_POWER
+  ELECTRICAL
+  FIRE_SAFETY
+  HVAC
+  LIGHTING_CONTROL
+  LIFT_ELEVATOR
+  AIR_QUALITY
+  GENERIC
+}
+
+enum ReportScope {
+  SITE
+  BUILDING
+  AREA
+  DEVICE
+  ENERGY_GROUP
+}
+
+enum ReportType {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum ReportStatus {
+  PENDING
+  GENERATING
+  READY
+  FAILED
+}
+
+enum CommandStatus {
+  SENT
+  ACKNOWLEDGED
+  FAILED
+}
+
+enum ActionSource {
+  USER
+  RULE_ENGINE
+  SCHEDULE
+  SYSTEM
+}
+
+enum SnapshotInterval {
+  MIN_15
+  HOURLY
+  DAILY
+  MONTHLY
+}
+
+enum AlarmState {
+  NORMAL
+  WARNING
+  ALARM
+  CRITICAL
+  MAINTENANCE
+  INACTIVE
+  SENSOR_FAULT
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum FieldDataType {
+  FLOAT
+  INTEGER
+  BOOLEAN
+  STRING
+  ENUM
+}
+
+enum UserType {
+  SYSTEM
+  ORGANIZATION
+  INSTALLATION
+}
+
+enum UserRoleType {
+  SUPER_ADMIN
+  ORG_ADMIN
+  ZONE_MANAGER
+  AREA_MANAGER
+  LOCATION_MANAGER
+  UNIT_MANAGER
+  OPERATOR
+  INSTALLER
+  VIEWER
+}
+
+enum displayName {
+  ON
+  OFF
+  OPEN
+  CLOSE
+}
+
+enum deviceSyncStatus {
+  SYNCING
+  SYNCED
+  NOTSYNCED
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum CompanyStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum TenantStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum SubscriptionType {
+  PREMIUM
+  BASIC
+  FREE
+  TRIAL
+}
+
+enum SubscriptionPeriod {
+  MONTHLY
+  QUARTERLY
+  YEARLY
+  TEST
+  NO_LICENSE
+}
+
+enum BMSServiceTemplate {
+  V1
+  V2
+  V3
+  DEFAULT
+  CUSTOM
+}
+
+
+enum ZoneStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum AreaStatus {
+  ACTIVE
+  INACTIVE
+}
+
+
+enum AssetType {
+  BUILDING
+  FLOOR
+  AREA
+  ROOM
+  CUBICLE
+  EQUIPMENT
+  MACHINE
+  LINE
+  PANEL
+  DG
+  LT_ROOM
+  PUMP_ROOM
+  OTHER
+}
+
+enum AssetStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+}
+
+// ============================================================
+// SIMPLIFIED USER MANAGEMENT ENUMS
+// ============================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MANAGER
+  OPERATOR
+  ZONE_MANAGER
+  ZONE_OPERATOR
+  ZONE_VIEWER
+  AREA_MANAGER
+  AREA_OPERATOR
+  AREA_VIEWER
+  SITE_INCHARGE
+  SITE_OPERATOR
+  SITE_VIEWER
+  INSTALLER
+  VIEWER
+}
+
+enum ScopeType {
+  COMPANY
+  TENANT
+  ZONE
+  AREA
+  SITE
+  ASSET
+}
+
+enum AccessLevel {
+  READ
+  WRITE
+  BOTH
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  PENDING
+  SUSPENDED
+}
+
+// ============================================================
+// DEVICE TEMPLATE & WIDGET ENUMS
+// ============================================================
+
+enum TemplateType {
+  TANKS
+  AQI
+  ENERGY_METER
+  PUMPS
+  GENERATOR
+  HVAC
+  CUSTOM
+}
+
+enum TemplateView {
+  DEFAULT
+  V1
+  V2
+  V3
+}
+
+enum DashboardView {
+  V1
+  V2
+  V3
+}
+
+enum TelemetryType {
+  AVERAGE
+  ABSOLUTE
+}
+
+enum ReportWidgetType {
+  OVERALL
+  INDIVIDUAL
+  BOTH
+}
+
+enum SamplingInterval {
+  MIN_15
+  HOURLY
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+// ============================================================
+// SITE TEMPLATES & FEATURES ENUMS
+// ============================================================
+
+enum SiteTemplate {
+  SMART_DG        @map("Smart-DG")
+  ENERGY_METER    @map("EnergyMeter")
+  AIR_COMPRESSOR  @map("AirCompressor")
+  SOLAR_SYSTEM    @map("SolarSystem")
+  PUMPS           @map("Pumps")
+  CHILLERS        @map("Chillers")
+  AHUS            @map("AHUs")
+  COOLING_TOWERS  @map("Cooling-Towers")
+  BOILERS         @map("Boilers")
+  HVAC_SYSTEM     @map("HVAC-System")
+}
+
+enum SiteFeature {
+  DASHBOARD        @map("Dashboard")
+  WATER_MANAGEMENT @map("Water-Management")
+  MOTORS           @map("Motors")
+  DG_SET           @map("DG-Set")
+  ALARM_SYSTEM     @map("Alarm-System")
+  LT_PANEL         @map("LT-Panel")
+  TRANSFORMER      @map("Transformer")
+  FIRE             @map("Fire")
+  TICKETING        @map("Ticketing")
+  SERVICE_HISTORY  @map("Service-History")
+  MAINTENANCE      @map("Maintenance")
+  ENERGY_METERING  @map("Energy-Metering")
+  DAILY_DPR        @map("Daily-DPR")
+  VRV              @map("VRV")
+  AQI_SENSOR       @map("AQI-Sensor")
+  HVAC             @map("HVAC")
+  AC               @map("AC")
+}

@@ -35,6 +35,11 @@ const envSchema = z.object({
 
   // JWT
   JWT_SECRET: z.string().min(10, 'JWT_SECRET must be at least 32 characters'),
+  JWT_ACCESS_SECRET: z.string().optional(),
+  JWT_REFRESH_SECRET: z.string().optional(),
+  JWT_ACCESS_EXPIRY: z.string().optional().default('900'),
+  JWT_REFRESH_EXPIRY: z.string().optional().default('604800'),
+  COOKIE_DOMAIN: z.string().optional(),
 
   // Config engine
   CONFIG_ENGINE_COMMAND_PATH: z.string().default('/v1/api/commands/device/111111/commands'),
@@ -43,11 +48,38 @@ const envSchema = z.object({
   // Reports
   REPORT_OUTPUT_DIR: z.string().default('./reports'),
 
+  // Frontend & Branding
+  FRONTEND_URL: z.string().optional().default('http://localhost:3000'),
+  COMPANY_NAME: z.string().optional().default('BMS Platform'),
+
+  // SMTP Configuration
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.string().optional(),
+  SMTP_SECURE: z.string().optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
+  SMTP_FROM_NAME: z.string().optional().default('iSmartAccess BMS'),
+  SMTP_REPLY_TO: z.string().optional(),
+  SMTP_TLS: z.string().optional(),
+
+  // Sochiot superadmin credentials (for service-to-service token)
+  USER_NAME: z.string().optional(),
+  SOCHIOT_EMAIL: z.string().optional(),
+  PASSWORD: z.string().optional(),
+  SOCHIOT_PASSWORD: z.string().optional(),
+
   // Auto-resync & backfill limits
   AUTO_RESYNC_WINDOW_DAYS: z.string().default('15').transform(Number),
   MAX_BACKFILL_DAYS: z.string().default('365').transform(Number),
   BACKFILL_BATCH_DAYS: z.string().default('1').transform(Number),
-});
+}).refine(
+  (data) => Boolean(data.SOCHIOT_EMAIL || data.USER_NAME),
+  { message: 'Either SOCHIOT_EMAIL or USER_NAME is required for Sochiot auth', path: ['SOCHIOT_EMAIL'] }
+).refine(
+  (data) => Boolean(data.SOCHIOT_PASSWORD || data.PASSWORD),
+  { message: 'Either SOCHIOT_PASSWORD or PASSWORD is required for Sochiot auth', path: ['SOCHIOT_PASSWORD'] }
+);
 
 const result = envSchema.safeParse(process.env);
 

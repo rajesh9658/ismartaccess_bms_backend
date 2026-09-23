@@ -9,6 +9,7 @@ import { redis } from './config/redis';
 import logger from './common/utils/logger';
 import { errorHandler } from './common/middleware/errorHandler';
 import { notFoundHandler } from './common/middleware/notFound';
+import cookieParser from 'cookie-parser';
 
 // Import routes
 import siteRoutes from './modules/site/site.routes';
@@ -26,6 +27,14 @@ import ticketRoutes from './modules/ticket/ticket.routes';
 import rawTelemetryRoutes from './modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from './modules/user/user.routes';
 import aqiDeviationRoutes from './modules/aqi-deviation/aqi-deviation.routes';
+import deviceRuleRoutes from './modules/device-rule/device_rule.routes';
+import companyRoutes from './modules/company/company.routes';
+import tenantRoutes from './modules/tenant/tenant.routes';
+import zoneRoutes from './modules/zone/zone.routes';
+import tenantAreaRoutes from './modules/tenant-area/tenant-area.routes';
+import assetRoutes from './modules/asset/asset.routes';
+import widgetRoutes, { standaloneWidgetRouter } from './modules/device/widget/widget.routes';
+import authRoutes from './modules/identity/auth.routes';
 
 /**
  * Express application factory
@@ -54,6 +63,9 @@ export function createApp() {
   // Body parsing
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+    // Cookie parsing
+  app.use(cookieParser());
   
   // Health check endpoint
   app.get('/health', (_req, res) => {
@@ -62,6 +74,9 @@ export function createApp() {
   
   // API routes
   const apiRouter = express.Router();
+  apiRouter.use('/auth', authRoutes);
+  apiRouter.use('/companies', companyRoutes);
+  apiRouter.use('/tenants', tenantRoutes);
   apiRouter.use('/users', userRoutes);
   apiRouter.use('/sites', siteRoutes);
   apiRouter.use('/sites/:siteId/buildings', buildingRoutes);
@@ -80,7 +95,17 @@ export function createApp() {
   apiRouter.use('/sites/:siteId/tickets', ticketRoutes);
   apiRouter.use('/sites/:siteId/aqi-deviation-range', aqiDeviationRoutes);
   apiRouter.use('/', globalResyncRouter);
-
+  apiRouter.use('/sites/:siteId/devices/:deviceId', deviceRuleRoutes);
+  apiRouter.use('/tenants/:tenantId/zones', zoneRoutes);
+  apiRouter.use('/zones', zoneRoutes);
+  apiRouter.use('/tenants/:tenantId/zones/:zoneId/areas', tenantAreaRoutes);
+  apiRouter.use('/tenants/:tenantId/areas', tenantAreaRoutes);
+  apiRouter.use('/areas', tenantAreaRoutes);
+  apiRouter.use('/sites/:siteId/assets', assetRoutes);
+  apiRouter.use('/assets', assetRoutes);
+  apiRouter.use('/sites/:siteId/devices/:deviceId/widgets', widgetRoutes);
+  apiRouter.use('/widgets', standaloneWidgetRouter);
+  
   app.use('/api/v1', apiRouter);
   
   // root check
@@ -113,9 +138,9 @@ export function createSocketIO(server: HttpServer): SocketServer {
   io.adapter(createAdapter(pubClient, subClient));
   
   logger.info('Socket.IO server configured with Redis adapter');
-  // Authentication middleware will be added in Sprint 3
+  // Authentication middleware will be added in future
   io.use((socket, next) => {
-    // Placeholder - will be implemented in Sprint 3
+    // Placeholder - will be implemented in future
     logger.debug(`Socket connection attempt from ${socket.id}`);
     next();
   });

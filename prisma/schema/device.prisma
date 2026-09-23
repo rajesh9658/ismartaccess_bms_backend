@@ -1,0 +1,259 @@
+model DeviceProfile {
+  id                String           @id @default(cuid())
+  name              String
+  category          DeviceCategory
+  functionalSystem  FunctionalSystem @default(GENERIC)
+  description       String?
+  fieldMappings     Json
+  defaultThresholds Json
+  dashboardConfig   Json?
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  devices Device[]
+
+  @@unique([category])
+  @@index([category])
+  @@index([functionalSystem])
+  @@map("device_profiles")
+}
+
+model Device {
+  id                Int      @id @default(autoincrement())
+  siteId            Int?
+  site              Site?    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  areaId            Int?
+  area              Area?    @relation(fields: [areaId], references: [id])
+  buildingId        Int?
+  building          Building? @relation(fields: [buildingId], references: [id])
+  energyGroupId     Int?
+  energyGroup       EnergyGroup? @relation(fields: [energyGroupId], references: [id])
+  profileId         String?
+  profile           DeviceProfile? @relation(fields: [profileId], references: [id])
+  liveFields        Json?
+  displayOrder      Int      @default(0)
+  sochiotTemplateId Int?
+  templateName      String?
+  sochiotMeta       Json?
+  thresholdConfig   Json?
+  roomNo            Int?     @default(0)
+  floorNo           Int?
+
+  assetId           String?
+  asset             Asset?   @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  
+  // Basic info
+  name              String
+  description       String?
+  serialNumber      String?
+  category          DeviceCategory
+  
+  // BMS Device ID (unique, optional for legacy records)
+  bmsDeviceId       String?  @unique @default(cuid())
+  
+  // Template configuration
+  templateType      TemplateType @default(CUSTOM)
+  templateView      TemplateView @default(DEFAULT)
+  dashboardView     DashboardView @default(V1)
+  
+  // Sochiot mapping
+  sochiotDeviceIds  Int[]    @default([])
+  
+  // Status
+  isActive          Boolean  @default(true)
+  installedAt       DateTime?
+  lastSeenAt        DateTime?
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  widgets           DeviceWidget[]
+  settings          DeviceSetting[]
+  rules             DeviceRule[]
+  commands          DeviceCommand[]
+  tickets           Ticket[]
+  actionLogs        ModuleActionLog[]
+  reportItems       ReportDevice[]
+  dgSessions        DgSession[]
+
+  @@index([siteId])
+  @@index([areaId])
+  @@index([buildingId])
+  @@index([assetId])
+  @@index([bmsDeviceId])
+  @@map("devices")
+}
+
+model DeviceWidget {
+  id                Int      @id @default(autoincrement())
+  deviceId          Int
+  device            Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  
+  // Widget identification
+  widgetId          String   // E1, E2, E3...
+  displayName       String
+  bmsName           String?
+  
+  // Sochiot mapping
+  moduleId          Int?
+  eventId           Int?
+  eventKey          String?
+  
+  // Status
+  isActive          Boolean  @default(true)
+  
+  // Telemetry configuration
+  telemetryType     TelemetryType @default(AVERAGE)
+  deviationRequired Boolean  @default(false)
+  lowerValue        Float?
+  upperValue        Float?
+  alarmRequired     Boolean  @default(false)
+  
+  // Report configuration
+  reportType        ReportWidgetType @default(OVERALL)
+  samplingInterval  SamplingInterval @default(MIN_15)
+  downloadable      Boolean  @default(false)
+  
+  // Attribute configuration
+  firmware          String?
+  dashboardView     String?
+  parentWidgetId    String?
+  parentSochiotId   String?
+  deviceSochiotId   Int?
+  moduleSochiotId   Int?
+  locationSochiotId Int?
+  installDate       DateTime?
+  installBy         String?
+  visitDate         DateTime?
+  
+  // Alarm configuration
+  alarmConfig       Json?
+  
+  // Display order
+  displayOrder      Int      @default(0)
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([deviceId, widgetId])
+  @@index([deviceId])
+  @@map("device_widgets")
+}
+
+model DeviceSetting {
+  id Int @id @default(autoincrement())
+
+  // Device relation
+  deviceId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  // Module grouping
+  moduleId   Int?
+  moduleName String?
+
+  // Sochiot mapping
+  sochiotFieldId   Int?
+  sochiotFieldName String
+
+  displayName String
+  dataType    FieldDataType
+
+  unit       String?
+  enumValues String[] @default([])
+
+  defaultThresholds Json?
+
+  warningHigh  Float?
+  criticalHigh Float?
+  warningLow   Float?
+  criticalLow  Float?
+
+  isCommand    Boolean @default(false)
+  commandAlias String?
+
+  lastsyncedat DateTime?
+  isActive     Boolean   @default(true)
+  isReadable   Boolean   @default(true)
+  isDisplayed  Boolean   @default(true)
+  graphable    Boolean   @default(true)
+  isTelemetry  Boolean   @default(true)
+  isCumulative Boolean   @default(false)
+
+  displayOrder Int @default(0)
+
+  meta Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  telemetrySnapshots  TelemetrySnapshot[]
+  telemetryAggregates TelemetryAggregate[]
+
+  @@unique([deviceId, sochiotFieldName])
+  @@index([deviceId])
+  @@index([deviceId, isCommand])
+  @@index([deviceId, isActive])
+  @@index([deviceId, isTelemetry])
+  @@map("device_settings")
+}
+
+// ============================================================
+// RULE ENGINE TABLES
+// ============================================================
+
+model DeviceCommand {
+  id                Int           @id @default(autoincrement())
+  siteId            Int
+  site              Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  deviceId          Int
+  device            Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  requestedByUserId String?
+  source            ActionSource
+  fieldKey          String
+  commandValue      String
+  sochiotPayload    Json?
+  sochiotResponse   Json?
+  status            CommandStatus @default(SENT)
+  sentAt            DateTime      @default(now())
+  acknowledgedAt    DateTime?
+  failedAt          DateTime?
+  errorMessage      String?
+  ipAddress         String?
+  userAgent         String?
+  metadata          Json?
+
+  @@index([deviceId])
+  @@index([siteId])
+  @@index([deviceId, sentAt])
+  @@index([requestedByUserId])
+  @@map("device_commands")
+}
+
+model ModuleActionLog {
+  id                Int          @id @default(autoincrement())
+  siteId            Int
+  site              Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  deviceId          Int
+  device            Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  action            String
+  source            ActionSource
+  performedByUserId String?
+  previousValue     String?
+  newValue          String?
+  metadata          Json?
+  ipAddress         String?
+  userAgent         String?
+  succeededAt       DateTime?
+  failedAt          DateTime?
+  failureReason     String?
+  createdAt         DateTime     @default(now())
+
+  @@index([deviceId, createdAt])
+  @@index([siteId, createdAt])
+  @@index([performedByUserId, createdAt])
+  @@map("module_action_logs")
+}

@@ -6,9 +6,11 @@ import {
     UpdateThresholdsInput,
     DeviceTemplateInput,
     DeviceSettingInput,
-    UpdateDeviceSettingsInput
+    UpdateDeviceSettingsInput,
+    RuleInput,
+    UpdateRuleInput
 } from './device.dto';
-import { NotFoundError, ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
+import { NotFoundError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { SiteService } from '../site/site.service';
 import { ProfileService } from '../profile/profile.service';
 import { BuildingService } from '../building/building.service';
@@ -18,8 +20,10 @@ import { ActionSource } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
-import { getDeviceById, getDeviceDetails, extractAccessibleLocationIds, BMSUser } from '../../common/utils/api-client';
+import { getDeviceById, getDeviceDetails, BMSUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
+import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
+import dayjs from 'dayjs';
 
 const siteService = new SiteService();
 const profileService = new ProfileService();
@@ -54,31 +58,37 @@ export class DeviceService {
     }
 
     private async validateRelations(siteId: number, data: CreateDeviceInput | UpdateDeviceInput) {
+        const checks: Promise<any>[] = [];
         if (data.profileId) {
-            await this.validateProfile(data.profileId);
+            checks.push(this.validateProfile(data.profileId));
         }
         if (data.areaId) {
-            await areaService.findById(siteId, data.areaId);
+            checks.push(areaService.findById(siteId, data.areaId));
         }
         if (data.buildingId) {
-            await buildingService.findById(siteId, data.buildingId);
+            checks.push(buildingService.findById(siteId, data.buildingId));
         }
         if (data.energyGroupId) {
-            await energyGroupService.findById(siteId, data.energyGroupId);
+            checks.push(energyGroupService.findById(siteId, data.energyGroupId));
         }
+        if (data.assetId) {
+            checks.push(
+                prisma.asset.findFirst({
+                    where: { id: data.assetId, siteId, deletedAt: null },
+                }).then((asset) => {
+                    if (!asset) {
+                        throw new NotFoundError(`Asset with id ${data.assetId} not found in site ${siteId}`, 'ASSET_NOT_FOUND');
+                    }
+                    return asset;
+                })
+            );
+        }
+        await Promise.all(checks);
     }
 
-    private async validateUniqueSochiotDeviceId(sochiotDeviceIds: number | number[], excludeId?: number) {
-        const ids = Array.isArray(sochiotDeviceIds) ? sochiotDeviceIds : [sochiotDeviceIds];
-        for (const id of ids) {
-            const existing = await this.repository.findBySochiotDeviceId(id);
-            if (existing && (!excludeId || existing.id !== excludeId)) {
-                throw new ConflictError(
-                    `Device with sochiotDeviceId ${id} already exists`,
-                    'DUPLICATE_SOCHIOT_DEVICE_ID'
-                );
-            }
-        }
+    private async validateUniqueSochiotDeviceId(_sochiotDeviceIds: number | number[], _excludeId?: number) {
+        // ponytail: A single sochiotDeviceId can be common across multiple devices (e.g. multi-channel meters, modular sensors, shared hardware gateways)
+        return;
     }
 
     private async logModuleAction(
@@ -156,9 +166,408 @@ export class DeviceService {
     }
 
     /**
-     * Create device from frontend template payload
-     * Frontend sends complete device data with settings and thresholds
-     * No automatic field import - use exactly what frontend provides
+     * Get field group based on field name
+     */
+    private getFieldGroup(fieldName: string): string {
+        if (fieldName.includes('condition')) return 'CONDITION';
+        if (fieldName.includes('comparison')) return 'COMPARISON';
+        if (fieldName.includes('consequence')) return 'CONSEQUENCE';
+        return 'GENERAL';
+    }
+
+    // ============================================================
+    // RULE ENGINE METHODS (NEW)
+    // ============================================================
+
+    /**
+     * Create rules for a device
+     */
+    async createRules(deviceId: number, rules: RuleInput[]): Promise<void> {
+        for (const ruleData of rules) {
+            const rule = await prisma.deviceRule.create({
+                data: {
+                    deviceId,
+                    name: ruleData.name,
+                    description: ruleData.description,
+                    ruleType: ruleData.ruleType || 'CONDITION',
+                    priority: ruleData.priority || 0,
+                    isActive: ruleData.isActive !== undefined ? ruleData.isActive : true,
+                    sochiotModuleId: ruleData.sochiotModuleId || 0,
+                    fields: {
+                        create: ruleData.fields.map((field, index) => ({
+                            fieldName: field.fieldName,
+                            displayName: field.displayName,
+                            fieldGroup: field.fieldGroup || this.getFieldGroup(field.fieldName),
+                            value: field.value || null,
+                            dataType: field.dataType || 'TEXT_SHORT',
+                            supportedValues: field.supportedValues || [],
+                            displayOrder: field.displayOrder || index,
+                            isRequired: field.isRequired !== undefined ? field.isRequired : true,
+                            moduleFieldMappingId: field.moduleFieldMappingId || null,
+                            settingFieldId: field.settingFieldId || null,
+                            sochiotFieldName: field.sochiotFieldName || field.fieldName,
+                        })),
+                    },
+                },
+                include: {
+                    fields: true,
+                },
+            });
+
+            logger.info(`Rule created: ${rule.name} for device ${deviceId}`);
+        }
+    }
+
+    /**
+     * Get all rules for a device
+     */
+    async getDeviceRules(deviceId: number) {
+        const rules = await prisma.deviceRule.findMany({
+            where: { deviceId, isActive: true },
+            include: {
+                fields: {
+                    orderBy: { displayOrder: 'asc' },
+                },
+            },
+            orderBy: { priority: 'desc' },
+        });
+
+        return rules;
+    }
+
+    /**
+     * Get a single rule by ID
+     */
+    async getDeviceRule(deviceId: number, ruleId: number) {
+        const rule = await prisma.deviceRule.findFirst({
+            where: { id: ruleId, deviceId },
+            include: {
+                fields: {
+                    orderBy: { displayOrder: 'asc' },
+                },
+            },
+        });
+
+        if (!rule) {
+            throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
+        }
+
+        return rule;
+    }
+
+    /**
+     * Update a rule (including condition type and consequence type)
+     */
+    async updateRule(
+        deviceId: number,
+        ruleId: number,
+        data: UpdateRuleInput,
+        userId?: string
+    ) {
+        // Verify rule belongs to device
+        const rule = await prisma.deviceRule.findFirst({
+            where: { id: ruleId, deviceId },
+        });
+
+        if (!rule) {
+            throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
+        }
+
+        // Update rule metadata
+        const updatedRule = await prisma.deviceRule.update({
+            where: { id: ruleId },
+            data: {
+                name: data.name,
+                description: data.description,
+                ruleType: data.ruleType,
+                priority: data.priority,
+                isActive: data.isActive,
+            },
+        });
+
+        // Update fields if provided
+        if (data.fields && data.fields.length > 0) {
+            for (const fieldData of data.fields) {
+                if (fieldData.id) {
+                    // Update existing field
+                    await prisma.deviceRuleField.update({
+                        where: { id: fieldData.id },
+                        data: {
+                            value: fieldData.value !== undefined ? fieldData.value : undefined,
+                            displayName: fieldData.displayName,
+                            fieldGroup: fieldData.fieldGroup,
+                            dataType: fieldData.dataType,
+                            supportedValues: fieldData.supportedValues,
+                            displayOrder: fieldData.displayOrder,
+                        },
+                    });
+                } else {
+                    // Create new field
+                    await prisma.deviceRuleField.create({
+                        data: {
+                            ruleId,
+                            fieldName: fieldData.fieldName,
+                            displayName: fieldData.displayName || fieldData.fieldName,
+                            fieldGroup: fieldData.fieldGroup || this.getFieldGroup(fieldData.fieldName),
+                            value: fieldData.value || null,
+                            dataType: fieldData.dataType || 'TEXT_SHORT',
+                            supportedValues: fieldData.supportedValues || [],
+                            displayOrder: fieldData.displayOrder || 0,
+                            isRequired: true,
+                        },
+                    });
+                }
+            }
+        }
+
+        // Log action
+        if (userId) {
+            await this.logModuleAction(
+                await this.getDeviceSiteId(deviceId),
+                deviceId,
+                'RULE_UPDATE',
+                ActionSource.USER,
+                userId,
+                JSON.stringify({ oldRule: rule }),
+                JSON.stringify({ newRule: updatedRule }),
+                true,
+                null
+            );
+        }
+
+        return this.getDeviceRule(deviceId, ruleId);
+    }
+
+    /**
+     * Update a single rule field (condition type, consequence type, etc.)
+     */
+    async updateRuleField(
+        deviceId: number,
+        ruleId: number,
+        fieldName: string,
+        value: string | null,
+        userId?: string
+    ) {
+        // Verify rule belongs to device
+        const rule = await prisma.deviceRule.findFirst({
+            where: { id: ruleId, deviceId },
+        });
+
+        if (!rule) {
+            throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
+        }
+
+        const updatedField = await prisma.deviceRuleField.update({
+            where: {
+                ruleId_fieldName: {
+                    ruleId,
+                    fieldName,
+                },
+            },
+            data: { value },
+        });
+
+        // Log action
+        if (userId) {
+            await this.logModuleAction(
+                await this.getDeviceSiteId(deviceId),
+                deviceId,
+                'RULE_FIELD_UPDATE',
+                ActionSource.USER,
+                userId,
+                JSON.stringify({ fieldName, oldValue: updatedField.value }),
+                JSON.stringify({ fieldName, newValue: value }),
+                true,
+                null
+            );
+        }
+
+        return updatedField;
+    }
+
+    /**
+     * Delete a rule (soft delete)
+     */
+    async deleteRule(deviceId: number, ruleId: number, userId?: string) {
+        // Verify rule belongs to device
+        const rule = await prisma.deviceRule.findFirst({
+            where: { id: ruleId, deviceId },
+        });
+
+        if (!rule) {
+            throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
+        }
+
+        // Soft delete
+        await prisma.deviceRule.update({
+            where: { id: ruleId },
+            data: { isActive: false },
+        });
+
+        // Log action
+        if (userId) {
+            await this.logModuleAction(
+                await this.getDeviceSiteId(deviceId),
+                deviceId,
+                'RULE_DELETE',
+                ActionSource.USER,
+                userId,
+                JSON.stringify({ ruleName: rule.name }),
+                'DELETED',
+                true,
+                null
+            );
+        }
+
+        return { success: true, message: `Rule ${ruleId} deleted` };
+    }
+
+    /**
+     * Sync rules from Sochiot device data
+     */
+    async syncRulesFromSochiot(deviceId: number, sochiotDeviceData: any, userId?: string) {
+        // Find rule modules in Sochiot data
+        const ruleModules = sochiotDeviceData.modules?.filter((m: any) =>
+            m.moduleTemplateVO?.moduleTypeVO?.name === 'RULE_ENGINE'
+        ) || [];
+
+        if (ruleModules.length === 0) {
+            logger.info(`No rule modules found in Sochiot data for device ${deviceId}`);
+            return [];
+        }
+
+        const syncedRules = [];
+
+        for (const ruleModule of ruleModules) {
+            // Extract fields from moduleFieldMappingVOS
+            const fields = (ruleModule.moduleFieldMappingVOS || []).map((mapping: any) => {
+                const settingField = mapping.settingFieldVO;
+                return {
+                    fieldName: settingField?.fieldName || mapping.fieldName,
+                    displayName: settingField?.displayName || mapping.displayName,
+                    fieldGroup: this.getFieldGroup(settingField?.fieldName || ''),
+                    value: mapping.currentValue,
+                    dataType: settingField?.dataType?.name || 'TEXT_SHORT',
+                    supportedValues: settingField?.supportedValues || [],
+                    moduleFieldMappingId: mapping.moduleFieldMappingId,
+                    settingFieldId: settingField?.id,
+                    sochiotFieldName: settingField?.fieldName,
+                    displayOrder: settingField?.displayOrder || 0,
+                };
+            });
+
+            // Create or update rule
+            const rule = await prisma.deviceRule.upsert({
+                where: {
+                    deviceId_name: {
+                        deviceId,
+                        name: ruleModule.name,
+                    },
+                },
+                update: {
+                    description: `Rule: ${ruleModule.name}`,
+                    ruleType: this.determineRuleType(ruleModule),
+                    sochiotModuleId: ruleModule.id,
+                    isActive: true,
+                },
+                create: {
+                    deviceId,
+                    name: ruleModule.name,
+                    description: `Rule: ${ruleModule.name}`,
+                    ruleType: this.determineRuleType(ruleModule),
+                    sochiotModuleId: ruleModule.id,
+                    isActive: true,
+                },
+            });
+
+            // Sync fields (upsert each field)
+            for (const fieldData of fields) {
+                await prisma.deviceRuleField.upsert({
+                    where: {
+                        ruleId_fieldName: {
+                            ruleId: rule.id,
+                            fieldName: fieldData.fieldName,
+                        },
+                    },
+                    update: {
+                        value: fieldData.value,
+                        displayName: fieldData.displayName,
+                        fieldGroup: fieldData.fieldGroup,
+                        dataType: fieldData.dataType,
+                        supportedValues: fieldData.supportedValues,
+                        moduleFieldMappingId: fieldData.moduleFieldMappingId,
+                        settingFieldId: fieldData.settingFieldId,
+                        sochiotFieldName: fieldData.sochiotFieldName,
+                        displayOrder: fieldData.displayOrder,
+                    },
+                    create: {
+                        ruleId: rule.id,
+                        fieldName: fieldData.fieldName,
+                        displayName: fieldData.displayName,
+                        fieldGroup: fieldData.fieldGroup,
+                        value: fieldData.value,
+                        dataType: fieldData.dataType,
+                        supportedValues: fieldData.supportedValues,
+                        moduleFieldMappingId: fieldData.moduleFieldMappingId,
+                        settingFieldId: fieldData.settingFieldId,
+                        sochiotFieldName: fieldData.sochiotFieldName,
+                        displayOrder: fieldData.displayOrder,
+                        isRequired: true,
+                    },
+                });
+            }
+
+            syncedRules.push(rule);
+        }
+
+        // Log action
+        if (userId) {
+            await this.logModuleAction(
+                await this.getDeviceSiteId(deviceId),
+                deviceId,
+                'RULES_SYNC',
+                ActionSource.USER,
+                userId,
+                null,
+                JSON.stringify({ syncedCount: syncedRules.length }),
+                true,
+                null
+            );
+        }
+
+        logger.info(`Synced ${syncedRules.length} rules for device ${deviceId}`);
+        return syncedRules;
+    }
+
+    /**
+     * Helper to determine rule type from module data
+     */
+    private determineRuleType(module: any): string {
+        const moduleName = module.name?.toLowerCase() || '';
+        if (moduleName.includes('schedule')) return 'SCHEDULE';
+        if (moduleName.includes('alarm')) return 'ALARM';
+        if (moduleName.includes('auto')) return 'AUTOMATION';
+        return 'CONDITION';
+    }
+
+    /**
+     * Helper to get device siteId
+     */
+    private async getDeviceSiteId(deviceId: number): Promise<number> {
+        const device = await prisma.device.findUnique({
+            where: { id: deviceId },
+            select: { siteId: true },
+        });
+        return device?.siteId || 0;
+    }
+
+    // ============================================================
+    // UPDATED EXISTING METHODS WITH RULE SUPPORT
+    // ============================================================
+
+    /**
+     * Create device from frontend template payload with rules
+     * Frontend sends complete device data with settings, thresholds, and rules
      */
     async createFromTemplate(
         siteId: number,
@@ -230,7 +639,7 @@ export class DeviceService {
             profileId = profile.id;
         }
 
-        // Build settings from template_settings - use EXACTLY what frontend sends
+        // Build settings from template_settings
         const settings: DeviceSettingInput[] = template.template_settings.map(setting => ({
             fieldId: setting.fieldId || null,
             moduleId: setting.moduleId,
@@ -239,7 +648,6 @@ export class DeviceService {
             dataType: setting.dataType,
             unit: setting.unit || null,
             enumValues: setting.enumValues || [],
-            // Use thresholds from frontend if provided
             warningHigh: setting.defaultThresholds?.warningHigh || setting.warningHigh || null,
             criticalHigh: setting.defaultThresholds?.criticalHigh || setting.criticalHigh || null,
             warningLow: setting.defaultThresholds?.warningLow || setting.warningLow || null,
@@ -249,10 +657,23 @@ export class DeviceService {
             isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
             isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
             graphable: setting.graphable !== undefined ? setting.graphable : true,
+            isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+            isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
             displayOrder: setting.displayOrder || 0,
             moduleName: setting.moduleName || null,
             meta: setting.meta || {},
         }));
+
+        // Validate relations if passed
+        if (template.areaId || template.buildingId || template.energyGroupId || template.assetId) {
+            await this.validateRelations(siteId, {
+                profileId,
+                areaId: template.areaId || undefined,
+                buildingId: template.buildingId || undefined,
+                assetId: template.assetId || undefined,
+                energyGroupId: template.energyGroupId || undefined,
+            } as any);
+        }
 
         // Build device create input
         const deviceInput: CreateDeviceInput = {
@@ -264,6 +685,7 @@ export class DeviceService {
             profileId: profileId,
             areaId: template.areaId || null,
             buildingId: template.buildingId || null,
+            assetId: template.assetId || null,
             roomNo: template.roomNo || null,
             floorNo: template.floorNo || null,
             energyGroupId: template.energyGroupId || null,
@@ -274,11 +696,12 @@ export class DeviceService {
             installedAt: template.installedAt || null,
         };
 
-        // Create device with settings
-        const device = await this.repository.create(siteId, deviceInput, settings);
+        // Create device with settings and rules
+        const device = await this.repository.create(siteId, deviceInput, settings, template.rules);
         if (!device) throw new Error('Device creation failed');
 
-        // STEP 2: Update sochiotMeta with module information if we have it
+
+        // STEP 3: Update sochiotMeta with module information if we have it
         if (sochiotMeta) {
             await this.repository.updateSochiotMeta(
                 device.id,
@@ -304,6 +727,7 @@ export class DeviceService {
                 templateName: template.name,
                 sochiotDeviceIds: template.sochiotDeviceIds,
                 settingsCount: settings.length,
+                rulesCount: template.rules?.length || 0,
                 hasModuleInfo: !!sochiotMeta,
             }),
             true,
@@ -318,6 +742,7 @@ export class DeviceService {
             deviceName: device.name,
             templateName: template.name,
             sochiotDeviceIds: template.sochiotDeviceIds,
+            rulesCount: template.rules?.length || 0,
             userId,
         });
 
@@ -473,23 +898,54 @@ export class DeviceService {
     }
 
     async update(
-        siteId: number,
+        siteId: number | undefined | null,
         deviceId: number,
         data: UpdateDeviceInput,
-        userId?: string,
+        userOrUserId?: BMSUser | string,
         ipAddress?: string,
         userAgent?: string
     ) {
-        const oldDevice = await this.findById(siteId, deviceId);
+        const userId = typeof userOrUserId === 'string' ? userOrUserId : userOrUserId?.id;
+        const user = typeof userOrUserId === 'object' ? userOrUserId : undefined;
+
+        // Fetch old device to verify existence and resolve siteId
+        let oldDevice: any;
+        if (siteId) {
+            oldDevice = await this.findById(siteId, deviceId);
+        } else {
+            oldDevice = await this.repository.findById(deviceId);
+            if (!oldDevice) {
+                throw new NotFoundError(`Device with id ${deviceId} not found`, 'DEVICE_NOT_FOUND');
+            }
+        }
+
+        const resolvedSiteId = siteId || oldDevice.siteId;
+
+        // Multi-tenant permission check: Ensure non-superadmin user has access to device's site
+        if (user && resolvedSiteId) {
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
+            if (!isSuperAdmin) {
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                const permittedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
+                if (!permittedSiteIds.has(resolvedSiteId)) {
+                    throw new ForbiddenError('You do not have access to this device or its site', 'FORBIDDEN_SITE_ACCESS');
+                }
+            }
+        }
 
         if (data.sochiotDeviceIds) {
             await this.validateUniqueSochiotDeviceId(data.sochiotDeviceIds, deviceId);
         }
-        if (data.profileId || data.areaId || data.buildingId || data.energyGroupId) {
-            await this.validateRelations(siteId, data);
+        if (resolvedSiteId && (data.profileId || data.areaId || data.buildingId || data.energyGroupId || data.assetId)) {
+            await this.validateRelations(resolvedSiteId, data);
         }
 
-        const updatedDevice = await this.repository.update(siteId, deviceId, data);
+        const updatedDevice = await this.repository.update(resolvedSiteId, deviceId, data);
         if (!updatedDevice) {
             throw new NotFoundError(`Device with id ${deviceId} not found`, 'DEVICE_NOT_FOUND');
         }
@@ -498,6 +954,7 @@ export class DeviceService {
         const rawSettings = data.template_settings || data.settings;
         if (rawSettings && Array.isArray(rawSettings)) {
             const settingsToUpdate: DeviceSettingInput[] = rawSettings.map(setting => ({
+                id: setting.id,
                 fieldId: setting.fieldId || null,
                 moduleId: setting.moduleId,
                 sochiotFieldName: setting.sochiotFieldName,
@@ -514,6 +971,8 @@ export class DeviceService {
                 isReadable: setting.isReadable !== undefined ? setting.isReadable : true,
                 isDisplayed: setting.isDisplayed !== undefined ? setting.isDisplayed : true,
                 graphable: setting.graphable !== undefined ? setting.graphable : true,
+                isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+                isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
                 displayOrder: setting.displayOrder || 0,
                 moduleName: setting.moduleName || null,
                 meta: setting.meta || {},
@@ -530,9 +989,9 @@ export class DeviceService {
             changes.push(`isActive: ${oldDevice.isActive} -> ${data.isActive}`);
         }
 
-        if (changes.length > 0) {
+        if (changes.length > 0 && resolvedSiteId) {
             await this.logModuleAction(
-                siteId,
+                resolvedSiteId,
                 deviceId,
                 'DEVICE_UPDATE',
                 ActionSource.USER,
@@ -547,15 +1006,18 @@ export class DeviceService {
         }
 
         // Invalidate cache
-        // Invalidate cache
-        const oldIds = (oldDevice.sochiotDeviceIds as number[]) || [];
-        for (const id of oldIds) {
+        const allIds = new Set<number>([
+            ...((oldDevice.sochiotDeviceIds as number[]) || []),
+            ...((updatedDevice?.sochiotDeviceIds as number[]) || []),
+            ...((data.sochiotDeviceIds as number[]) || []),
+        ]);
+        for (const id of allIds) {
             await redis.del(redisKey('dev', String(id)));
         }
 
-        logger.info(`Device updated`, { deviceId, changes: changes.join(', '), userId });
+        logger.info(`Device updated`, { deviceId, changes: changes.join(', '), userId, siteId: resolvedSiteId });
 
-        return this.findById(siteId, deviceId);
+        return resolvedSiteId ? this.findById(resolvedSiteId, deviceId) : this.repository.findById(deviceId);
     }
 
     async delete(siteId: number, deviceId: number, userId?: string, ipAddress?: string, userAgent?: string) {
@@ -629,9 +1091,10 @@ export class DeviceService {
                 for (const module of (configData.modules || [])) {
                     // Process eventFieldVOs (telemetry fields)
                     for (const eventField of (module.eventFieldVOS || [])) {
-                        // Check if this field already exists in settings
+                        // Check if this field already exists in settings - prefer stable hardware key (moduleId, eventField.id), fallback to fieldName
                         const existingSetting = device.settings?.find(
-                            s => s.sochiotFieldName === eventField.fieldName
+                            s => (eventField.id && s.sochiotFieldId === eventField.id && s.moduleId === module.id) ||
+                                 s.sochiotFieldName === eventField.fieldName
                         );
 
                         settingsToUpsert.push({
@@ -652,6 +1115,8 @@ export class DeviceService {
                             isReadable: true,
                             isDisplayed: true,
                             graphable: true,
+                            isTelemetry: existingSetting?.isTelemetry !== undefined ? existingSetting.isTelemetry : true,
+                            isCumulative: existingSetting?.isCumulative !== undefined ? existingSetting.isCumulative : isCumulativeEnergyField(eventField.fieldName, { displayName: eventField.displayName, unit: eventField.unit }),
                             displayOrder: existingSetting?.displayOrder || 0,
                             moduleName: module.name,
                             meta: {
@@ -665,7 +1130,8 @@ export class DeviceService {
                     // Process settingFieldVOList (configurable/setting fields)
                     for (const settingField of (module.settingFieldVOList || [])) {
                         const existingSetting = device.settings?.find(
-                            s => s.sochiotFieldName === settingField.fieldName
+                            s => (settingField.id && s.sochiotFieldId === settingField.id && s.moduleId === module.id) ||
+                                 s.sochiotFieldName === settingField.fieldName
                         );
 
                         settingsToUpsert.push({
@@ -686,6 +1152,8 @@ export class DeviceService {
                             isReadable: true,
                             isDisplayed: true,
                             graphable: true,
+                            isTelemetry: existingSetting?.isTelemetry !== undefined ? existingSetting.isTelemetry : false,
+                            isCumulative: existingSetting?.isCumulative !== undefined ? existingSetting.isCumulative : false,
                             displayOrder: existingSetting?.displayOrder || 0,
                             moduleName: module.name,
                             meta: {
@@ -793,10 +1261,10 @@ export class DeviceService {
 
     async getLiveFields(siteId: number, deviceId: number) {
         const device = await this.findById(siteId, deviceId);
-        const profile = await profileService.findById(device.profileId);
+        const profile = device.profileId ? await profileService.findById(device.profileId) : null;
         const settings = await this.repository.getSettings(deviceId);
 
-        const fieldMappings = profile.fieldMappings as Record<string, any>;
+        const fieldMappings = (profile?.fieldMappings || {}) as Record<string, any>;
         const liveFields = (device.liveFields as Record<string, any>) || {};
 
         // Create a map of settings by sochiotFieldName for quick lookup
@@ -815,7 +1283,7 @@ export class DeviceService {
 
             const thresholds = resolveThreshold(
                 device.thresholdConfig as Record<string, unknown> | null,
-                profile.defaultThresholds as Record<string, unknown>,
+                (profile?.defaultThresholds || {}) as Record<string, unknown>,
                 fieldKey
             );
 
@@ -877,7 +1345,7 @@ export class DeviceService {
         userAgent?: string
     ) {
         const device = await this.findById(siteId, deviceId);
-        const profile = await profileService.findById(device.profileId);
+        const profile = device.profileId ? await profileService.findById(device.profileId) : null;
         const settings = await this.repository.getSettings(deviceId);
 
         const settingsMap = new Map();
@@ -885,7 +1353,7 @@ export class DeviceService {
             settingsMap.set(setting.sochiotFieldName, setting);
         }
 
-        const fieldMappings = profile.fieldMappings as Record<string, any>;
+        const fieldMappings = (profile?.fieldMappings || {}) as Record<string, any>;
 
         // Validate all field keys exist
         for (const fieldKey of Object.keys(data.thresholds)) {
@@ -996,24 +1464,45 @@ export class DeviceService {
         let permittedSiteIds: number[] | undefined = undefined;
         
         if (user) {
-            const isSuperAdmin = user.permissions.includes('PERM_SUPER_ADMIN') || user.isRootUser;
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
             if (!isSuperAdmin) {
-                // Get permitted Sochiot location IDs
-                const locationIds = extractAccessibleLocationIds(user);
-                
-                // Query database Site table to map Sochiot location IDs to database Site IDs
-                const sites = await prisma.site.findMany({
-                    where: {
-                        sochiotLocationId: { in: locationIds }
-                    },
-                    select: { id: true }
-                });
-                
-                permittedSiteIds = sites.map(s => s.id);
+                // Fetch accessible sites for user based on role, tenant, zone, area, site, and zoneLocations
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                permittedSiteIds = accessibleSites.map((s: any) => s.id);
             }
         }
         
         return this.repository.findAllCrossSite(skip, pageSize, filters, permittedSiteIds);
+    }
+
+    async findByIdCrossSite(idOrBmsId: string | number, user?: BMSUser) {
+        const device = await this.repository.findByIdOrBmsId(idOrBmsId);
+        if (!device) {
+            throw new NotFoundError(`Device ${idOrBmsId} not found`, 'DEVICE_NOT_FOUND');
+        }
+
+        if (user && device.siteId) {
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
+            if (!isSuperAdmin) {
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                const permittedSiteIds = accessibleSites.map((s: any) => s.id);
+                if (!permittedSiteIds.includes(device.siteId)) {
+                    throw new ForbiddenError('You do not have access to this device', 'SITE_ACCESS_DENIED');
+                }
+            }
+        }
+
+        return device;
     }
 
     /**
@@ -1086,5 +1575,255 @@ export class DeviceService {
         ]);
 
         return { data, total };
+    }
+
+    /**
+     * Get latest event telemetry for a specific device formatted with its settings.
+     * Matches the device by bmsDeviceId, numeric ID, or sochiotDeviceIds,
+     * extracts unique moduleIds using a Set, batch fetches the latest event for each moduleId from MongoDB,
+     * parses the values with device settings, and returns a single-device response.
+     */
+    async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number, user?: BMSUser) {
+        // Fast-path Redis cache check at entry point (sub-millisecond return for polling)
+        const cacheKey = redisKey('dev_latest_events', `${siteId || 'all'}_${deviceIdOrSochiotId}`);
+        try {
+            const cached = await redis.get(cacheKey);
+            if (cached) {
+                return JSON.parse(cached);
+            }
+        } catch (cacheErr) {
+            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
+        }
+
+        const numericId = Number(deviceIdOrSochiotId);
+        const isNumeric = !isNaN(numericId);
+
+        // Find device by bmsDeviceId, numeric internal ID, or sochiotDeviceIds
+        const device = await prisma.device.findFirst({
+            where: {
+                OR: [
+                    { bmsDeviceId: String(deviceIdOrSochiotId) },
+                    ...(isNumeric ? [{ id: numericId }, { sochiotDeviceIds: { has: numericId } }] : []),
+                ],
+                ...(siteId ? { siteId } : {}),
+                isActive: true,
+            },
+            select: {
+                id: true,
+                bmsDeviceId: true,
+                name: true,
+                category: true,
+                templateName: true,
+                buildingId: true,
+                assetId: true,
+                siteId: true,
+                sochiotMeta: true,
+                site: { select: { sochiotLocationId: true } },
+                building: { select: { name: true } },
+                asset: { select: { id: true, name: true, assetType: true } },
+                settings: {
+                    where: { isDisplayed: true },
+                    orderBy: { displayOrder: 'asc' },
+                },
+            },
+        });
+
+        if (!device) {
+            throw new NotFoundError(`Device with identifier ${deviceIdOrSochiotId} not found`, 'DEVICE_NOT_FOUND');
+        }
+
+        // Multi-tenant permission check: Ensure non-superadmin user has access to device's site
+        if (user && device.siteId) {
+            const isSuperAdmin =
+                user.isRootUser ||
+                user.permissions?.includes('PERM_SUPER_ADMIN') ||
+                user.roles?.includes('SUPER_ADMIN') ||
+                (user as any).role === 'SUPER_ADMIN';
+
+            if (!isSuperAdmin) {
+                const accessibleSites = await siteService.getAccessibleSites(null, user);
+                const permittedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
+                if (!permittedSiteIds.has(device.siteId)) {
+                    throw new ForbiddenError('You do not have access to this device or its site', 'FORBIDDEN_SITE_ACCESS');
+                }
+            }
+        }
+
+        // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)
+        let settings = device.settings || [];
+        if (settings.length === 0) {
+            settings = await prisma.deviceSetting.findMany({
+                where: { deviceId: device.id },
+                orderBy: { displayOrder: 'asc' },
+            });
+        }
+
+        // 2. Module IDs repeat in multiple settings -> extract unique moduleIds using a Set
+        const moduleIdSet = new Set<number>();
+        for (const setting of settings) {
+            if (setting.moduleId != null) {
+                moduleIdSet.add(setting.moduleId);
+            }
+        }
+
+        // Also check sochiotMeta.modules in case settings were not yet configured in DB
+        const meta = device.sochiotMeta as Record<string, any> | null;
+        if (moduleIdSet.size === 0 && meta?.modules && Array.isArray(meta.modules)) {
+            for (const mod of meta.modules) {
+                if (mod?.id != null) {
+                    moduleIdSet.add(Number(mod.id));
+                }
+            }
+        }
+
+        const moduleIds = Array.from(moduleIdSet);
+        const buildingName = device.building?.name || device.asset?.name || null;
+        const fallbackLocationId = device.site?.sochiotLocationId || 0;
+
+        // 3. Batch fetch latest event for each unique moduleId from MongoDB in parallel (leveraging { module_id: 1, createdAt: -1 } index)
+        const eventMap = new Map<number, Record<string, any>>();
+        if (moduleIds.length > 0) {
+            let projection: Record<string, 1> | undefined;
+            if (settings.length > 0) {
+                projection = { module_id: 1, createdAt: 1, generated_at: 1, module_type: 1 };
+                for (const setting of settings) {
+                    if (setting.sochiotFieldName) {
+                        projection[setting.sochiotFieldName] = 1;
+                    }
+                }
+            }
+
+            const eventDocs = await Promise.all(
+                moduleIds.map((mId) =>
+                    DeviceEventModel.findOne({ module_id: mId }, projection)
+                        .sort({ createdAt: -1 })
+                        .lean()
+                        .exec()
+                )
+            );
+
+            eventDocs.forEach((doc, idx) => {
+                if (doc) {
+                    eventMap.set(moduleIds[idx], doc as Record<string, any>);
+                }
+            });
+        }
+
+        // 4. Parse settings with latest MongoDB events
+        let latestOverallTimestamp = 0;
+        let parsedFields: any[] = [];
+
+        if (settings.length > 0) {
+            parsedFields = settings.map((setting) => {
+                const event = setting.moduleId ? eventMap.get(setting.moduleId) : null;
+                const eventTime = event
+                    ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
+                    : 0;
+
+                if (eventTime > latestOverallTimestamp) {
+                    latestOverallTimestamp = eventTime;
+                }
+
+                const hasValue = event && event[setting.sochiotFieldName] !== undefined && event[setting.sochiotFieldName] !== null;
+                const currentValue = hasValue ? event[setting.sochiotFieldName] : null;
+
+                return {
+                    id: setting.id,
+                    moduleId: setting.moduleId,
+                    moduleName: setting.moduleName || null,
+                    fieldName: setting.sochiotFieldName,
+                    displayName: setting.displayName,
+                    dataType: setting.dataType,
+                    unit: setting.unit ?? null,
+                    currentValue,
+                    time: hasValue ? eventTime : null,
+                    timeFormatted: hasValue && eventTime ? dayjs(eventTime).format('DD MMM YYYY hh:mm a') : null,
+                };
+            });
+        } else {
+            // Fallback: If no settings configured in DB, parse fields directly from raw events
+            for (const mId of moduleIds) {
+                const event = eventMap.get(mId);
+                if (!event) continue;
+
+                const eventTime = event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0);
+                if (eventTime > latestOverallTimestamp) {
+                    latestOverallTimestamp = eventTime;
+                }
+
+                const dynamicKeys = Object.keys(event).filter((k) => /^\d+,\d+/.test(k));
+                for (const key of dynamicKeys) {
+                    parsedFields.push({
+                        id: null,
+                        moduleId: mId,
+                        moduleName: event.module_type || null,
+                        fieldName: key,
+                        displayName: key,
+                        dataType: 'NUMBER',
+                        unit: null,
+                        currentValue: event[key],
+                        time: eventTime || null,
+                        timeFormatted: eventTime ? dayjs(eventTime).format('DD MMM YYYY hh:mm a') : null,
+                    });
+                }
+            }
+        }
+
+        // Summary of modules
+        const moduleSummaries = moduleIds.map((mId) => {
+            const event = eventMap.get(mId);
+            const mTime = event
+                ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
+                : 0;
+            return {
+                moduleId: mId,
+                moduleType: event?.module_type || 'general',
+                lastModuleEvent: mTime || null,
+                lastModuleEventTimeFormatted: mTime ? dayjs(mTime).format('DD MMM YYYY hh:mm a') : null,
+            };
+        });
+
+        const resultData = {
+            deviceId: device.id,
+            bmsDeviceId: device.bmsDeviceId || null,
+            name: device.name,
+            category: device.category,
+            templateName: device.templateName,
+            buildingId: device.buildingId || null,
+            buildingName,
+            assetId: device.assetId || null,
+            assetName: device.asset?.name || null,
+            asset: device.asset
+                ? {
+                    id: device.asset.id,
+                    name: device.asset.name,
+                    assetType: device.asset.assetType,
+                }
+                : null,
+            locationId: fallbackLocationId || null,
+            lastEventTime: latestOverallTimestamp || null,
+            lastEventTimeFormatted: latestOverallTimestamp ? dayjs(latestOverallTimestamp).format('DD MMM YYYY hh:mm a') : null,
+            fields: parsedFields,
+            modules: moduleSummaries,
+        };
+
+        // Cache result in Redis for 30 seconds
+        const CACHE_TTL = 30;
+        try {
+            await redis.set(cacheKey, JSON.stringify(resultData), 'EX', CACHE_TTL);
+            // Also cache by internal device ID and bmsDeviceId
+            if (device?.id) {
+                const altKeyId = redisKey('dev_latest_events', `${siteId || 'all'}_${device.id}`);
+                await redis.set(altKeyId, JSON.stringify(resultData), 'EX', CACHE_TTL);
+            }
+            if (device?.bmsDeviceId) {
+                const altKeyBms = redisKey('dev_latest_events', `${siteId || 'all'}_${device.bmsDeviceId}`);
+                await redis.set(altKeyBms, JSON.stringify(resultData), 'EX', CACHE_TTL);
+            }
+        } catch (cacheErr) {
+            logger.warn('Redis cache set error in getLatestDeviceEvents', { error: cacheErr });
+        }
+
+        return resultData;
     }
 }

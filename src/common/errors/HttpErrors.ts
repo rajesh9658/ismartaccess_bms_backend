@@ -70,3 +70,12 @@ export class InternalServerError extends AppError {
   }
 }
 
+/**
+ * HTTP 429 - Too Many Requests
+ * Used for rate limiting
+ */
+export class TooManyRequestsError extends AppError {
+  constructor(message: string = 'Too many requests', code: string = 'RATE_LIMIT_EXCEEDED') {
+    super(429, code, message, true);
+  }
+}

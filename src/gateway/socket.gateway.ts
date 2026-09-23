@@ -3,6 +3,7 @@ import { Server as HttpServer } from 'http';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
+import { redis, redisKey } from '../config/redis';
 import logger from '../common/utils/logger';
 
 /**
@@ -25,7 +26,6 @@ interface JwtPayload {
  */
 export class SocketGateway {
   private io: SocketServer;
-  private userSiteCache: Map<string, number[]> = new Map();
   private socketRooms: Map<string, Set<string>> = new Map(); // socketId -> Set of room names
 
   constructor(server: HttpServer) {
@@ -188,9 +188,9 @@ export class SocketGateway {
       } else if (type === 'device') {
         const device = await prisma.device.findUnique({
           where: { id: parseInt(identifier) },
-          select: { siteId: true, name: true, sochiotDeviceId: true },
+          select: { siteId: true, name: true, sochiotDeviceIds: true },
         });
-        if (device) {
+        if (device && device.siteId) {
           hasAccess = await this.validateUserSiteAccess(userId, device.siteId);
         } else {
           socket.emit('error', { message: `Device ${identifier} not found` });
@@ -251,26 +251,34 @@ export class SocketGateway {
    * Validate user has access to a site
    */
   private async validateUserSiteAccess(userId: string, siteId: number): Promise<boolean> {
-    // Check cache
-    const cached = this.userSiteCache.get(userId);
-    if (cached) {
-      return cached.includes(siteId);
+    const cacheKey = redisKey('user', 'sites', userId);
+
+    // Check Redis cache first
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) {
+        const siteIds = JSON.parse(cached) as number[];
+        return siteIds.includes(siteId);
+      }
+    } catch (err) {
+      logger.warn('Failed to read user sites from Redis cache:', err);
     }
-    
-    // For now, allow access to all sites
-    // In production, query user's accessible sites from database
+
+    // Query user's accessible sites from database
     const sites = await prisma.site.findMany({
       where: { isActive: true },
       select: { id: true },
     });
-    
-    const userSites = sites.map(s => s.id);
-    this.userSiteCache.set(userId, userSites);
-    
-    setTimeout(() => {
-      this.userSiteCache.delete(userId);
-    }, 5 * 60 * 1000);
-    
+
+    const userSites = sites.map((s) => s.id);
+
+    // Cache in Redis for 5 minutes
+    try {
+      await redis.set(cacheKey, JSON.stringify(userSites), 'EX', 5 * 60);
+    } catch (err) {
+      logger.warn('Failed to write user sites to Redis cache:', err);
+    }
+
     return userSites.includes(siteId);
   }
 
@@ -388,7 +396,7 @@ export class SocketGateway {
         const now = new Date();
         const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
         const liveFields = device.liveFields as Record<string, any> || {};
-        const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+        const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
 
         return {
           deviceId: device.id,

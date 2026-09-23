@@ -32,34 +32,73 @@ function countActiveAlarms(device: HierarchyDevice): number {
  */
 export class SiteRepository {
   /**
-   * Create a new site
+   * Create a new site with multi-tenant support
    */
   async create(data: CreateSiteInput) {
+    const featurePermissionsData = {
+      ...(data.featurePermissions && typeof data.featurePermissions === 'object' && !Array.isArray(data.featurePermissions)
+        ? data.featurePermissions
+        : {}),
+      ...(Array.isArray(data.selectedTemplates) ? { selectedTemplates: data.selectedTemplates } : {}),
+      ...(Array.isArray(data.selectedFeatures) ? { selectedFeatures: data.selectedFeatures } : {}),
+      ...(Array.isArray(data.featurePermissions) ? { legacyPermissions: data.featurePermissions } : {}),
+    };
+    const hasFeaturePermissions = Object.keys(featurePermissionsData).length > 0;
+
     return prisma.site.create({
       data: {
-        sochiotLocationId: data.sochiotLocationId,
+        sochiotLocationId: data.sochiotLocationId as any,
         organizationType: data.organizationType,
-        organizationId: data.organizationId,
+        organizationId: data.organizationId as any,
         name: data.name,
         address: data.address,
         city: data.city,
         state: data.state,
         contacts: data.contacts === null ? Prisma.DbNull : (data.contacts as Prisma.InputJsonValue),
-        feature_permissions: data.featurePermissions === null ? Prisma.DbNull : (data.featurePermissions as Prisma.InputJsonValue),
+        feature_permissions: hasFeaturePermissions ? (featurePermissionsData as Prisma.InputJsonValue) : Prisma.DbNull,
         pincode: data.pincode,
         latitude: data.latitude,
         longitude: data.longitude,
         timezone: data.timezone,
         isActive: data.isActive,
+        // Multi-tenant fields
+        tenantId: data.tenantId,
+        zoneId: data.zoneId,
+        areaId: data.areaId,
+      },
+      include: {
+        tenant: true,
+        zone: true,
+        areaRef: true,
       },
     });
   }
 
   /**
-   * Get all sites with pagination
+   * Get all sites with pagination and multi-tenant filters
    */
-  async findAll(skip: number, take: number, isActive?: boolean) {
-    const where = isActive !== undefined ? { isActive } : {};
+  async findAll(skip: number, take: number, filters?: {
+    isActive?: boolean;
+    tenantId?: string;
+    zoneId?: string;
+    areaId?: string;
+    search?: string;
+  }) {
+    const where: Prisma.SiteWhereInput = {
+      ...(filters?.isActive !== undefined && { isActive: filters.isActive }),
+      ...(filters?.tenantId && { tenantId: filters.tenantId }),
+      ...(filters?.zoneId && { zoneId: filters.zoneId }),
+      ...(filters?.areaId && { areaId: filters.areaId }),
+      ...(filters?.search && {
+        OR: [
+          { name: { contains: filters.search, mode: 'insensitive' } },
+          { city: { contains: filters.search, mode: 'insensitive' } },
+          { state: { contains: filters.search, mode: 'insensitive' } },
+        ],
+      }),
+      // Filter active sites
+      isActive: true,
+    };
     
     const [data, total] = await Promise.all([
       prisma.site.findMany({
@@ -67,6 +106,33 @@ export class SiteRepository {
         skip,
         take,
         orderBy: { createdAt: 'desc' },
+        include: {
+          tenant: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          zone: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          areaRef: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          _count: {
+            select: {
+              devices: { where: { isActive: true } },
+              buildings: { where: { isActive: true } },
+              areas: { where: { isActive: true } },
+            },
+          },
+        },
       }),
       prisma.site.count({ where }),
     ]);
@@ -74,17 +140,6 @@ export class SiteRepository {
     return { data, total };
   }
 
-  /**
-   * Get sites by Sochiot location IDs
-   */
-  async findBySochiotLocationIds(locationIds: number[]) {
-    return prisma.site.findMany({
-      where: {
-        sochiotLocationId: { in: locationIds },
-        isActive: true,
-      },
-    });
-  }
 
   /**
    * Get sites by Sochiot organization ID
@@ -99,12 +154,15 @@ export class SiteRepository {
   }
 
   /**
-   * Find site by ID
+   * Find site by ID with full details
    */
   async findById(id: number) {
     return prisma.site.findUnique({
       where: { id },
       include: {
+        tenant: true,
+        zone: true,
+        areaRef: true,
         buildings: {
           where: { isActive: true },
           orderBy: { displayOrder: 'asc' },
@@ -117,6 +175,51 @@ export class SiteRepository {
           where: { devices: { some: {} } },
           orderBy: { displayOrder: 'asc' },
         },
+        devices: {
+          where: { isActive: true },
+          take: 10,
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+            buildings: { where: { isActive: true } },
+            areas: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find sites by Sochiot Location IDs
+   */
+  async findBySochiotLocationIds(locationIds: number[]) {
+    return prisma.site.findMany({
+      where: {
+        sochiotLocationId: {
+          in: locationIds
+        },
+        isActive: true,
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
       },
     });
   }
@@ -127,6 +230,11 @@ export class SiteRepository {
   async findBySochiotLocationId(sochiotLocationId: number) {
     return prisma.site.findUnique({
       where: { sochiotLocationId },
+      include: {
+        tenant: true,
+        zone: true,
+        areaRef: true,
+      },
     });
   }
 
@@ -134,10 +242,10 @@ export class SiteRepository {
    * Update site by ID
    */
   async update(id: number, data: UpdateSiteInput) {
-    const updateData: Prisma.SiteUpdateInput = {
-      sochiotLocationId: data.sochiotLocationId,
+    const updateData: Prisma.SiteUncheckedUpdateInput = {
+      sochiotLocationId: data.sochiotLocationId as any,
       name: data.name,
-      organizationId: data.organizationId,
+      organizationId: data.organizationId as any,
       organizationType: data.organizationType,
       address: data.address,
       city: data.city,
@@ -147,38 +255,49 @@ export class SiteRepository {
       longitude: data.longitude,
       timezone: data.timezone,
       isActive: data.isActive,
+      // Multi-tenant fields
+      tenantId: data.tenantId,
+      zoneId: data.zoneId,
+      areaId: data.areaId,
     };
 
     if (data.contacts !== undefined) {
       updateData.contacts = data.contacts === null ? Prisma.DbNull : (data.contacts as Prisma.InputJsonValue);
     }
 
-    if (data.featurePermissions !== undefined) {
-      updateData.feature_permissions = data.featurePermissions === null ? Prisma.DbNull : (data.featurePermissions as Prisma.InputJsonValue);
+    if (data.featurePermissions !== undefined || data.selectedTemplates !== undefined || data.selectedFeatures !== undefined) {
+      const featurePermissionsData = {
+        ...(data.featurePermissions && typeof data.featurePermissions === 'object' && !Array.isArray(data.featurePermissions)
+          ? data.featurePermissions
+          : {}),
+        ...(Array.isArray(data.selectedTemplates) ? { selectedTemplates: data.selectedTemplates } : {}),
+        ...(Array.isArray(data.selectedFeatures) ? { selectedFeatures: data.selectedFeatures } : {}),
+        ...(Array.isArray(data.featurePermissions) ? { legacyPermissions: data.featurePermissions } : {}),
+      };
+      const hasFeaturePermissions = Object.keys(featurePermissionsData).length > 0;
+      updateData.feature_permissions = hasFeaturePermissions ? (featurePermissionsData as Prisma.InputJsonValue) : Prisma.DbNull;
     }
 
     return prisma.site.update({
       where: { id },
       data: updateData,
+      include: {
+        tenant: true,
+        zone: true,
+        areaRef: true,
+      },
     });
   }
 
   /**
-   * Delete site by ID (soft delete - sets isActive false)
+   * Delete site by ID (soft delete)
    */
   async softDelete(id: number) {
     return prisma.site.update({
       where: { id },
-      data: { isActive: false },
-    });
-  }
-
-  /**
-   * Hard delete site (use with caution, only for testing)
-   */
-  async hardDelete(id: number) {
-    return prisma.site.delete({
-      where: { id },
+      data: { 
+        isActive: false,
+      },
     });
   }
 
@@ -191,6 +310,24 @@ export class SiteRepository {
     const site = await prisma.site.findUnique({
       where: { id: siteId, isActive: true },
       include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
         buildings: {
           where: { isActive: true },
           orderBy: { displayOrder: 'asc' },
@@ -238,6 +375,9 @@ export class SiteRepository {
       id: site.id,
       name: site.name,
       sochiotLocationId: site.sochiotLocationId,
+      tenant: site.tenant,
+      zone: site.zone,
+      area: site.areaRef,
       buildings: (site.buildings as HierarchyBuilding[]).map((building) => ({
         id: building.id,
         name: building.name,
@@ -302,6 +442,272 @@ export class SiteRepository {
       }),
     };
   }
+
+  /**
+   * Get sites by tenant ID
+   */
+  async findByTenant(tenantId: string) {
+    return prisma.site.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+      },
+      include: {
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Get sites by zone ID
+   */
+  async findByZone(zoneId: string) {
+    return prisma.site.findMany({
+      where: {
+        zoneId,
+        isActive: true,
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Get sites by area ID
+   */
+  async findByArea(areaId: string) {
+    return prisma.site.findMany({
+      where: {
+        areaId,
+        isActive: true,
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Get site summary stats
+   */
+  async getStats(siteId: number) {
+    const [devices, buildings, areas, alarmResult] = await Promise.all([
+      prisma.device.count({
+        where: { siteId, isActive: true },
+      }),
+      prisma.building.count({
+        where: { siteId, isActive: true },
+      }),
+      prisma.area.count({
+        where: { siteId, isActive: true },
+      }),
+      prisma.$queryRaw<[{ count: bigint }]>`
+        SELECT COUNT(*)::bigint as count
+        FROM devices
+        WHERE "siteId" = ${siteId}
+          AND "isActive" = true
+          AND "liveFields" IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM jsonb_each("liveFields") AS f
+            WHERE f.value->>'alarmState' IS NOT NULL
+              AND f.value->>'alarmState' != 'NORMAL'
+          )
+      `,
+    ]);
+
+    const activeAlarms = Number(alarmResult[0]?.count || 0);
+    return { devices, buildings, areas, activeAlarms };
+  }
+
+  /**
+   * Get all active sites
+   */
+  async findAllActive() {
+    return prisma.site.findMany({
+      where: { isActive: true },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Get all sites including inactive (for super admin)
+   */
+  async findAllSites() {
+    return prisma.site.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find sites matching any of the given tenantIds, zoneIds, areaIds, siteIds, or sochiotLocationIds
+   */
+  async findAccessibleSites(
+    params: {
+      tenantIds: string[];
+      zoneIds: string[];
+      areaIds: string[];
+      siteIds: number[];
+      sochiotLocationIds: number[];
+    },
+    includeInactive: boolean = true
+  ) {
+    const orConditions: Prisma.SiteWhereInput[] = [];
+
+    if (params.tenantIds.length > 0) {
+      orConditions.push({ tenantId: { in: params.tenantIds } });
+    }
+    if (params.zoneIds.length > 0) {
+      orConditions.push({ zoneId: { in: params.zoneIds } });
+    }
+    if (params.areaIds.length > 0) {
+      orConditions.push({ areaId: { in: params.areaIds } });
+    }
+    if (params.siteIds.length > 0) {
+      orConditions.push({ id: { in: params.siteIds } });
+    }
+    if (params.sochiotLocationIds.length > 0) {
+      orConditions.push({ sochiotLocationId: { in: params.sochiotLocationIds } });
+    }
+
+    if (orConditions.length === 0) {
+      return [];
+    }
+
+    const where: Prisma.SiteWhereInput = {
+      OR: orConditions,
+    };
+
+    if (!includeInactive) {
+      where.isActive = true;
+    }
+
+    return prisma.site.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        _count: {
+          select: {
+            devices: { where: { isActive: true } },
+          },
+        },
+      },
+    });
+  }
 }
-
-

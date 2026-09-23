@@ -114,4 +114,24 @@ router.patch(
   catchAsync(UserController.updatePermissions)
 );
 
+/**
+ * POST /api/v1/users/:userId/change-password
+ * Admin change user password
+ */
+router.post(
+  '/:userId/change-password',
+  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  catchAsync(UserController.changePassword)
+);
+
+/**
+ * POST /api/v1/users/:userId/unlock
+ * Admin unlock user account (resets Redis lockout & status)
+ */
+router.post(
+  '/:userId/unlock',
+  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  catchAsync(UserController.unlock)
+);
+
 export default router;

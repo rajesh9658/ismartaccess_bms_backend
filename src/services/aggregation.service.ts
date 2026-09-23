@@ -4,7 +4,12 @@ import { TelemetryAggregateRepository } from '../repositories/telemetry-aggregat
 import { MongoQueryService } from './mongo-query.service';
 import logger from '../common/utils/logger';
 import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
-
+/**
+ * ⚠️ DEPRECATED & DORMANT (DO NOT USE)
+ * This service previously computed aggregates for the dormant `telemetry_aggregates` table.
+ * Active rollup logic is maintained in `src/scheduler/telemetryRollup.ts` writing to `telemetry_snapshots`.
+ * Retained temporarily to prevent breakage; planned for full removal.
+ */
 export class AggregationService {
   private repository: TelemetryAggregateRepository;
   private mongoQueryService: MongoQueryService;
@@ -58,7 +63,7 @@ export class AggregationService {
             }
             moduleIdToDeviceSettings.get(setting.moduleId)!.push({
               deviceId: device.id,
-              siteId: device.siteId,
+              siteId: device.siteId || 0,
               setting,
             });
           }
@@ -234,10 +239,10 @@ export class AggregationService {
         return;
       }
 
-      // 2. Group by deviceId and fieldKey
+      // 2. Group by deviceId and settingId (coalesced to fk:fieldKey for unbackfilled rows)
       const groups = new Map<string, typeof subRecords>();
       for (const record of subRecords) {
-        const key = `${record.deviceId}_${record.fieldKey}`;
+        const key = `${record.deviceId}_${record.settingId ? `id:${record.settingId}` : `fk:${record.fieldKey}`}`;
         if (!groups.has(key)) {
           groups.set(key, []);
         }
@@ -270,6 +275,7 @@ export class AggregationService {
           siteId: firstRecord.siteId,
           deviceId: firstRecord.deviceId,
           fieldKey: firstRecord.fieldKey,
+          settingId: firstRecord.settingId ?? null,
           interval: targetInterval,
           windowStart,
           windowEnd,

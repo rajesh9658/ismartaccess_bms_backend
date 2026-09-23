@@ -25,10 +25,10 @@ function toUTC(istDate: Date): Date {
 
 /**
  * Parse generated_at (epoch ms, UTC). Falls back to created_at_timestamp / createdAt.
- * Handles seconds-vs-ms ambiguity.
+ * Handles seconds-vs-ms ambiguity and strings without timezone.
  */
 function parseGeneratedAt(event: any): Date {
-  const val = event.generated_at ?? event.created_at_timestamp ?? event.createdAt;
+  const val = event?.generated_at ?? event?.created_at_timestamp ?? event?.createdAt;
   if (!val) return new Date();
   if (val instanceof Date) return val;
   if (typeof val === 'number') {
@@ -36,7 +36,13 @@ function parseGeneratedAt(event: any): Date {
     if (val < 32503680000) return new Date(val * 1000);
     return new Date(val);
   }
-  if (typeof val === 'string') return new Date(val);
+  if (typeof val === 'string') {
+    if (!val.includes('Z') && !val.match(/[+-]\d{2}:?\d{2}$/)) {
+      const isoStr = val.replace(' ', 'T');
+      return new Date(isoStr + '+05:30');
+    }
+    return new Date(val);
+  }
   return new Date();
 }
 
@@ -73,7 +79,14 @@ export async function getActiveDevicesWithGraphableFields() {
       site: {
         select: { id: true, name: true },
       },
-      settings: true,
+      settings: {
+        where: {
+          isActive: true,
+          graphable: true,
+          isTelemetry: true,
+          isCommand: false,
+        },
+      },
     },
   });
 
@@ -91,7 +104,13 @@ export async function getActiveDevicesWithGraphableFields() {
     const sochiotDeviceIds = (device.sochiotDeviceIds as number[]) || [];
     
     for (const setting of device.settings) {
-      if (setting.graphable === true && setting.sochiotFieldName) {
+      if (
+        setting.isActive === true &&
+        setting.graphable === true &&
+        setting.isTelemetry === true &&
+        setting.isCommand === false &&
+        setting.sochiotFieldName
+      ) {
         for (const sochiotDeviceId of sochiotDeviceIds) {
           deviceFieldPairs.push({
             deviceId: device.id,
@@ -337,7 +356,8 @@ async function rollupDeviceField(
   windowStart: Date,
   windowEnd: Date,
   setting: any,
-  moduleEvents: any[]
+  moduleEvents: any[],
+  previousSnapshot?: { lastValue: number | null; maxValue: number | null; avgValue: number | null; delta: number | null } | null
 ): Promise<{ success: boolean; error?: string }> {
   try {
     // 1. Process in-memory events
@@ -369,14 +389,61 @@ async function rollupDeviceField(
     const firstValue = sortedEntries[0]?.[1]?.value ?? null;
     const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
     
-    const isCumulativeEnergy = isCumulativeEnergyField(fieldKey, setting);
-    const cumulativeDelta = isCumulativeEnergy
-      ? calculateCumulativeDelta(numericValues)
-      : null;
-    const delta = isCumulativeEnergy
-      ? cumulativeDelta
-      : (lastValue !== null && firstValue !== null ? lastValue - firstValue : null);
-    const sumValue = isCumulativeEnergy ? cumulativeDelta : null;
+    const isCumulative = isCumulativeEnergyField(fieldKey, setting);
+    const maxCeiling = parseFloat((env as any).MAX_PLAUSIBLE_15MIN_DELTA_KWH || '500');
+    const glitchZeroThreshold = parseFloat((env as any).GLITCH_ZERO_THRESHOLD || '10');
+
+    let delta: number | null = null;
+    let sumValue: number | null = null;
+
+    if (isCumulative) {
+      const cumulativeDelta = calculateCumulativeDelta(
+        numericValues,
+        previousSnapshot,
+        { maxCeiling, glitchZeroThreshold }
+      );
+      delta = cumulativeDelta;
+      sumValue = cumulativeDelta;
+    } else {
+      // Instantaneous analog sensors (voltage, temp, pf, etc.): delta and sumValue are strictly null
+      delta = null;
+      sumValue = null;
+    }
+
+    // Check for silent mutation on re-run / late arrival
+    const existingSnapshot = await prisma.telemetrySnapshot.findUnique({
+      where: {
+        sochiotDeviceId_fieldKey_interval_windowStart: {
+          sochiotDeviceId,
+          fieldKey,
+          interval,
+          windowStart,
+        },
+      },
+      select: {
+        avgValue: true,
+        delta: true,
+      },
+    });
+
+    if (existingSnapshot) {
+      const avgDiff = Math.abs((existingSnapshot.avgValue ?? 0) - avg);
+      const deltaDiff = Math.abs((existingSnapshot.delta ?? 0) - (delta ?? 0));
+      if (avgDiff > 0.001 || deltaDiff > 0.001) {
+        logger.info('[ROLLUP_RERUN_MUTATION] Historical snapshot altered by late events', {
+          deviceId,
+          sochiotDeviceId,
+          fieldKey,
+          interval,
+          windowStart: windowStart.toISOString(),
+          oldAvg: existingSnapshot.avgValue,
+          newAvg: avg,
+          oldDelta: existingSnapshot.delta,
+          newDelta: delta,
+        });
+      }
+    }
+
     // 4. Compute alarm counts
     const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
       computeAlarmCounts(statusCounts);
@@ -392,6 +459,7 @@ async function rollupDeviceField(
         },
       },
       update: {
+        settingId: setting?.id ?? null,
         avgValue: avg,
         minValue: min,
         maxValue: max,
@@ -412,6 +480,7 @@ async function rollupDeviceField(
         sochiotDeviceId,
         deviceId: String(deviceId),
         fieldKey,
+        settingId: setting?.id ?? null,
         interval,
         windowStart,
         windowEnd,
@@ -513,46 +582,83 @@ export async function runTelemetryRollup(
       )
     );
 
-    // Fetch all events for these modules in the time window in a single query
-    // Query by generated_at (device timestamp, epoch ms) — the actual measurement time
-    let events: any[] = [];
-    if (moduleIds.length > 0) {
-      events = await DeviceEventModel.find({
-        module_id: { $in: moduleIds },
+    // Fetch events chunked by module (200 modules per query to prevent unbounded heap allocation)
+    const MODULE_BATCH_SIZE = 200;
+    const eventsByModule = new Map<number, any[]>();
+    for (let i = 0; i < moduleIds.length; i += MODULE_BATCH_SIZE) {
+      const chunk = moduleIds.slice(i, i + MODULE_BATCH_SIZE);
+      const chunkEvents = await DeviceEventModel.find({
+        module_id: { $in: chunk },
         generated_at: { $gte: windowStart.getTime(), $lt: windowEnd.getTime() },
       } as any).lean();
-    }
 
-    // Group events by module_id
-    const eventsByModule = new Map<number, any[]>();
-    for (const event of events) {
-      const mId = event.module_id;
-      if (mId !== undefined && mId !== null) {
-        if (!eventsByModule.has(mId)) {
-          eventsByModule.set(mId, []);
+      for (const event of chunkEvents) {
+        const mId = (event as any).module_id;
+        if (mId !== undefined && mId !== null) {
+          if (!eventsByModule.has(mId)) {
+            eventsByModule.set(mId, []);
+          }
+          eventsByModule.get(mId)!.push(event);
         }
-        eventsByModule.get(mId)!.push(event);
       }
     }
 
-    // Process each pair concurrently with Promise.allSettled using in-memory events
-    const results = await Promise.allSettled(
-      deviceFieldPairs.map(pair => {
-        const moduleId = pair.fieldDef?.moduleId;
-        const moduleEvents = moduleId ? (eventsByModule.get(moduleId) || []) : [];
-        return rollupDeviceField(
-          pair.deviceId,
-          pair.siteId,
-          pair.sochiotDeviceId,
-          pair.fieldKey,
-          interval,
-          windowStart,
-          windowEnd,
-          pair.fieldDef,
-          moduleEvents
-        );
-      })
-    );
+    // Batch-fetch previous window snapshots to support single-reading baseline carry-forward (P0.3)
+    const intervalMs = interval === SnapshotInterval.MIN_15
+      ? 15 * 60 * 1000
+      : interval === SnapshotInterval.HOURLY
+      ? 60 * 60 * 1000
+      : 24 * 60 * 60 * 1000;
+    const previousWindowStart = new Date(windowStart.getTime() - intervalMs);
+
+    const uniqueSochiotDeviceIds = Array.from(new Set(deviceFieldPairs.map(p => p.sochiotDeviceId)));
+    const previousSnapshots = await prisma.telemetrySnapshot.findMany({
+      where: {
+        interval,
+        windowStart: previousWindowStart,
+        sochiotDeviceId: { in: uniqueSochiotDeviceIds },
+      },
+      select: {
+        sochiotDeviceId: true,
+        fieldKey: true,
+        lastValue: true,
+        maxValue: true,
+        avgValue: true,
+        delta: true,
+      },
+    });
+
+    const previousSnapshotMap = new Map<string, { lastValue: number | null; maxValue: number | null; avgValue: number | null; delta: number | null }>();
+    for (const snap of previousSnapshots) {
+      previousSnapshotMap.set(`${snap.sochiotDeviceId}_${snap.fieldKey}`, snap);
+    }
+
+    // Process pairs with controlled concurrency limit (30 workers) to prevent Prisma pool exhaustion
+    const CONCURRENCY_LIMIT = 30;
+    const results: PromiseSettledResult<{ success: boolean; error?: string }>[] = [];
+    for (let i = 0; i < deviceFieldPairs.length; i += CONCURRENCY_LIMIT) {
+      const chunk = deviceFieldPairs.slice(i, i + CONCURRENCY_LIMIT);
+      const chunkResults = await Promise.allSettled(
+        chunk.map(pair => {
+          const moduleId = pair.fieldDef?.moduleId;
+          const moduleEvents = moduleId ? (eventsByModule.get(moduleId) || []) : [];
+          const prevSnap = previousSnapshotMap.get(`${pair.sochiotDeviceId}_${pair.fieldKey}`) || null;
+          return rollupDeviceField(
+            pair.deviceId,
+            pair.siteId,
+            pair.sochiotDeviceId,
+            pair.fieldKey,
+            interval,
+            windowStart,
+            windowEnd,
+            pair.fieldDef,
+            moduleEvents,
+            prevSnap
+          );
+        })
+      );
+      results.push(...chunkResults);
+    }
 
     // Count results
     for (let i = 0; i < results.length; i++) {
@@ -590,9 +696,28 @@ export async function runTelemetryRollup(
     });
 
     if (stats.failed > 0) {
-      logger.warn(`Rollup failures: ${stats.failed} pairs failed`, {
-        errors: stats.errors.slice(0, 10), // Log first 10 errors
+      const failureRate = (stats.failed / stats.totalPairs) * 100;
+      logger.error(`[ROLLUP_DEGRADED] Telemetry rollup degraded for ${interval}: ${stats.failed}/${stats.totalPairs} pairs failed (${failureRate.toFixed(1)}%)`, {
+        interval,
+        windowStart,
+        windowEnd,
+        failed: stats.failed,
+        total: stats.totalPairs,
+        errors: stats.errors.slice(0, 10),
       });
+
+      if (process.env.ALERT_WEBHOOK_URL) {
+        try {
+          fetch(process.env.ALERT_WEBHOOK_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: `⚠️ [ROLLUP_DEGRADED] BMS Telemetry Rollup degraded for interval ${interval}: ${stats.failed}/${stats.totalPairs} pairs failed.`,
+              errors: stats.errors.slice(0, 5),
+            }),
+          }).catch(() => {});
+        } catch {}
+      }
     }
 
     return stats;
@@ -622,9 +747,13 @@ export async function checkAndAutoResync(): Promise<void> {
   const recentCutoff = now - 20 * 60 * 1000;
 
   try {
+    const lateArrivalThreshold = 15 * 60 * 1000;
     const memoryCardEvents = await DeviceEventModel.find({
-      eventSync: 1,
       created_at_timestamp: { $gte: recentCutoff },
+      $or: [
+        { eventSync: 1 },
+        { generated_at: { $lt: now - lateArrivalThreshold } },
+      ],
     } as any)
       .select({ generated_at: 1, module_id: 1, _id: 0 })
       .lean();
