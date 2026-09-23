@@ -1,6 +1,7 @@
 import { Server as SocketServer, Socket } from 'socket.io';
 import { Server as HttpServer } from 'http';
 import jwt from 'jsonwebtoken';
+import { corsOptions } from '../config/cors';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { redis, redisKey } from '../config/redis';
@@ -30,10 +31,7 @@ export class SocketGateway {
 
   constructor(server: HttpServer) {
     this.io = new SocketServer(server, {
-      cors: {
-        origin: '*', // Configure appropriately for production
-        credentials: true,
-      },
+      cors: corsOptions,
       adapter: undefined,
     });
 

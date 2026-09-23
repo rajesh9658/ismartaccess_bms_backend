@@ -10,6 +10,7 @@ import logger from './common/utils/logger';
 import { errorHandler } from './common/middleware/errorHandler';
 import { notFoundHandler } from './common/middleware/notFound';
 import cookieParser from 'cookie-parser';
+import { corsOptions } from './config/cors';
 
 // Import routes
 import siteRoutes from './modules/site/site.routes';
@@ -44,14 +45,12 @@ export function createApp() {
   const app = express();
   
   // Security middleware
-  app.use(helmet());
-  
-  // CORS - configuration will be changed as per the requirements
-  //in future to only allow the required domains
-  app.use(cors({
-    origin: '*', 
-    credentials: true,
+  app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
   }));
+  
+  // CORS configuration
+  app.use(cors(corsOptions));
   
   // Logging
   app.use(morgan('combined', {
@@ -127,10 +126,7 @@ export function createApp() {
  */
 export function createSocketIO(server: HttpServer): SocketServer {
   const io = new SocketServer(server, {
-    cors: {
-      origin: '*',
-      credentials: true,
-    },
+    cors: corsOptions,
   });
   
   const pubClient = redis;
