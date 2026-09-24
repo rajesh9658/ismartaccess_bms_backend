@@ -193,7 +193,6 @@ model DeviceSetting {
   telemetrySnapshots  TelemetrySnapshot[]
   telemetryAggregates TelemetryAggregate[]
 
-  @@unique([deviceId, sochiotFieldName])
   @@index([deviceId])
   @@index([deviceId, isCommand])
   @@index([deviceId, isActive])
