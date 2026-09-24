@@ -176,60 +176,38 @@ export class DeviceRepository {
 
   async createSettings(deviceId: number, settings: DeviceSettingInput[]) {
     for (const setting of settings) {
-      await prisma.deviceSetting.upsert({
-        where: {
-          deviceId_sochiotFieldName: {
-            deviceId,
-            sochiotFieldName: setting.sochiotFieldName,
-          },
-        },
-        update: {
-          sochiotFieldId: setting.fieldId,
-          moduleId: setting.moduleId,
-          displayName: setting.displayName,
-          dataType: setting.dataType,
-          unit: setting.unit,
-          enumValues: setting.enumValues,
-          warningHigh: setting.warningHigh,
-          criticalHigh: setting.criticalHigh,
-          warningLow: setting.warningLow,
-          criticalLow: setting.criticalLow,
-          isCommand: setting.isCommand,
-          commandAlias: setting.commandAlias,
-          isReadable: setting.isReadable,
-          isDisplayed: setting.isDisplayed,
-          graphable: setting.graphable,
-          isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
-          isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
-          displayOrder: setting.displayOrder,
-          moduleName: setting.moduleName,
-          meta: setting.meta as any,
-        },
-        create: {
-          deviceId,
-          sochiotFieldId: setting.fieldId,
-          moduleId: setting.moduleId,
-          sochiotFieldName: setting.sochiotFieldName,
-          displayName: setting.displayName,
-          dataType: setting.dataType,
-          unit: setting.unit,
-          enumValues: setting.enumValues,
-          warningHigh: setting.warningHigh,
-          criticalHigh: setting.criticalHigh,
-          warningLow: setting.warningLow,
-          criticalLow: setting.criticalLow,
-          isCommand: setting.isCommand,
-          commandAlias: setting.commandAlias,
-          isReadable: setting.isReadable,
-          isDisplayed: setting.isDisplayed,
-          graphable: setting.graphable,
-          isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
-          isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
-          displayOrder: setting.displayOrder,
-          moduleName: setting.moduleName,
-          meta: setting.meta as any,
-        },
+      const existing = await prisma.deviceSetting.findFirst({
+        where: { deviceId, sochiotFieldName: setting.sochiotFieldName },
       });
+      const payload = {
+        sochiotFieldId: setting.fieldId,
+        moduleId: setting.moduleId,
+        displayName: setting.displayName,
+        dataType: setting.dataType,
+        unit: setting.unit,
+        enumValues: setting.enumValues,
+        warningHigh: setting.warningHigh,
+        criticalHigh: setting.criticalHigh,
+        warningLow: setting.warningLow,
+        criticalLow: setting.criticalLow,
+        isCommand: setting.isCommand,
+        commandAlias: setting.commandAlias,
+        isReadable: setting.isReadable,
+        isDisplayed: setting.isDisplayed,
+        graphable: setting.graphable,
+        isTelemetry: setting.isTelemetry !== undefined ? setting.isTelemetry : (setting.isCommand ? false : true),
+        isCumulative: setting.isCumulative !== undefined ? setting.isCumulative : false,
+        displayOrder: setting.displayOrder,
+        moduleName: setting.moduleName,
+        meta: setting.meta as any,
+      };
+      if (existing) {
+        await prisma.deviceSetting.update({ where: { id: existing.id }, data: payload });
+      } else {
+        await prisma.deviceSetting.create({
+          data: { deviceId, sochiotFieldName: setting.sochiotFieldName, ...payload },
+        });
+      }
     }
   }
 
@@ -315,22 +293,22 @@ export class DeviceRepository {
             data: dataPayload,
           });
         } else if (setting.sochiotFieldName) {
-          await tx.deviceSetting.upsert({
-            where: {
-              deviceId_sochiotFieldName: {
+          const existing = await tx.deviceSetting.findFirst({
+            where: { deviceId, sochiotFieldName: setting.sochiotFieldName },
+          });
+          if (existing) {
+            await tx.deviceSetting.update({ where: { id: existing.id }, data: dataPayload });
+          } else {
+            await tx.deviceSetting.create({
+              data: {
                 deviceId,
                 sochiotFieldName: setting.sochiotFieldName,
+                displayName: setting.displayName || setting.sochiotFieldName,
+                dataType: setting.dataType || 'STRING',
+                ...dataPayload,
               },
-            },
-            update: dataPayload,
-            create: {
-              deviceId,
-              sochiotFieldName: setting.sochiotFieldName,
-              displayName: setting.displayName || setting.sochiotFieldName,
-              dataType: setting.dataType || 'STRING',
-              ...dataPayload,
-            },
-          });
+            });
+          }
         }
       }
 
