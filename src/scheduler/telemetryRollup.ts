@@ -94,14 +94,16 @@ export async function getActiveDevicesWithGraphableFields() {
   const deviceFieldPairs: Array<{
     deviceId: number;
     siteId: number;
-    sochiotDeviceId: number;
+    sochiotDeviceId?: number | null;
     fieldKey: string;
     fieldDef: any;
   }> = [];
 
   for (const device of devices) {
     if (!device.settings) continue;
-    const sochiotDeviceIds = (device.sochiotDeviceIds as number[]) || [];
+    const sochiotDeviceId = (device.sochiotDeviceIds as number[])?.[0]
+      ?? (device.sochiotMeta as any)?.deviceId
+      ?? null;
     
     for (const setting of device.settings) {
       if (
@@ -111,15 +113,13 @@ export async function getActiveDevicesWithGraphableFields() {
         setting.isCommand === false &&
         setting.sochiotFieldName
       ) {
-        for (const sochiotDeviceId of sochiotDeviceIds) {
-          deviceFieldPairs.push({
-            deviceId: device.id,
-            siteId: device.siteId || 0,
-            sochiotDeviceId: sochiotDeviceId,
-            fieldKey: setting.sochiotFieldName,
-            fieldDef: setting,
-          });
-        }
+        deviceFieldPairs.push({
+          deviceId: device.id,
+          siteId: device.siteId || 0,
+          sochiotDeviceId,
+          fieldKey: setting.sochiotFieldName,
+          fieldDef: setting,
+        });
       }
     }
   }
@@ -350,7 +350,7 @@ function computeAlarmCounts(statusCounts: Map<string, number>): {
 async function rollupDeviceField(
   deviceId: number,
   siteId: number,
-  sochiotDeviceId: number,
+  sochiotDeviceId: number | null | undefined,
   fieldKey: string,
   interval: SnapshotInterval,
   windowStart: Date,
@@ -413,8 +413,8 @@ async function rollupDeviceField(
     // Check for silent mutation on re-run / late arrival
     const existingSnapshot = await prisma.telemetrySnapshot.findUnique({
       where: {
-        sochiotDeviceId_fieldKey_interval_windowStart: {
-          sochiotDeviceId,
+        deviceId_fieldKey_interval_windowStart: {
+          deviceId: String(deviceId),
           fieldKey,
           interval,
           windowStart,
@@ -432,7 +432,6 @@ async function rollupDeviceField(
       if (avgDiff > 0.001 || deltaDiff > 0.001) {
         logger.info('[ROLLUP_RERUN_MUTATION] Historical snapshot altered by late events', {
           deviceId,
-          sochiotDeviceId,
           fieldKey,
           interval,
           windowStart: windowStart.toISOString(),
@@ -451,8 +450,8 @@ async function rollupDeviceField(
     // 5. Upsert to PostgreSQL
     await prisma.telemetrySnapshot.upsert({
       where: {
-        sochiotDeviceId_fieldKey_interval_windowStart: {
-          sochiotDeviceId,
+        deviceId_fieldKey_interval_windowStart: {
+          deviceId: String(deviceId),
           fieldKey,
           interval,
           windowStart,
@@ -460,6 +459,7 @@ async function rollupDeviceField(
       },
       update: {
         settingId: setting?.id ?? null,
+        sochiotDeviceId: sochiotDeviceId ?? undefined,
         avgValue: avg,
         minValue: min,
         maxValue: max,
@@ -477,7 +477,7 @@ async function rollupDeviceField(
       },
       create: {
         siteId: String(siteId),
-        sochiotDeviceId,
+        sochiotDeviceId: sochiotDeviceId ?? null,
         deviceId: String(deviceId),
         fieldKey,
         settingId: setting?.id ?? null,
@@ -611,15 +611,15 @@ export async function runTelemetryRollup(
       : 24 * 60 * 60 * 1000;
     const previousWindowStart = new Date(windowStart.getTime() - intervalMs);
 
-    const uniqueSochiotDeviceIds = Array.from(new Set(deviceFieldPairs.map(p => p.sochiotDeviceId)));
+    const uniqueDeviceIds = Array.from(new Set(deviceFieldPairs.map(p => String(p.deviceId))));
     const previousSnapshots = await prisma.telemetrySnapshot.findMany({
       where: {
         interval,
         windowStart: previousWindowStart,
-        sochiotDeviceId: { in: uniqueSochiotDeviceIds },
+        deviceId: { in: uniqueDeviceIds },
       },
       select: {
-        sochiotDeviceId: true,
+        deviceId: true,
         fieldKey: true,
         lastValue: true,
         maxValue: true,
@@ -630,7 +630,7 @@ export async function runTelemetryRollup(
 
     const previousSnapshotMap = new Map<string, { lastValue: number | null; maxValue: number | null; avgValue: number | null; delta: number | null }>();
     for (const snap of previousSnapshots) {
-      previousSnapshotMap.set(`${snap.sochiotDeviceId}_${snap.fieldKey}`, snap);
+      previousSnapshotMap.set(`${snap.deviceId}_${snap.fieldKey}`, snap);
     }
 
     // Process pairs with controlled concurrency limit (30 workers) to prevent Prisma pool exhaustion
@@ -642,7 +642,7 @@ export async function runTelemetryRollup(
         chunk.map(pair => {
           const moduleId = pair.fieldDef?.moduleId;
           const moduleEvents = moduleId ? (eventsByModule.get(moduleId) || []) : [];
-          const prevSnap = previousSnapshotMap.get(`${pair.sochiotDeviceId}_${pair.fieldKey}`) || null;
+          const prevSnap = previousSnapshotMap.get(`${pair.deviceId}_${pair.fieldKey}`) || null;
           return rollupDeviceField(
             pair.deviceId,
             pair.siteId,
