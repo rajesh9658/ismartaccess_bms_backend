@@ -108,8 +108,8 @@ async function runTests() {
 
     const upsertedSnapshot = await prisma.telemetrySnapshot.upsert({
       where: {
-        sochiotDeviceId_fieldKey_interval_windowStart: {
-          sochiotDeviceId: sampleSetting.device.sochiotDeviceIds[0] || 999999,
+        deviceId_fieldKey_interval_windowStart: {
+          deviceId: String(sampleSetting.deviceId),
           fieldKey: sampleSetting.sochiotFieldName,
           interval: SnapshotInterval.MIN_15,
           windowStart: testWindowStart,
