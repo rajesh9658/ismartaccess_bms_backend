@@ -79,3 +79,13 @@ export class TooManyRequestsError extends AppError {
     super(429, code, message, true);
   }
 }
+
+/**
+ * HTTP 503 - Service Unavailable
+ * Used when a required downstream service (e.g. Redis for token revocation checks) is unavailable
+ */
+export class ServiceUnavailableError extends AppError {
+  constructor(message: string = 'Service temporarily unavailable', code: string = 'SERVICE_UNAVAILABLE') {
+    super(503, code, message, true);
+  }
+}

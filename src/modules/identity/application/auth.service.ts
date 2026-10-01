@@ -256,10 +256,14 @@ export class AuthService {
   /**
    * Logout user
    */
-  async logout(userId: string, refreshToken?: string, res?: any): Promise<void> {
+  async logout(userId: string, refreshToken?: string, res?: any, accessToken?: string): Promise<void> {
     if (res) {
       cookieService.clearRefreshToken(res);
       cookieService.clearAccessToken(res);
+    }
+
+    if (accessToken) {
+      await jwtService.revokeToken(accessToken).catch(() => {});
     }
 
     if (refreshToken) {
@@ -274,10 +278,13 @@ export class AuthService {
   /**
    * Logout from all devices
    */
-  async logoutAllDevices(userId: string, res?: any): Promise<void> {
+  async logoutAllDevices(userId: string, res?: any, accessToken?: string): Promise<void> {
     if (res) {
       cookieService.clearRefreshToken(res);
       cookieService.clearAccessToken(res);
+    }
+    if (accessToken) {
+      await jwtService.revokeToken(accessToken).catch(() => {});
     }
     await refreshTokenService.revokeAllForUser(userId);
     logger.info(`User logged out from all devices: ${userId}`);
@@ -386,20 +393,27 @@ export class AuthService {
 
     // Generate reset token
     const token = passwordService.generateToken(32);
+    const tokenHash = passwordService.hashToken(token);
     const resetCode = passwordService.generateToken(6).toUpperCase();
     const expiresAt = new Date(Date.now() + 3600 * 1000); // 1 hour
 
-    // Save reset token
+    // Invalidate any existing unused reset tokens for this user
+    await prisma.passwordReset.updateMany({
+      where: { userId: user.id, used: false },
+      data: { used: true, usedAt: new Date() },
+    });
+
+    // Save reset token (stored as hash for at-rest security)
     await prisma.passwordReset.create({
       data: {
         userId: user.id,
-        token,
+        token: tokenHash,
         resetCode,
         expiresAt,
       },
     });
 
-    // Build reset URL
+    // Build reset URL with unhashed token
     const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${token}`;
 
     // Send email using notification service
@@ -417,8 +431,14 @@ export class AuthService {
    * Reset password using token
    */
   async resetPassword(input: ResetPasswordInput): Promise<void> {
-    const reset = await prisma.passwordReset.findUnique({
-      where: { token: input.token },
+    const tokenHash = passwordService.hashToken(input.token);
+    const reset = await prisma.passwordReset.findFirst({
+      where: {
+        OR: [
+          { token: tokenHash },
+          { token: input.token }, // backward-compatibility fallback
+        ],
+      },
       include: { user: true },
     });
 
@@ -442,8 +462,8 @@ export class AuthService {
 
     await userRepository.update(reset.userId, { passwordHash: newHash });
 
-    await prisma.passwordReset.update({
-      where: { id: reset.id },
+    await prisma.passwordReset.updateMany({
+      where: { userId: reset.userId, used: false },
       data: { used: true, usedAt: new Date() },
     });
 
@@ -496,7 +516,7 @@ export class AuthService {
   /**
    * Get user permissions
    */
-  private getUserPermissions(user: any): string[] {
+  public getUserPermissions(user: any): string[] {
     const permissions: string[] = [];
 
     switch (user.role) {
@@ -604,3 +624,5 @@ export class AuthService {
     return [...new Set(permissions)];
   }
 }
+
+export const authService = new AuthService();

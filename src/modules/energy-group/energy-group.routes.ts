@@ -10,12 +10,12 @@ const router = Router({ mergeParams: true });
 router.use(authenticate);
 router.use(requireSiteAccess());
 
-// EnergyGroup CRUD - Admin only for write operations
-router.post('/', requirePermission('ADMIN'), catchAsync(EnergyGroupController.create));
+// EnergyGroup CRUD
+router.post('/', requirePermission('energy:manage'), catchAsync(EnergyGroupController.create));
 router.get('/', catchAsync(EnergyGroupController.getAll));
 router.get('/:groupId', catchAsync(EnergyGroupController.getOne));
-router.patch('/:groupId', requirePermission('ADMIN'), catchAsync(EnergyGroupController.update));
-router.delete('/:groupId', requirePermission('ADMIN'), catchAsync(EnergyGroupController.delete));
+router.patch('/:groupId', requirePermission('energy:manage'), catchAsync(EnergyGroupController.update));
+router.delete('/:groupId', requirePermission('energy:manage'), catchAsync(EnergyGroupController.delete));
 
 export default router;
 

@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { UnauthorizedError } from '../errors/HttpErrors';
-import { getUserMeDetails, BMSUser } from '../utils/api-client';
+import { BMSUser } from '../utils/api-client';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../utils/logger';
 import { JwtService } from '../../modules/identity/application/jwt.service';
@@ -48,6 +48,11 @@ export async function authenticate(
 
     const token = authHeader.substring(7); // Remove 'Bearer ' prefix
 
+    // Check if token is revoked in Redis blacklist
+    if (await jwtService.isTokenRevoked(token)) {
+      throw new UnauthorizedError('Token has been revoked', 'TOKEN_REVOKED');
+    }
+
     // Create cache key from token hash
     const tokenHash = require('crypto')
       .createHash('md5')
@@ -55,57 +60,60 @@ export async function authenticate(
       .digest('hex');
     const cacheKey = redisKey('auth', tokenHash);
 
-    // Check Redis cache first
-    const cached = await redis.get(cacheKey);
-    if (cached) {
-      const user = JSON.parse(cached) as BMSUser;
-      (req as AuthenticatedRequest).user = user;
-      (req as AuthenticatedRequest).token = token;
-      
-      // Extract siteId from user's zone locations
-      const siteId = extractSiteIdFromUser(user);
-      if (siteId) {
-        (req as AuthenticatedRequest).siteId = siteId;
+    // Check Redis cache first (falls through to DB on Redis failure)
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) {
+        const user = JSON.parse(cached) as BMSUser;
+        (req as AuthenticatedRequest).user = user;
+        (req as AuthenticatedRequest).token = token;
+        
+        // Extract siteId from user's zone locations
+        const siteId = extractSiteIdFromUser(user);
+        if (siteId) {
+          (req as AuthenticatedRequest).siteId = siteId;
+        }
+        
+        logger.debug(`User authenticated from cache: ${user.email}`);
+        return next();
       }
-      
-      logger.debug(`User authenticated from cache: ${user.email}`);
-      return next();
+    } catch (cacheErr) {
+      logger.warn('Failed to read session cache from Redis, falling through to DB', {
+        error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr),
+      });
     }
 
-    // 1. Attempt local BMS JWT verification first
-    let user: BMSUser | null = null;
+    // Pure BMS JWT verification
     const decodedBmsJwt = jwtService.verifyAccessToken(token);
-
-    if (decodedBmsJwt && decodedBmsJwt.sub) {
-      const localUser = await prisma.user.findUnique({ where: { id: decodedBmsJwt.sub } });
-      if (localUser && localUser.status === 'ACTIVE') {
-        user = {
-          id: localUser.id,
-          name: localUser.name,
-          email: localUser.email,
-          roles: [localUser.role],
-          permissions: decodedBmsJwt.permissions || [],
-          isRootUser: localUser.role === 'SUPER_ADMIN',
-          tenantId: localUser.tenantId || undefined,
-          organizationId: localUser.sochiotUserId || 0,
-          organizationName: 'BMS',
-          organizationType: 'SAAS',
-          preferredZoneId: null,
-          preferredZoneType: null,
-          timezone: 'Asia/Kolkata',
-          zoneList: (localUser.zoneLocations as any) || [],
-        };
-      }
-    }
-
-    // 2. If not local BMS token, fallback to Sochiot Auth Engine token verification
-    if (!user) {
-      user = await getUserMeDetails(token);
-    }
-
-    if (!user || !user.id) {
+    if (!decodedBmsJwt || !decodedBmsJwt.sub) {
       throw new UnauthorizedError('Invalid token or user not found', 'TOKEN_INVALID');
     }
+
+    const localUser = await prisma.user.findUnique({ where: { id: decodedBmsJwt.sub } });
+    if (!localUser) {
+      throw new UnauthorizedError('Invalid token or user not found', 'TOKEN_INVALID');
+    }
+
+    if (localUser.status !== 'ACTIVE') {
+      throw new UnauthorizedError('User account is inactive or disabled', 'ACCOUNT_INACTIVE');
+    }
+
+    const user: BMSUser = {
+      id: localUser.id,
+      name: localUser.name,
+      email: localUser.email,
+      roles: [localUser.role],
+      permissions: [], // Decoupled from JWT; resolved strictly via PermissionResolver
+      isRootUser: localUser.role === 'SUPER_ADMIN',
+      tenantId: localUser.tenantId || undefined,
+      organizationId: localUser.sochiotUserId || 0,
+      organizationName: 'BMS',
+      organizationType: 'SAAS',
+      preferredZoneId: null,
+      preferredZoneType: null,
+      timezone: 'Asia/Kolkata',
+      zoneList: (localUser.zoneLocations as any) || [],
+    };
 
     // Attach to request
     (req as AuthenticatedRequest).user = user;
@@ -117,12 +125,22 @@ export async function authenticate(
       (req as AuthenticatedRequest).siteId = siteId;
     }
 
-    // Cache for 5 minutes (300 seconds)
-    await redis.set(cacheKey, JSON.stringify(user), 'EX', 300);
+    // Cache identity/status for 5 minutes (300 seconds) - permissions always empty in session cache
+    try {
+      await redis.set(
+        cacheKey,
+        JSON.stringify({ ...user, permissions: [] }),
+        'EX',
+        300
+      );
+    } catch (cacheErr) {
+      logger.warn('Failed to cache session in Redis', {
+        error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr),
+      });
+    }
 
     logger.info(`User authenticated: ${user.email} (${user.id})`, {
       role: user.roles[0],
-      permissionCount: user.permissions.length,
       isRootUser: user.isRootUser,
       siteId: siteId || 'none',
     });

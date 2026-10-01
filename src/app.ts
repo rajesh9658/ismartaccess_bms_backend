@@ -36,6 +36,7 @@ import tenantAreaRoutes from './modules/tenant-area/tenant-area.routes';
 import assetRoutes from './modules/asset/asset.routes';
 import widgetRoutes, { standaloneWidgetRouter } from './modules/device/widget/widget.routes';
 import authRoutes from './modules/identity/auth.routes';
+import { roleRoutes, permissionRoutes } from './modules/rbac/role.routes';
 
 /**
  * Express application factory
@@ -73,7 +74,12 @@ export function createApp() {
   
   // API routes
   const apiRouter = express.Router();
+  apiRouter.get('/health', (_req, res) => {
+    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+  });
   apiRouter.use('/auth', authRoutes);
+  apiRouter.use('/roles', roleRoutes);
+  apiRouter.use('/permissions', permissionRoutes);
   apiRouter.use('/companies', companyRoutes);
   apiRouter.use('/tenants', tenantRoutes);
   apiRouter.use('/users', userRoutes);

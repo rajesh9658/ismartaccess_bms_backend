@@ -16,7 +16,7 @@ router.use(requireSiteAccess());
  */
 router.post(
   '/',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.create)
 );
 
@@ -26,7 +26,7 @@ router.post(
  */
 router.post(
   '/bulk',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.bulkCreate)
 );
 
@@ -72,7 +72,7 @@ router.get(
  */
 router.delete(
   '/',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.deleteAll)
 );
 
@@ -82,7 +82,7 @@ router.delete(
  */
 router.post(
   '/sync',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.syncFromSochiot)
 );
 
@@ -92,7 +92,7 @@ router.post(
  */
 router.put(
   '/reorder',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.reorder)
 );
 
@@ -120,7 +120,7 @@ standaloneWidgetRouter.get(
  */
 standaloneWidgetRouter.patch(
   '/:widgetId',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.update)
 );
 
@@ -130,6 +130,6 @@ standaloneWidgetRouter.patch(
  */
 standaloneWidgetRouter.delete(
   '/:widgetId',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(WidgetController.delete)
 );

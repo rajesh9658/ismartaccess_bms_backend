@@ -45,7 +45,7 @@ router.get(
 // Site CRUD - Admin only for write operations
 // ============================================================
 
-router.post('/', requirePermission('ADMIN'), catchAsync(SiteController.create));
+router.post('/', requirePermission('site:manage'), catchAsync(SiteController.create));
 router.get('/', catchAsync(SiteController.getAll));
 
 /**
@@ -61,8 +61,8 @@ router.get('/filter', catchAsync(SiteController.getFiltered));
 router.get('/templates-and-features', catchAsync(SiteController.getTemplatesAndFeatures));
 
 router.get('/:siteId', requireSiteAccess(), catchAsync(SiteController.getOne));
-router.patch('/:siteId', requirePermission('ADMIN'), requireSiteAccess(), catchAsync(SiteController.update));
-router.delete('/:siteId', requirePermission('ADMIN'), requireSiteAccess(), catchAsync(SiteController.delete));
+router.patch('/:siteId', requirePermission('site:manage'), requireSiteAccess(), catchAsync(SiteController.update));
+router.delete('/:siteId', requirePermission('site:manage'), requireSiteAccess(), catchAsync(SiteController.delete));
 
 /**
  * GET /api/v1/sites/:siteId/hierarchy

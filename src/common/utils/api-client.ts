@@ -203,310 +203,41 @@ export async function apiRequest<T = any>(
 }
 
 /**
- * Get user details from auth engine
- * Endpoint: /api/auth-engine/user/me
- * Returns full user profile with permissions and location access
- */
-export async function getUserMeDetails(token: string): Promise<BMSUser | null> {
-  try {
-    const response = await apiRequest<AuthUserResponse>('GET', '/api/auth-engine/user/me', null, { token });
-    
-    if (!response || !response.id) {
-      logger.error('Invalid auth response: missing user id');
-      return null;
-    }
-
-    // Extract zone list from userZoneLocationVO
-    let zoneList: BMSUser['zoneList'] = [];
-    
-    // Check if user has zoneList directly
-    if (response.userZoneLocationVO?.zoneList) {
-      zoneList = response.userZoneLocationVO.zoneList;
-    } else {
-      // Or extract from companyList -> consumers -> zoneVOS
-      const companyList = response.userZoneLocationVO?.companyList || [];
-      for (const company of companyList) {
-        const consumers = company.consumers || [];
-        for (const consumer of consumers) {
-          const zones = consumer.zoneVOS || [];
-          for (const zone of zones) {
-            zoneList.push({
-              id: zone.id,
-              name: zone.name,
-              subZones: zone.subZones || [],
-              parentId: zone.parentId || null,
-              locations: zone.locations || [],
-            });
-          }
-        }
-      }
-    }
-
-    // Transform to BMS user format
-    const bmsUser: BMSUser = {
-      id: String(response.id),
-      name: response.name,
-      email: response.email,
-      roles: [response.role?.name || 'USER'],
-      permissions: response.authorities || [],
-      isRootUser: response.userZoneLocationVO?.rootUser || false,
-      organizationId: response.organizationId,
-      organizationName: response.organizationName,
-      organizationType: response.userZoneLocationVO?.organizationType || 'SAAS',
-      preferredZoneId: response.preferredZoneNodeId,
-      preferredZoneType: response.preferredZoneNodeType,
-      timezone: response.timeZoneIdVO?.name || 'Asia/Kolkata',
-      zoneList: zoneList,
-    };
-
-    logger.debug(`User authenticated: ${bmsUser.email}`, {
-      userId: bmsUser.id,
-      role: bmsUser.roles[0],
-      permissionCount: bmsUser.permissions.length,
-      isRootUser: bmsUser.isRootUser,
-      zoneCount: zoneList.length,
-    });
-
-    return bmsUser;
-  } catch (error: any) {
-    if (axios.isAxiosError(error)) {
-      logger.error('Failed to get user details from auth engine (Axios Error)', { 
-        status: error.response?.status,
-        data: error.response?.data,
-        errorDetails: error.message
-      });
-    } else {
-      logger.error('Failed to get user details from auth engine (Unknown Error)', { errorDetails: error?.message || String(error) });
-    }
-    return null;
-  }
-}
-
-/**
- * Get all users from auth engine
- * Endpoint: /api/auth-engine/user/all
- * Returns list of all users in the organization
- */
-export async function getAllUsers(token: string): Promise<{ list: SochiotUser[]; count: number }> {
-  try {
-    const response = await apiRequest<{
-      list: SochiotUser[];
-      count: number;
-      max?: number;
-      offset?: number;
-      totalPages?: number;
-      pageNumber?: number;
-    }>('GET', '/api/auth-engine/user/all', null, { token });
-    
-    return {
-      list: response.list || [],
-      count: response.count || 0,
-    };
-  } catch (error) {
-    logger.error('Failed to get all users from auth engine', { error });
-    throw error;
-  }
-}
-
-/**
- * Get all roles from auth engine
- * Endpoint: /api/auth-engine/role/all
- * Returns list of all roles in the organization
- */
-export async function getAllRoles(token: string): Promise<{ list: SochiotRole[]; count: number }> {
-  try {
-    const response = await apiRequest<{
-      list: SochiotRole[];
-      count: number;
-      max?: number;
-      offset?: number;
-      totalPages?: number;
-      pageNumber?: number;
-    }>('GET', '/api/auth-engine/role/all', null, { token });
-    
-    return {
-      list: response.list || [],
-      count: response.count || 0,
-    };
-  } catch (error) {
-    logger.error('Failed to get all roles from auth engine', { error });
-    throw error;
-  }
-}
-
-/**
- * Get role by ID from auth engine
- * Endpoint: /api/auth-engine/role/{roleId}
- */
-export async function getRoleById(roleId: number, token: string): Promise<SochiotRole | null> {
-  try {
-    const { list } = await getAllRoles(token);
-    const role = list.find((r) => r.id === roleId);
-    return role || null;
-  } catch (error) {
-    logger.error('Failed to get role from auth engine', { roleId, error });
-    return null;
-  }
-}
-
-/**
- * Create user in auth engine
- * Endpoint: /api/auth-engine/user/{roleType}
- * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
- */
-export async function createUserInSochiot(
-  data: {
-    name: string;
-    email: string;
-    organizationId: number;
-    user_type: string;
-    roleId: number;
-    enabled: boolean;
-    zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
-  },
-  token: string,
-  roleType: string = 'SYSTEM'
-): Promise<number> {
-  try {
-    const response = await apiRequest<number>(
-      'POST',
-      `/api/auth-engine/user/${roleType}`,
-      data,
-      { token }
-    );
-    return response;
-  } catch (error) {
-    logger.error('Failed to create user in auth engine', { error, email: data.email, roleType });
-    throw error;
-  }
-}
-
-export function extractZoneLocations(user: SochiotUser): Array<{ zoneNodeType: string; zoneNodeId: string }> {
-  const result: Array<{ zoneNodeType: string; zoneNodeId: string }> = [];
-  const vo = user.userZoneLocationVO;
-  if (!vo) return result;
-
-  if (Array.isArray(vo.zoneList)) {
-    for (const zone of vo.zoneList) {
-      if (zone && zone.id) {
-        result.push({ zoneNodeType: 'ZONE', zoneNodeId: String(zone.id) });
-      }
-    }
-  }
-
-  if (Array.isArray(vo.locationList)) {
-    for (const loc of vo.locationList) {
-      if (loc && loc.id) {
-        result.push({ zoneNodeType: 'LOCATION', zoneNodeId: String(loc.id) });
-      }
-    }
-  }
-
-  if (Array.isArray(vo.companyList)) {
-    for (const company of vo.companyList) {
-      const consumers = company.consumers || [];
-      for (const consumer of consumers) {
-        const zones = consumer.zoneVOS || [];
-        for (const zone of zones) {
-          if (zone && zone.id) {
-            result.push({ zoneNodeType: 'ZONE', zoneNodeId: String(zone.id) });
-          }
-        }
-      }
-    }
-  }
-
-  return result;
-}
-
-/**
- * Update user in auth engine
- * Endpoint: /api/auth-engine/user/{roleType}/{userId}
- * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
- */
-export async function updateUserInSochiot(
-  userId: number,
-  data: {
-    name: string;
-    email: string;
-    organizationId: number;
-    user_type: string;
-    roleId: number;
-    enabled: boolean;
-    version: number;
-    zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>;
-  },
-  token: string,
-  roleType: string = 'SYSTEM'
-): Promise<SochiotUser> {
-  try {
-    const response = await apiRequest<SochiotUser>(
-      'PUT',
-      `/api/auth-engine/user/${roleType}/${userId}`,
-      data,
-      { token }
-    );
-    return response;
-  } catch (error) {
-    logger.error('Failed to update user in auth engine', { error, userId, roleType });
-    throw error;
-  }
-}
-
-/**
- * Delete user from auth engine
- * Endpoint: /api/auth-engine/user/{roleType}/{userId}
- * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
- */
-export async function deleteUserFromSochiot(userId: number, token: string, roleType: string = 'SYSTEM'): Promise<void> {
-  try {
-    await apiRequest('DELETE', `/api/auth-engine/user/${roleType}/${userId}`, null, { token });
-  } catch (error) {
-    logger.error('Failed to delete user from auth engine', { error, userId, roleType });
-    throw error;
-  }
-}
-
-/**
- * Get user by ID from auth engine
- * Endpoint: /api/auth-engine/user/{roleType}/{userId}
- * roleType can be: SYSTEM, ORGANIZATION, INSTALLATION
- */
-export async function getUserFromSochiot(userId: number, token: string, roleType: string = 'SYSTEM'): Promise<SochiotUser | null> {
-  try {
-    const response = await apiRequest<SochiotUser>('GET', `/api/auth-engine/user/${roleType}/${userId}`, null, { token });
-    return response;
-  } catch (error) {
-    logger.error('Failed to get user from auth engine', { userId, roleType, error });
-    return null;
-  }
-}
-
-/**
- * Helper to check if user is a Super Admin (via isRootUser, SUPER_ADMIN role, or PERM_SUPER_ADMIN permission)
+ * Helper to check if user is a Super Admin (via isRootUser, SUPER_ADMIN role, or wildcard '*' permission)
  */
 export function isSuperAdminUser(user: BMSUser): boolean {
   if (!user) return false;
   return (
     user.isRootUser === true ||
-    Boolean(user.roles && user.roles.some(r => r === 'SUPER_ADMIN' || r === 'PERM_SUPER_ADMIN')) ||
-    Boolean(user.permissions && user.permissions.some(p => p === 'PERM_SUPER_ADMIN' || p === 'SUPER_ADMIN'))
+    Boolean(user.roles && user.roles.some(r => r === 'SUPER_ADMIN')) ||
+    Boolean(user.permissions && user.permissions.some(p => p === '*'))
   );
+}
+
+function matchesPermissionPattern(granted: string, required: string): boolean {
+  if (granted === '*' || granted === required) return true;
+  if (granted.endsWith(':*')) {
+    const prefix = granted.slice(0, -2);
+    if (required === prefix || required.startsWith(prefix + ':')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Check if user has specific permission
- * Handles both direct permission check and super admin override
+ * Evaluates strictly against resolved user.permissions pattern matching
  */
 export function hasPermission(user: BMSUser, requiredPermission: string): boolean {
   if (!user) return false;
-  // Super admin has all permissions
   if (isSuperAdminUser(user)) {
     return true;
   }
-  
-  // Check specific permission
-  return Boolean(user.permissions && user.permissions.includes(requiredPermission));
+  if (user.permissions && Array.isArray(user.permissions)) {
+    return user.permissions.some(p => matchesPermissionPattern(p, requiredPermission));
+  }
+  return false;
 }
 
 /**
@@ -517,7 +248,7 @@ export function hasAnyPermission(user: BMSUser, requiredPermissions: string[]): 
   if (isSuperAdminUser(user)) {
     return true;
   }
-  return Boolean(user.permissions && requiredPermissions.some(p => user.permissions.includes(p)));
+  return requiredPermissions.some(perm => hasPermission(user, perm));
 }
 
 /**

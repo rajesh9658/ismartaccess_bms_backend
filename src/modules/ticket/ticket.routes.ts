@@ -14,11 +14,11 @@ router.use(requireSiteAccess());
 router.post('/', catchAsync(TicketController.create));
 router.get('/', catchAsync(TicketController.getAll));
 router.get('/:ticketId', catchAsync(TicketController.getOne));
-router.patch('/:ticketId', requirePermission('ADMIN'), catchAsync(TicketController.update));
-router.delete('/:ticketId', requirePermission('ADMIN'), catchAsync(TicketController.delete));
+router.patch('/:ticketId', requirePermission('ticket:manage'), catchAsync(TicketController.update));
+router.delete('/:ticketId', requirePermission('ticket:manage'), catchAsync(TicketController.delete));
 
 // Ticket operations
-router.patch('/:ticketId/assign', requirePermission('ADMIN'), catchAsync(TicketController.assign));
+router.patch('/:ticketId/assign', requirePermission('ticket:manage'), catchAsync(TicketController.assign));
 router.patch('/:ticketId/status', catchAsync(TicketController.updateStatus));
 
 // Ticket comments

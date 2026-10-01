@@ -17,6 +17,7 @@ export class UserRepository {
     employeeId?: string;
     passwordHash?: string;
     role: UserRole;
+    roleId?: string;
     scopeType?: ScopeType;
     scopeId?: string;
     scopedRoles?: any;
@@ -31,6 +32,7 @@ export class UserRepository {
       data: {
         ...(data.tenantId && { tenantId: data.tenantId }),
         ...(data.sochiotUserId && { sochiotUserId: data.sochiotUserId }),
+        ...(data.roleId && { roleId: data.roleId }),
         name: data.name,
         email: data.email,
         phone: data.phone,

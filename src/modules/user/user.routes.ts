@@ -10,15 +10,6 @@ const router = Router();
 router.use(authenticate);
 
 /**
- * GET /api/v1/users/roles
- * Get available roles from Sochiot
- */
-router.get(
-  '/roles',
-  catchAsync(UserController.getRoles)
-);
-
-/**
  * GET /api/v1/users/me
  * Get current user profile
  */
@@ -28,22 +19,12 @@ router.get(
 );
 
 /**
- * GET /api/v1/users/all
- * Get all users from Sochiot (for admin)
- */
-router.get(
-  '/all',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
-  catchAsync(UserController.getAllSochiotUsers)
-);
-
-/**
  * POST /api/v1/users
  * Create a new user (BMS + Sochiot)
  */
 router.post(
   '/',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  requirePermission('user:write'),
   catchAsync(UserController.create)
 );
 
@@ -53,6 +34,7 @@ router.post(
  */
 router.get(
   '/',
+  requirePermission('user:read'),
   catchAsync(UserController.getAll)
 );
 
@@ -62,6 +44,7 @@ router.get(
  */
 router.get(
   '/scope/:scopeType/:scopeId',
+  requirePermission('user:read'),
   catchAsync(UserController.getByScope)
 );
 
@@ -71,6 +54,7 @@ router.get(
  */
 router.get(
   '/:userId',
+  requirePermission('user:read'),
   catchAsync(UserController.getOne)
 );
 
@@ -80,7 +64,7 @@ router.get(
  */
 router.patch(
   '/:userId',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  requirePermission('user:write'),
   catchAsync(UserController.update)
 );
 
@@ -90,19 +74,10 @@ router.patch(
  */
 router.delete(
   '/:userId',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  requirePermission('user:write'),
   catchAsync(UserController.delete)
 );
 
-/**
- * POST /api/v1/users/:userId/sync
- * Sync user from Sochiot
- */
-router.post(
-  '/:userId/sync',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
-  catchAsync(UserController.sync)
-);
 
 /**
  * PATCH /api/v1/users/:userId/permissions
@@ -110,7 +85,7 @@ router.post(
  */
 router.patch(
   '/:userId/permissions',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  requirePermission('user:write'),
   catchAsync(UserController.updatePermissions)
 );
 
@@ -120,7 +95,7 @@ router.patch(
  */
 router.post(
   '/:userId/change-password',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  requirePermission('user:write'),
   catchAsync(UserController.changePassword)
 );
 
@@ -130,7 +105,7 @@ router.post(
  */
 router.post(
   '/:userId/unlock',
-  requirePermission('PERM_MANAGE_ADMINISTRATORS'),
+  requirePermission('user:write'),
   catchAsync(UserController.unlock)
 );
 

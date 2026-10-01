@@ -13,7 +13,7 @@ export interface CookieOptions {
 export class CookieService {
   private readonly isProduction = env.NODE_ENV === 'production';
   private readonly cookieDomain = env.COOKIE_DOMAIN || undefined;
-  private readonly cookiePath = '/api/v1/auth/refresh';
+  private readonly cookiePath = '/api/v1/auth';
 
   /**
    * Set refresh token cookie

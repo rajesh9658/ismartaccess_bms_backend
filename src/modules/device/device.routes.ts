@@ -19,7 +19,7 @@ router.use(requireSiteAccess());
  */
 router.post(
     '/from-template',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.createFromTemplate)
 );
 
@@ -67,7 +67,7 @@ router.get(
  */
 router.post(
     '/',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.create)
 );
 
@@ -97,12 +97,12 @@ router.get(
  */
 router.patch(
     '/:deviceId',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.update)
 );
 router.put(
     '/:deviceId',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.update)
 );
 
@@ -112,7 +112,7 @@ router.put(
  */
 router.delete(
     '/:deviceId',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.delete)
 );
 
@@ -122,7 +122,7 @@ router.delete(
  */
 router.post(
     '/:deviceId/sync',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.sync)
 );
 
@@ -159,7 +159,7 @@ router.get(
  */
 router.patch(
     '/:deviceId/thresholds',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.updateThresholds)
 );
 
@@ -178,7 +178,7 @@ router.get(
  */
 router.put(
     '/:deviceId/settings',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.updateSettings)
 );
 
@@ -218,7 +218,7 @@ router.get(
  */
 router.put(
     '/:deviceId/rules/:ruleId',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.updateRule)
 );
 
@@ -228,7 +228,7 @@ router.put(
  */
 router.patch(
     '/:deviceId/rules/:ruleId/fields/:fieldName',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.updateRuleField)
 );
 
@@ -238,7 +238,7 @@ router.patch(
  */
 router.delete(
     '/:deviceId/rules/:ruleId',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.deleteRule)
 );
 
@@ -248,7 +248,7 @@ router.delete(
  */
 router.post(
     '/:deviceId/rules/sync',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.syncRules)
 );
 
@@ -282,7 +282,7 @@ crossSiteDeviceRouter.get('/:id', catchAsync(DeviceController.getOneCrossSite));
  */
 crossSiteDeviceRouter.patch(
     '/:id',
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.update)
 );
 
@@ -293,6 +293,6 @@ export const globalResyncRouter = Router();
 globalResyncRouter.post(
     '/resync-event-stats',
     authenticate,
-    requirePermission('PERM_INST_MANAGE_DEVICE'),
+    requirePermission('device:write'),
     catchAsync(DeviceController.resyncEventStats)
 );

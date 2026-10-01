@@ -13,12 +13,12 @@ router.get('/enums', catchAsync(ProfileController.getEnums));
 router.get('/enums/categories', catchAsync(ProfileController.getCategories));
 router.get('/enums/systems', catchAsync(ProfileController.getSystems));
 
-// Profile CRUD - Super admin only for write operations
-router.post('/', requirePermission('ADMIN'), catchAsync(ProfileController.create));
+// Profile CRUD
+router.post('/', requirePermission('profile:manage'), catchAsync(ProfileController.create));
 router.get('/', catchAsync(ProfileController.getAll));
 router.get('/:profileId', catchAsync(ProfileController.getOne));
-router.patch('/:profileId', requirePermission('ADMIN'), catchAsync(ProfileController.update));
-router.delete('/:profileId', requirePermission('ADMIN'), catchAsync(ProfileController.delete));
+router.patch('/:profileId', requirePermission('profile:manage'), catchAsync(ProfileController.update));
+router.delete('/:profileId', requirePermission('profile:manage'), catchAsync(ProfileController.delete));
 
 export default router;
 

@@ -46,8 +46,9 @@ export const createUserSchema = z.object({
   // Status
   status: z.nativeEnum(UserStatus).default(UserStatus.ACTIVE),
   
-  // Optional Sochiot integration
-  roleId: optionalSochiotInt,
+  // Optional Sochiot integration / BMS Role ID
+  roleId: z.union([optionalSochiotInt, z.string()]).optional(),
+  bmsRoleId: z.string().optional(),
   user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM').optional(),
   zoneLocations: z.array(zoneLocationSchema).optional().default([]),
   

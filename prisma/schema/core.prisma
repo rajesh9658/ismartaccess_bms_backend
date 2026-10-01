@@ -53,6 +53,7 @@ model Tenant {
   tenantAreas       TenantArea[]
   sites             Site[]
   users             User[]
+  roles             Role[]
 
   @@index([companyId])
   @@map("tenants")
@@ -260,6 +261,8 @@ model User {
   
   // ----- ROLE & PERMISSIONS -----
   role              UserRole @default(VIEWER)
+  roleId            String?
+  assignedRole      Role?    @relation(fields: [roleId], references: [id], onDelete: Restrict)
   scopeType         ScopeType?
   scopeId           String?
   scopedRoles       Json?
@@ -299,6 +302,7 @@ model User {
   @@index([tenantId])
   @@index([email])
   @@index([scopeType, scopeId])
+  @@index([roleId])
   @@map("users")
 }
 
@@ -478,3 +482,58 @@ model AqiDeviationRange {
   @@index([siteId, createdAt])
   @@map("aqi_deviation_ranges")
 }
+
+// ============================================================
+// RELATIONAL RBAC MODELS
+// ============================================================
+
+model FeaturePermission {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  category    String
+  description String?
+  implies     String[]
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  rolePermissions RolePermission[]
+
+  @@index([category])
+  @@map("feature_permissions")
+}
+
+model Role {
+  id           String    @id @default(cuid())
+  tenantId     String?   // null = system predefined role
+  tenant       Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  isPredefined Boolean   @default(false)
+  isDeleted    Boolean   @default(false)
+  deletedAt    DateTime?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  rolePermissions RolePermission[]
+  users           User[]
+
+  @@index([tenantId])
+  @@map("roles")
+}
+
+model RolePermission {
+  id           String            @id @default(cuid())
+  roleId       String
+  role         Role              @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   FeaturePermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime          @default(now())
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+

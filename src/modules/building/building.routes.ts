@@ -11,11 +11,11 @@ router.use(authenticate);
 router.use(requireSiteAccess());
 
 // Building CRUD
-router.post('/', requirePermission('ADMIN'), catchAsync(BuildingController.create));
+router.post('/', requirePermission('site:manage'), catchAsync(BuildingController.create));
 router.get('/', catchAsync(BuildingController.getAll));
 router.get('/:buildingId', catchAsync(BuildingController.getOne));
-router.patch('/:buildingId', requirePermission('ADMIN'), catchAsync(BuildingController.update));
-router.delete('/:buildingId', requirePermission('ADMIN'), catchAsync(BuildingController.delete));
+router.patch('/:buildingId', requirePermission('site:manage'), catchAsync(BuildingController.update));
+router.delete('/:buildingId', requirePermission('site:manage'), catchAsync(BuildingController.delete));
 
 export default router;
 

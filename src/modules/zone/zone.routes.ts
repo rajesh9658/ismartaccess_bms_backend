@@ -15,7 +15,7 @@ router.use(authenticate);
  */
 router.post(
   '/',
-  requirePermission('ADMIN'),
+  requirePermission('zone:manage'),
   catchAsync(ZoneController.create)
 );
 
@@ -43,7 +43,7 @@ router.get(
  */
 router.patch(
   '/:zoneId',
-  requirePermission('ADMIN'),
+  requirePermission('zone:manage'),
   catchAsync(ZoneController.update)
 );
 
@@ -53,7 +53,7 @@ router.patch(
  */
 router.delete(
   '/:zoneId',
-  requirePermission('ADMIN'),
+  requirePermission('zone:manage'),
   catchAsync(ZoneController.delete)
 );
 
@@ -81,7 +81,7 @@ router.get(
  */
 router.post(
   '/:zoneId/reactivate',
-  requirePermission('ADMIN'),
+  requirePermission('zone:manage'),
   catchAsync(ZoneController.reactivate)
 );
 

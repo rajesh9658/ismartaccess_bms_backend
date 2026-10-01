@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../../../config/env';
 import { redis, redisKey } from '../../../config/redis';
 import logger from '../../../common/utils/logger';
+import { ServiceUnavailableError } from '../../../common/errors/HttpErrors';
 
 export interface JwtPayload {
   sub: string;
@@ -96,6 +97,7 @@ export class JwtService {
       const decoded = jwt.verify(token, this.accessSecret, {
         issuer: this.issuer,
         audience: this.audience,
+        algorithms: ['HS256'],
       }) as JwtPayload;
 
       // Ensure it's an access token
@@ -118,6 +120,7 @@ export class JwtService {
       const decoded = jwt.verify(token, this.refreshSecret, {
         issuer: this.issuer,
         audience: this.audience,
+        algorithms: ['HS256'],
       }) as any;
 
       // Ensure it's a refresh token
@@ -153,11 +156,22 @@ export class JwtService {
 
   /**
    * Check if token is revoked
+   * Fails closed with 503 ServiceUnavailableError if Redis is unreachable
    */
   async isTokenRevoked(token: string): Promise<boolean> {
     const key = redisKey('blacklist', token);
-    const exists = await redis.get(key);
-    return !!exists;
+    try {
+      const exists = await redis.get(key);
+      return !!exists;
+    } catch (error) {
+      logger.error('Redis error during token revocation check (failing closed)', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new ServiceUnavailableError(
+        'Authentication service temporarily unavailable',
+        'AUTH_SERVICE_UNAVAILABLE'
+      );
+    }
   }
 
   /**

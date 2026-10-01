@@ -39,12 +39,13 @@ The source code follows a modular architectural pattern.
   - **`energy-group`**: Energy grouping and monitoring. Includes: `energy-group.controller.ts`, `energy-group.dto.ts`, `energy-group.repository.ts`, `energy-group.routes.ts`, `energy-group.service.ts`.
   - **`profile`**: User profiles. Includes: `profile.controller.ts`, `profile.dto.ts`, `profile.repository.ts`, `profile.routes.ts`, `profile.service.ts`.
   - **`raw-telemetry`**: Raw telemetry ingestion. Includes: `raw-telemetry.controller.ts`, `raw-telemetry.dto.ts`, `raw-telemetry.repository.ts`, `raw-telemetry.routes.ts`, `raw-telemetry.service.ts`.
+  - **`rbac`**: Relational Role-Based Access Control, permission resolver, entitlement filtering, and role CRUD. Includes: `permissions.registry.ts`, `permission-resolver.ts`, `entitlement.service.ts`, `feature-role-converter.ts`, `role.controller.ts`, `role.dto.ts`, `role.routes.ts`, `role.service.ts`, `rbac.seed.ts`.
   - **`report`**: Automated report generation and PDF building. Includes: `pdf.generator.ts`, `report.controller.ts`, `report.dto.ts`, `report.repository.ts`, `report.routes.ts`, `report.service.ts`.
   - **`reports`**: Report API endpoints. Includes: `reports.controller.ts`, `reports.routes.ts`.
   - **`site`**: Site management. Includes: `site.controller.ts`, `site.dto.ts`, `site.repository.ts`, `site.routes.ts`, `site.service.ts`.
   - **`telemetry`**: Processed telemetry and aggregation. Includes: `telemetry.controller.ts`, `telemetry.dto.ts`, `telemetry.repository.ts`, `telemetry.routes.ts`, `telemetry.service.ts`.
   - **`ticket`**: Ticketing system for maintenance/issues. Includes: `ticket.controller.ts`, `ticket.dto.ts`, `ticket.repository.ts`, `ticket.routes.ts`, `ticket.service.ts`.
-  - **`user`**: User management, roles, and authentication. Includes: `user.controller.ts`, `user.dto.ts`, `user.repository.ts`, `user.routes.ts`, `user.service.ts`.
+  - **`user`**: User management, roles, and profiles with last-admin protection and automatic feature-to-role conversion. Includes: `user.controller.ts`, `user.dto.ts`, `user.repository.ts`, `user.routes.ts`, `user.service.ts`.
 
 - **`/src/common`**: Reusable utilities, middleware (auth, error handling), custom errors, and types.
 - **`/src/config`**: Configuration loaders for environment, mongo, prisma, rabbitmq, redis.

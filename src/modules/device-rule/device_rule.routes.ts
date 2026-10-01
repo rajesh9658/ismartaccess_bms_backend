@@ -26,7 +26,7 @@ router.use(requireSiteAccess());
  */
 router.post(
   '/rules/:ruleId/sync',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(RuleController.syncRule)
 );
 
@@ -44,7 +44,7 @@ router.post(
  */
 router.post(
   '/rules/:ruleId/sync-with-fields',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(RuleController.syncRuleWithFields)
 );
 

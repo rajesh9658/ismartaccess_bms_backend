@@ -15,7 +15,7 @@ router.use(authenticate);
  */
 router.post(
   '/',
-  requirePermission('ADMIN'),
+  requirePermission('area:manage'),
   catchAsync(TenantAreaController.create)
 );
 
@@ -52,7 +52,7 @@ router.get(
  */
 router.patch(
   '/:areaId',
-  requirePermission('ADMIN'),
+  requirePermission('area:manage'),
   catchAsync(TenantAreaController.update)
 );
 
@@ -62,7 +62,7 @@ router.patch(
  */
 router.delete(
   '/:areaId',
-  requirePermission('ADMIN'),
+  requirePermission('area:manage'),
   catchAsync(TenantAreaController.delete)
 );
 
@@ -90,7 +90,7 @@ router.get(
  */
 router.post(
   '/:areaId/reactivate',
-  requirePermission('ADMIN'),
+  requirePermission('area:manage'),
   catchAsync(TenantAreaController.reactivate)
 );
 

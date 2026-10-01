@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { CompanyController } from './company.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
 
 const router = Router();
 
@@ -15,7 +15,7 @@ router.use(authenticate);
  */
 router.post(
   '/',
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   CompanyController.create
 );
 
@@ -26,7 +26,7 @@ router.post(
  */
 router.get(
   '/',
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   CompanyController.getAll
 );
 
@@ -37,7 +37,7 @@ router.get(
  */
 router.get(
   '/:id',
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   CompanyController.getById
 );
 
@@ -48,7 +48,7 @@ router.get(
  */
 router.patch(
   '/:id',
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   CompanyController.update
 );
 
@@ -59,7 +59,7 @@ router.patch(
  */
 router.delete(
   '/:id',
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   CompanyController.delete
 );
 
@@ -70,7 +70,7 @@ router.delete(
  */
 router.get(
   '/:id/tenants',
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   CompanyController.getTenants
 );
 

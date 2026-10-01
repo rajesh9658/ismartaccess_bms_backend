@@ -16,7 +16,7 @@ router.use(requireSiteAccess());
  */
 router.post(
   '/',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(AssetController.create)
 );
 
@@ -89,7 +89,7 @@ router.get(
  */
 router.patch(
   '/:assetId',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(AssetController.update)
 );
 
@@ -99,7 +99,7 @@ router.patch(
  */
 router.delete(
   '/:assetId',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(AssetController.delete)
 );
 

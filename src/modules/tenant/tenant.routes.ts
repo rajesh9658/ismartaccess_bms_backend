@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { TenantController } from './tenant.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();
@@ -16,7 +16,7 @@ router.use(authenticate);
  */
 router.post(
   '/',
-  requirePermission('SUPER_ADMIN'),
+  requireSuperAdmin(),
   catchAsync(TenantController.create)
 );
 
@@ -44,7 +44,7 @@ router.get(
  */
 router.patch(
   '/:tenantId',
-  requirePermission('SUPER_ADMIN'),
+  requireSuperAdmin(),
   catchAsync(TenantController.update)
 );
 
@@ -54,7 +54,7 @@ router.patch(
  */
 router.delete(
   '/:tenantId',
-  requirePermission('SUPER_ADMIN'),
+  requireSuperAdmin(),
   catchAsync(TenantController.delete)
 );
 
@@ -64,7 +64,7 @@ router.delete(
  */
 router.patch(
   '/:tenantId/features',
-  requirePermission('SUPER_ADMIN'),
+  requireSuperAdmin(),
   catchAsync(TenantController.updateFeatures)
 );
 
@@ -74,7 +74,7 @@ router.patch(
  */
 router.patch(
   '/:tenantId/subscription',
-  requirePermission('SUPER_ADMIN'),
+  requireSuperAdmin(),
   catchAsync(TenantController.updateSubscription)
 );
 
@@ -93,7 +93,7 @@ router.get(
  */
 router.post(
   '/:tenantId/reactivate',
-  requirePermission('SUPER_ADMIN'),
+  requireSuperAdmin(),
   catchAsync(TenantController.reactivate)
 );
 

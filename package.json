@@ -7,10 +7,16 @@
     "dev": "nodemon --exec tsx src/index.ts",
     "build": "tsc && node -e \"require('fs').cpSync('src/generated/prisma', 'dist/generated/prisma', {recursive: true, force: true})\"",
     "start": "node dist/index.js",
+    "test": "tsx src/__tests__/auth-security.test.ts && tsx src/__tests__/requireSiteAccess.test.ts && tsx src/__tests__/role-crud.test.ts && tsx src/__tests__/user-assignment.test.ts && tsx src/__tests__/rbac-security.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "rbac:seed": "tsx src/modules/rbac/rbac.seed.ts",
+    "rbac:flush": "tsx scripts/rbac/flush-cache.ts",
+    "rbac:verify-matrix": "tsx scripts/rbac/verify-matrix.ts",
+    "rbac:backfill": "tsx scripts/rbac/backfill.ts",
+    "rbac:verify-users": "tsx scripts/rbac/verify-users.ts"
   },
   "keywords": [],
   "author": "rajeshpadhi",

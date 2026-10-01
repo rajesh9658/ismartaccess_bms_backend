@@ -11,11 +11,11 @@ router.use(authenticate);
 router.use(requireSiteAccess());
 
 // Area CRUD
-router.post('/', requirePermission('ADMIN'), catchAsync(AreaController.create));
+router.post('/', requirePermission('site:manage'), catchAsync(AreaController.create));
 router.get('/', catchAsync(AreaController.getAll));
 router.get('/:areaId', catchAsync(AreaController.getOne));
-router.patch('/:areaId', requirePermission('ADMIN'), catchAsync(AreaController.update));
-router.delete('/:areaId', requirePermission('ADMIN'), catchAsync(AreaController.delete));
+router.patch('/:areaId', requirePermission('site:manage'), catchAsync(AreaController.update));
+router.delete('/:areaId', requirePermission('site:manage'), catchAsync(AreaController.delete));
 
 export default router;
 

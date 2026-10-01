@@ -5,6 +5,8 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { ForbiddenError } from '../../common/errors/HttpErrors';
+import { isSuperAdminUser } from '../../common/utils/api-client';
 
 const tenantService = new TenantService();
 
@@ -47,6 +49,9 @@ export class TenantController {
    */
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = req.params.tenantId as string;
+    if (req.user && !isSuperAdminUser(req.user) && req.user.tenantId !== tenantId) {
+      throw new ForbiddenError('Access denied: You do not have permission to view this tenant', 'FORBIDDEN');
+    }
     const tenant = await tenantService.findById(tenantId);
     sendSuccess(res, tenant);
   });
@@ -108,6 +113,9 @@ export class TenantController {
    */
   static getDashboard = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = req.params.tenantId as string;
+    if (req.user && !isSuperAdminUser(req.user) && req.user.tenantId !== tenantId) {
+      throw new ForbiddenError('Access denied: You do not have permission to view this tenant dashboard', 'FORBIDDEN');
+    }
     const dashboard = await tenantService.getDashboard(tenantId);
     sendSuccess(res, dashboard);
   });

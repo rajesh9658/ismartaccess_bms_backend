@@ -19,13 +19,13 @@ router.get('/telemetry/energy-summary', catchAsync(TelemetryController.getEnergy
 // Telemetry resync endpoints
 router.post(
   '/telemetry/resync',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(TelemetryController.resyncTelemetry)
 );
 
 router.post(
   '/devices/:deviceId/telemetry/resync',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(TelemetryController.resyncDeviceTelemetry)
 );
 

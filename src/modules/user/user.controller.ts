@@ -11,6 +11,9 @@ import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 import { UserStatus } from '../../generated/prisma/client';
+import { isSuperAdminUser } from '../../common/utils/api-client';
+import { prisma } from '../../config/prisma';
+import { permissionResolver } from '../rbac/permission-resolver';
 
 const userService = new UserService();
 
@@ -19,42 +22,8 @@ const userService = new UserService();
  */
 export class UserController {
   /**
-   * GET /api/v1/users/roles
-   * Get available roles from Sochiot
-   */
-  static getRoles = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const roles = await userService.getAvailableRoles(req.token);
-    sendSuccess(res, roles);
-  });
-
-  /**
-   * GET /api/v1/users/all
-   * Get all users from Sochiot (for admin)
-   */
-  static getAllSochiotUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
-    const siteId = isSuperAdmin && !req.query.siteId ? undefined : (Number(req.query.siteId) || req.siteId);
-    
-    const { search, roleId, enabled, page, pageSize } = req.query;
-    
-    const users = await userService.getSochiotUsers(
-      siteId,
-      req.token,
-      {
-        search: search as string,
-        roleId: roleId ? Number(roleId) : undefined,
-        enabled: enabled === 'true' ? true : enabled === 'false' ? false : undefined,
-        page: page ? Number(page) : 1,
-        pageSize: pageSize ? Number(pageSize) : 20,
-      }
-    );
-    
-    sendSuccess(res, users);
-  });
-
-  /**
    * POST /api/v1/users
-   * Create a new user (BMS + Sochiot)
+   * Create a new BMS user
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const validated = createUserSchema.parse(req.body);
@@ -70,16 +39,10 @@ export class UserController {
       }
     }
 
-    if (!siteId) {
-      res.status(400).json({ error: 'Provide siteId in request body' });
-      return;
-    }
-
     const user = await userService.createUser(
       siteId,
       validated,
-      req.token,
-      req.user.id
+      req.user
     );
 
     sendSuccess(res, user);
@@ -93,7 +56,7 @@ export class UserController {
     const { page, pageSize } = parsePagination(req.query);
     const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled } = userQuerySchema.parse(req.query);
     
-    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    const isSuperAdmin = isSuperAdminUser(req.user);
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
 
     const { data, total } = await userService.getUsers(
@@ -106,7 +69,8 @@ export class UserController {
         status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
         scopeType,
         scopeId,
-      }
+      },
+      req.user
     );
 
     const meta = buildMeta(total, page, pageSize);
@@ -120,37 +84,22 @@ export class UserController {
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user.id;
     
-    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
-    let featurePermissions: Record<string, boolean> = {};
-
-    if (isSuperAdmin) {
-      featurePermissions = {
-        canManageDevices: true,
-        canViewReports: true,
-        canManageUsers: true,
-        canManageTickets: true,
-        canManageEnergy: true,
-      };
-    } else if (req.siteId) {
-      try {
-        const localUser = await userService.getUserById(userId, req.user, req.siteId);
-        featurePermissions = ((localUser as any)?.features || (localUser as any)?.featurePermissions || {}) as Record<string, boolean>;
-      } catch (error) {
-        // Not locally found
-      }
-    }
+    const [resolvedPermissions, dbUser] = await Promise.all([
+      permissionResolver.resolve(userId),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true, roleId: true, features: true, tenantId: true },
+      }),
+    ]);
 
     const { permissions, ...restUser } = req.user;
-    const authorities = [...permissions];
-    
-    if (isSuperAdmin && !authorities.includes('PERM_MANAGE_ALL')) {
-      authorities.push('PERM_MANAGE_ALL');
-    }
 
     const responseUser = {
       ...restUser,
-      authorities,
-      featurePermissions,
+      role: dbUser?.role || restUser.roles?.[0],
+      roleId: dbUser?.roleId,
+      permissions: resolvedPermissions,
+      resolvedPermissions,
     };
 
     sendSuccess(res, responseUser);
@@ -175,7 +124,8 @@ export class UserController {
     const scopeId = req.params.scopeId as string;
     const users = await userService.getUsersByScope(
       scopeType as any,
-      scopeId
+      scopeId,
+      req.user
     );
     sendSuccess(res, users);
   });
@@ -191,7 +141,6 @@ export class UserController {
     const user = await userService.updateUser(
       userId,
       validated,
-      req.token,
       req.user,
       req.siteId
     );
@@ -206,19 +155,8 @@ export class UserController {
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.params.userId as string;
 
-    await userService.deleteUser(userId, req.token, req.user, req.siteId);
+    await userService.deleteUser(userId, req.user, req.siteId);
     sendSuccess(res, { message: 'User deleted successfully' });
-  });
-
-  /**
-   * POST /api/v1/users/:userId/sync
-   * Sync user from Sochiot
-   */
-  static sync = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
-
-    const user = await userService.syncUserFromSochiot(userId, req.token);
-    sendSuccess(res, user);
   });
 
   /**
@@ -286,7 +224,7 @@ export class UserController {
     const siteId = Number(req.params.siteId);
     
     // Authorization check
-    const isSuperAdmin = req.user.permissions.includes('PERM_SUPER_ADMIN') || req.user.isRootUser;
+    const isSuperAdmin = isSuperAdminUser(req.user);
     if (!isSuperAdmin && req.siteId !== siteId) {
       res.status(403).json({ 
         success: false, 

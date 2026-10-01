@@ -6,7 +6,7 @@ info:
 servers:
   - url: http://localhost:3001/api/v1
     description: Local Development Gateway
-  - url: https://api.bms.com/v1
+  - url: https://bms-api.sochiot.com/api/v1
     description: Production Gateway
 
 security:
@@ -17,6 +17,12 @@ tags:
     description: Authentication & Identity Management
   - name: Users
     description: User Profile & Role Administration
+  - name: Roles
+    description: Role-Based Access Control (RBAC) Management
+  - name: Permissions
+    description: RBAC System Permissions Catalog
+  - name: Health
+    description: Server Health & Liveness Checks
   - name: Invitations
     description: User Invitation & Access Delegation
   - name: Notifications
@@ -324,6 +330,127 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
 
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Get Current User Profile
+      description: Returns the authenticated user's profile with both dynamically resolved permissions (`resolvedPermissions`) and legacy permissions (`legacyPermissions`).
+      responses:
+        '200':
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/roles:
+    get:
+      tags: [Users]
+      summary: Get Available Sochiot Roles
+      description: Retrieve available predefined roles from the Sochiot platform.
+      responses:
+        '200':
+          description: Available roles list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/all:
+    get:
+      tags: [Users]
+      summary: Get All Sochiot Users (Admin)
+      description: Query all users across sites from the Sochiot platform. Requires user:write permission.
+      parameters:
+        - name: siteId
+          in: query
+          schema:
+            type: integer
+          description: Optional site ID filter
+        - name: search
+          in: query
+          schema:
+            type: string
+          description: Search by name or email
+        - name: roleId
+          in: query
+          schema:
+            type: integer
+        - name: enabled
+          in: query
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: List of Sochiot users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /users/scope/{scopeType}/{scopeId}:
+    get:
+      tags: [Users]
+      summary: Get Users by Scope
+      description: Retrieve users assigned to a specific hierarchical zone, area, or site node. Requires user:read permission.
+      parameters:
+        - name: scopeType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ROOT, CLIENT, COMPANY, CONSUMER, ZONE, LOCATION, SITE, ASSET, BUILDING, FLOOR, ROOM]
+        - name: scopeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scoped users list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /users/{id}:
     get:
       tags: [Users]
@@ -458,8 +585,352 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /users/{id}/sync:
+    post:
+      tags: [Users]
+      summary: Sync User from Sochiot
+      description: Re-synchronizes a user profile and role details from the Sochiot platform into BMS. Requires user:write permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: User ID
+      responses:
+        '200':
+          description: User synchronized successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{id}/permissions:
+    patch:
+      tags: [Users]
+      summary: Update User Feature Permissions
+      description: Updates user feature permissions JSON. Automatically creates or assigns a custom tenant role and sets role to VIEWER (Option b). Requires user:write permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: User ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [features]
+              properties:
+                features:
+                  type: object
+                  description: Feature permission map or boolean flags
+      responses:
+        '200':
+          description: Feature permissions updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+# ============================================================
+  # C. RBAC ROLES & PERMISSIONS SERVICE
   # ============================================================
-  # B1. INVITATIONS SERVICE
+  /roles:
+    get:
+      tags: [Roles]
+      summary: List Roles
+      description: Retrieve list of system predefined roles and tenant custom roles. Requires role:manage permission.
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional tenant ID filter (Super Admin only).
+      responses:
+        '200':
+          description: List of roles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoleResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Roles]
+      summary: Create Custom Role
+      description: Create a custom role with a subset of tenant-entitled permissions. Requires role:manage permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoleRequest'
+      responses:
+        '201':
+          description: Role created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoleDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /roles/{id}:
+    get:
+      tags: [Roles]
+      summary: Get Role by ID
+      description: Retrieve details of a specific role by its unique ID. Requires role:manage permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Role unique ID
+      responses:
+        '200':
+          description: Role details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoleDetailResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Roles]
+      summary: Update Custom Role
+      description: Update name, description, or permissions for a custom role. Predefined system roles are immutable. Requires role:manage permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Role unique ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRoleRequest'
+      responses:
+        '200':
+          description: Role updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoleDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Roles]
+      summary: Delete Custom Role
+      description: Soft delete a custom tenant role. Cannot delete predefined roles or roles assigned to active users. Requires role:manage permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Role unique ID
+      responses:
+        '200':
+          description: Role deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      deleted:
+                        type: boolean
+                        example: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /roles/{id}/clone:
+    post:
+      tags: [Roles]
+      summary: Clone Role
+      description: Clone an existing predefined or custom role into a new custom tenant role with an explicit unique name. Requires role:manage permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: ID of role to clone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloneRoleRequest'
+      responses:
+        '201':
+          description: Role cloned successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoleDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /permissions:
+    get:
+      tags: [Permissions]
+      summary: List Permissions Catalog
+      description: Retrieve catalog permissions, automatically filtered by the tenant's enabled modules and entitlements. Requires role:manage permission.
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional tenant ID (Super Admin only).
+      responses:
+        '200':
+          description: List of available permissions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PermissionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ============================================================
+  # D. SYSTEM HEALTH SERVICE
+  # ============================================================
+  /health:
+    get:
+      tags: [Health]
+      summary: Server Health Check
+      description: Returns server operational status and current timestamp. Public endpoint without authentication.
+      security: []
+      responses:
+        '200':
+          description: Server is operational and accepting traffic
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheckResponse'
+
+  # ============================================================
+  # E. INVITATIONS SERVICE
   # ============================================================
   /invitations:
     post:
@@ -558,7 +1029,7 @@ paths:
                 $ref: '#/components/schemas/SuccessMessageResponse'
 
   # ============================================================
-  # B2. COMPANIES SERVICE
+  # F. COMPANIES SERVICE
   # ============================================================
   /companies:
     get:
@@ -717,7 +1188,7 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   # ============================================================
-  # C. TENANTS / ORGANIZATIONS SERVICE
+  # G. TENANTS / ORGANIZATIONS SERVICE
   # ============================================================
   /tenants:
     get:
@@ -913,7 +1384,7 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   # ============================================================
-  # D. ZONES SERVICE
+  # H. ZONES SERVICE
   # ============================================================
   /zones:
     get:
@@ -1030,7 +1501,7 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   # ============================================================
-  # E. TENANT AREAS SERVICE
+  # I. TENANT AREAS SERVICE
   # ============================================================
   /areas:
     get:
@@ -1176,7 +1647,7 @@ paths:
                 type: object
 
   # ============================================================
-  # F. SITES SERVICE
+  # J. SITES SERVICE
   # ============================================================
   /sites:
     get:
@@ -1375,7 +1846,7 @@ paths:
                 $ref: '#/components/schemas/SuccessMessageResponse'
 
   # ============================================================
-  # F1. BUILDINGS SERVICE
+  # J1. BUILDINGS SERVICE
   # ============================================================
   /sites/{siteId}/buildings:
     get:
@@ -1539,7 +2010,7 @@ paths:
                 $ref: '#/components/schemas/SuccessMessageResponse'
 
   # ============================================================
-  # G. ASSETS SERVICE (Building -> Floor -> Area -> Cubicle -> Equipment)
+  # K. ASSETS SERVICE (Building -> Floor -> Area -> Cubicle -> Equipment)
   # ============================================================
   /sites/{siteId}/assets:
     get:
@@ -2008,7 +2479,7 @@ paths:
                       $ref: '#/components/schemas/Device'
 
   # ============================================================
-  # H. DEVICE PROFILES, DEVICES, WIDGETS, RULES & COMMANDS SERVICE
+  # L. DEVICE PROFILES, DEVICES, WIDGETS, RULES & COMMANDS SERVICE
   # ============================================================
   /profiles:
     get:
@@ -3214,7 +3685,7 @@ paths:
                           $ref: '#/components/schemas/ModuleActionLog'
 
   # ============================================================
-  # H1. DEVICE RULES SERVICE
+  # L1. DEVICE RULES SERVICE
   # ============================================================
   /sites/{siteId}/devices/{deviceId}/rules:
     get:
@@ -3497,7 +3968,7 @@ paths:
                 $ref: '#/components/schemas/SuccessMessageResponse'
 
   # ============================================================
-  # H2. DEVICE WIDGETS SERVICE
+  # L2. DEVICE WIDGETS SERVICE
   # ============================================================
   /sites/{siteId}/devices/{deviceId}/widgets:
     get:
@@ -3874,7 +4345,7 @@ paths:
                 $ref: '#/components/schemas/SuccessMessageResponse'
 
   # ============================================================
-  # H3. HARDWARE COMMANDS SERVICE
+  # L3. HARDWARE COMMANDS SERVICE
   # ============================================================
   /sites/{siteId}/devices/{deviceId}/commands:
     get:
@@ -3979,7 +4450,7 @@ paths:
                     $ref: '#/components/schemas/DeviceCommand'
 
   # ============================================================
-  # H4. TELEMETRY SERVICE
+  # L4. TELEMETRY SERVICE
   # ============================================================
   /sites/{siteId}/devices/{deviceId}/telemetry/snapshots:
     get:
@@ -4217,7 +4688,7 @@ paths:
                 $ref: '#/components/schemas/SiteEnergySummaryResponse'
 
   # ============================================================
-  # I. NOTIFICATION SERVICE
+  # M. NOTIFICATION SERVICE
   # ============================================================
   /notifications/send:
     post:
@@ -4260,7 +4731,7 @@ paths:
           description: Paginated in-app notifications
 
   # ============================================================
-  # J. TICKETS, REPORTS & ALARMS
+  # N. TICKETS, REPORTS & ALARMS
   # ============================================================
   /reports/generate:
     post:
@@ -4289,6 +4760,7 @@ paths:
       responses:
         '201':
           description: Alarm triggered
+
 
 components:
   securitySchemes:
@@ -4356,87 +4828,366 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
-    # --- ENUMS ---
+    # ============================================================
+    # 1. AUTHENTICATION & IDENTITY SCHEMAS
+    # ============================================================
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        rememberMe:
+          type: boolean
+
+    AuthUser:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "Super Admin"
+        email:
+          type: string
+          format: email
+          example: "sa@ismartaccess.com"
+        role:
+          $ref: '#/components/schemas/UserRole'
+        permissions:
+          type: array
+          items:
+            type: string
+          example: ["*"]
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+        zoneLocations:
+          type: array
+          items:
+            type: object
+        scopeType:
+          type: string
+          example: "TENANT"
+        scopeId:
+          type: string
+          example: "cmsfq874j0002bsiaumzb92j7"
+
+    AuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/AuthUser'
+            accessToken:
+              type: string
+              example: "eyJhbGciOiJIUzI1Ni..."
+            refreshToken:
+              type: string
+              example: "7f9a8b1c2d3e4f5a6b7c8d9e0f..."
+            expiresIn:
+              type: integer
+              example: 900
+
+    SochiotTokenResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            token:
+              type: string
+              description: Sochiot auth bearer token
+              example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+    # ============================================================
+    # 2. USER MANAGEMENT SCHEMAS
+    # ============================================================
     UserRole:
       type: string
       enum: [SUPER_ADMIN, ADMIN, MANAGER, OPERATOR, VIEWER]
+
     UserStatus:
       type: string
       enum: [ACTIVE, INACTIVE, SUSPENDED, PENDING_VERIFICATION]
-    CompanyStatus:
-      type: string
-      enum: [ACTIVE, INACTIVE, SUSPENDED]
-    AssetType:
-      type: string
-      enum: [BUILDING, FLOOR, AREA, ROOM, CUBICLE, EQUIPMENT, MACHINE, LINE, PANEL, DG, LT_ROOM, PUMP_ROOM, OTHER]
-    AssetStatus:
-      type: string
-      enum: [ACTIVE, INACTIVE, MAINTENANCE]
-    DeviceCategory:
-      type: string
-      enum:
-        - ENERGY_METER
-        - MAIN_ENERGY_METER
-        - SUB_ENERGY_METER
-        - UG_TANK
-        - AG_TANK
-        - PUMP
-        - VALVE
-        - GENERATOR
-        - LT_PANEL
-        - FIRE_PUMP
-        - HVAC_CHILLER
-        - HVAC_AHU
-        - HVAC_COOLING_TOWER
-        - VRV
-        - AQI_SENSOR
-        - BREAKER
-        - STP
-        - WTP
-        - LIFT
-        - LIGHTING
-        - FIRE_PANEL
-        - CONTROLLER
-        - SENSOR
-        - AC
-        - OTHER
-    FunctionalSystem:
-      type: string
-      enum:
-        - WATER_SUPPLY
-        - SEWAGE
-        - WATER_TREATMENT
-        - DG_POWER
-        - ELECTRICAL
-        - FIRE_SAFETY
-        - HVAC
-        - LIGHTING_CONTROL
-        - LIFT_ELEVATOR
-        - AIR_QUALITY
-        - GENERIC
-    AlarmSeverity:
-      type: string
-      enum: [INFO, WARNING, CRITICAL]
-    FieldDataType:
-      type: string
-      enum: [INTEGER, FLOAT, STRING, BOOLEAN, ENUM]
-    TelemetryType:
-      type: string
-      enum: [AVERAGE, MIN, MAX, SUM, LAST]
-    ReportWidgetType:
-      type: string
-      enum: [OVERALL, INDIVIDUAL, COMPARATIVE]
-    SamplingInterval:
-      type: string
-      enum: [MIN_15, HOURLY, DAILY, MONTHLY]
-    ActionSource:
-      type: string
-      enum: [USER, RULE_ENGINE, SCHEDULE, SYSTEM]
-    CommandStatus:
-      type: string
-      enum: [SENT, ACKNOWLEDGED, FAILED, TIMED_OUT]
 
-    # --- RESPONSES ---
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "usr_123456789"
+        name:
+          type: string
+          example: "Rajesh Padhi"
+        email:
+          type: string
+          format: email
+          example: "rajesh@sochiot.com"
+        role:
+          $ref: '#/components/schemas/UserRole'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        tenantId:
+          type: string
+          nullable: true
+        roleId:
+          type: string
+          nullable: true
+          example: "cm01ab23cd45ef67gh89"
+        permissions:
+          type: array
+          items:
+            type: string
+          example: ["device:read", "ticket:read", "report:read"]
+        resolvedPermissions:
+          type: array
+          items:
+            type: string
+          example: ["device:read", "ticket:read", "report:read"]
+        legacyPermissions:
+          type: array
+          items:
+            type: string
+          example: ["device:read", "ticket:read", "report:read"]
+        zoneLocations:
+          type: array
+          items:
+            type: object
+            properties:
+              zoneNodeType:
+                type: string
+                example: "ZONE"
+              zoneNodeId:
+                type: string
+                example: "18"
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateUserRequest:
+      type: object
+      required:
+        - name
+        - email
+      properties:
+        name:
+          type: string
+          example: "Rajesh Padhi"
+        email:
+          type: string
+          format: email
+          example: "rajesh@sochiot.com"
+        role:
+          $ref: '#/components/schemas/UserRole'
+        roleId:
+          type: string
+          nullable: true
+          example: "cm01ab23cd45ef67gh89"
+        tenantId:
+          type: string
+          nullable: true
+          example: "c2a8b410-449e-11ee-be56-0242ac120002"
+        zoneLocations:
+          type: array
+          items:
+            type: object
+            properties:
+              zoneNodeType:
+                type: string
+                example: "ZONE"
+              zoneNodeId:
+                type: string
+                example: "18"
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 6
+          description: New password for the user
+        phone:
+          type: string
+        employeeId:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        roleId:
+          oneOf:
+            - type: string
+            - type: integer
+          nullable: true
+          example: "cm01ab23cd45ef67gh89"
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        features:
+          type: object
+        zoneLocations:
+          type: array
+          items:
+            type: object
+            properties:
+              zoneNodeType:
+                type: string
+              zoneNodeId:
+                type: string
+
+    # ============================================================
+    # 3. RBAC ROLES & PERMISSIONS SCHEMAS
+    # ============================================================
+    RoleResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "cm01ab23cd45ef67gh89"
+        name:
+          type: string
+          example: "Operations Supervisor"
+        description:
+          type: string
+          nullable: true
+          example: "Supervises site operators and controls assets"
+        isPredefined:
+          type: boolean
+          example: false
+        tenantId:
+          type: string
+          nullable: true
+          example: "c2a8b410-449e-11ee-be56-0242ac120002"
+        permissions:
+          type: array
+          items:
+            type: string
+          example: ["device:read", "device:control", "alarm:read", "alarm:acknowledge"]
+        userCount:
+          type: integer
+          example: 3
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    RoleDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/RoleResponse'
+
+    CreateRoleRequest:
+      type: object
+      required:
+        - name
+        - permissionCodes
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: "Night Shift Operator"
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+          example: "Night shift monitoring role"
+        permissionCodes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          example: ["device:read", "alarm:read", "alarm:acknowledge"]
+        tenantId:
+          type: string
+          description: Optional tenant ID (Super Admin only).
+          example: "c2a8b410-449e-11ee-be56-0242ac120002"
+
+    UpdateRoleRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: "Lead Shift Operator"
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+          example: "Updated description for lead operator"
+        permissionCodes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          example: ["device:read", "alarm:read", "alarm:acknowledge", "ticket:create"]
+
+    CloneRoleRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: "Custom Facility Manager"
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+          example: "Cloned from Facility Manager with adjustments"
+
+    PermissionResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "device:control"
+        name:
+          type: string
+          example: "Control Devices"
+        category:
+          type: string
+          example: "device"
+        description:
+          type: string
+          example: "Send control commands, reset setpoints, and trigger device actions"
+        implies:
+          type: array
+          items:
+            type: string
+          example: ["device:read"]
+
+    # ============================================================
+    # 4. COMMON RESPONSES & PAGINATION SCHEMAS
+    # ============================================================
+    HealthCheckResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: "ok"
+        timestamp:
+          type: string
+          format: date-time
+          example: "2026-10-01T06:22:30.000Z"
+
     SuccessMessageResponse:
       type: object
       properties:
@@ -4502,40 +5253,95 @@ components:
           example: 3
 
     # --- ENTITY MODELS ---
-    User:
-      type: object
-      properties:
-        id:
-          type: string
-          example: "usr_123456789"
-        name:
-          type: string
-          example: "Rajesh Padhi"
-        email:
-          type: string
-          format: email
-          example: "rajesh@sochiot.com"
-        role:
-          $ref: '#/components/schemas/UserRole'
-        status:
-          $ref: '#/components/schemas/UserStatus'
-        tenantId:
-          type: string
-          nullable: true
-        zoneLocations:
-          type: array
-          items:
-            type: object
-            properties:
-              zoneNodeType:
-                type: string
-                example: "ZONE"
-              zoneNodeId:
-                type: string
-                example: "18"
-        createdAt:
-          type: string
-          format: date-time
+
+    # ============================================================
+    # 5. DOMAIN ENTITY & REQUEST/RESPONSE SCHEMAS
+    # ============================================================
+    CompanyStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, SUSPENDED]
+
+    AssetType:
+      type: string
+      enum: [BUILDING, FLOOR, AREA, ROOM, CUBICLE, EQUIPMENT, MACHINE, LINE, PANEL, DG, LT_ROOM, PUMP_ROOM, OTHER]
+
+    AssetStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, MAINTENANCE]
+
+    DeviceCategory:
+      type: string
+      enum:
+        - ENERGY_METER
+        - MAIN_ENERGY_METER
+        - SUB_ENERGY_METER
+        - UG_TANK
+        - AG_TANK
+        - PUMP
+        - VALVE
+        - GENERATOR
+        - LT_PANEL
+        - FIRE_PUMP
+        - HVAC_CHILLER
+        - HVAC_AHU
+        - HVAC_COOLING_TOWER
+        - VRV
+        - AQI_SENSOR
+        - BREAKER
+        - STP
+        - WTP
+        - LIFT
+        - LIGHTING
+        - FIRE_PANEL
+        - CONTROLLER
+        - SENSOR
+        - AC
+        - OTHER
+
+    FunctionalSystem:
+      type: string
+      enum:
+        - WATER_SUPPLY
+        - SEWAGE
+        - WATER_TREATMENT
+        - DG_POWER
+        - ELECTRICAL
+        - FIRE_SAFETY
+        - HVAC
+        - LIGHTING_CONTROL
+        - LIFT_ELEVATOR
+        - AIR_QUALITY
+        - GENERIC
+
+    AlarmSeverity:
+      type: string
+      enum: [INFO, WARNING, CRITICAL]
+
+    FieldDataType:
+      type: string
+      enum: [INTEGER, FLOAT, STRING, BOOLEAN, ENUM]
+
+    TelemetryType:
+      type: string
+      enum: [AVERAGE, MIN, MAX, SUM, LAST]
+
+    ReportWidgetType:
+      type: string
+      enum: [OVERALL, INDIVIDUAL, COMPARATIVE]
+
+    SamplingInterval:
+      type: string
+      enum: [MIN_15, HOURLY, DAILY, MONTHLY]
+
+    ActionSource:
+      type: string
+      enum: [USER, RULE_ENGINE, SCHEDULE, SYSTEM]
+
+    CommandStatus:
+      type: string
+      enum: [SENT, ACKNOWLEDGED, FAILED, TIMED_OUT]
+
+    # --- RESPONSES ---
 
     Invitation:
       type: object
@@ -5767,168 +6573,6 @@ components:
           format: date-time
 
     # --- REQUEST BODY SCHEMAS ---
-    LoginRequest:
-      type: object
-      required: [email, password]
-      properties:
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-        rememberMe:
-          type: boolean
-
-    AuthUser:
-      type: object
-      properties:
-        name:
-          type: string
-          example: "Super Admin"
-        email:
-          type: string
-          format: email
-          example: "sa@ismartaccess.com"
-        role:
-          $ref: '#/components/schemas/UserRole'
-        permissions:
-          type: array
-          items:
-            type: string
-          example: ["*"]
-        features:
-          type: object
-          additionalProperties:
-            type: boolean
-        zoneLocations:
-          type: array
-          items:
-            type: object
-        scopeType:
-          type: string
-          example: "TENANT"
-        scopeId:
-          type: string
-          example: "cmsfq874j0002bsiaumzb92j7"
-
-    AuthResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-          example: true
-        data:
-          type: object
-          properties:
-            user:
-              $ref: '#/components/schemas/AuthUser'
-            accessToken:
-              type: string
-              example: "eyJhbGciOiJIUzI1Ni..."
-            refreshToken:
-              type: string
-              example: "7f9a8b1c2d3e4f5a6b7c8d9e0f..."
-            expiresIn:
-              type: integer
-              example: 900
-
-    SochiotTokenResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-          example: true
-        data:
-          type: object
-          properties:
-            token:
-              type: string
-              description: Sochiot auth bearer token
-              example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-
-    CreateUserRequest:
-      type: object
-      required: [name, email, role, roleId]
-      properties:
-        name:
-          type: string
-        email:
-          type: string
-          format: email
-        role:
-          $ref: '#/components/schemas/UserRole'
-        roleId:
-          type: integer
-        tenantId:
-          type: string
-        features:
-          type: object
-          description: Feature permission flags for the user
-          properties:
-            dashboard:
-              type: boolean
-              example: true
-            reports:
-              type: boolean
-              example: true
-            alarm:
-              type: boolean
-              example: true
-            ackAlarm:
-              type: boolean
-              example: true
-            ticket:
-              type: boolean
-              example: true
-            serviceHistory:
-              type: boolean
-              example: true
-            dpr:
-              type: boolean
-              example: true
-        zoneLocations:
-          type: array
-          items:
-            type: object
-            properties:
-              zoneNodeType:
-                type: string
-              zoneNodeId:
-                type: string
-
-    UpdateUserRequest:
-      type: object
-      properties:
-        name:
-          type: string
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-          minLength: 6
-          description: New password for the user
-        phone:
-          type: string
-        employeeId:
-          type: string
-        role:
-          $ref: '#/components/schemas/UserRole'
-        roleId:
-          type: integer
-        status:
-          $ref: '#/components/schemas/UserStatus'
-        features:
-          type: object
-        zoneLocations:
-          type: array
-          items:
-            type: object
-            properties:
-              zoneNodeType:
-                type: string
-              zoneNodeId:
-                type: string
 
     CreateInvitationRequest:
       type: object
@@ -7092,3 +7736,5 @@ components:
                         totalKwh:
                           type: number
                           example: 14250.75
+
+    # --- RBAC SCHEMAS ---

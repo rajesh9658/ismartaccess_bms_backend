@@ -170,15 +170,37 @@ export class RefreshTokenService {
   }
 
   /**
-   * Revoke a specific token
+   * Revoke a specific token (by raw token, token hash, or record ID)
    */
-  async revoke(tokenId: string): Promise<void> {
-    await this.repository.revoke(tokenId);
-    logger.debug('Refresh token revoked', { tokenId });
+  async revoke(tokenOrId: string): Promise<void> {
+    if (!tokenOrId) return;
+
+    // 1. Try treating as raw token -> hash
+    const hash = this.hashToken(tokenOrId);
+    const byHash = await this.repository.revokeByToken(hash);
+    if (byHash) {
+      logger.debug('Refresh token revoked by raw token hash', { id: byHash.id });
+      return;
+    }
+
+    // 2. Try treating as already-hashed token
+    const byExact = await this.repository.revokeByToken(tokenOrId);
+    if (byExact) {
+      logger.debug('Refresh token revoked by exact hash', { id: byExact.id });
+      return;
+    }
+
+    // 3. Fallback to record ID
+    try {
+      await this.repository.revoke(tokenOrId);
+      logger.debug('Refresh token revoked by record ID', { tokenId: tokenOrId });
+    } catch {
+      logger.debug('Refresh token record not found for revocation', { tokenOrId });
+    }
   }
 
   /**
-   * Log security events
+   * Log security events safely without triggering site/device FK violations
    */
   private async logSecurityEvent(
     userId: string,
@@ -186,20 +208,24 @@ export class RefreshTokenService {
     details: any
   ): Promise<void> {
     try {
-      await prisma.moduleActionLog.create({
-        data: {
-          siteId: 0, // System-wide
-          deviceId: 0,
-          action: event,
-          source: 'SYSTEM',
-          performedByUserId: userId,
-          newValue: 'SECURITY_EVENT',
-          metadata: details,
-          succeededAt: new Date(),
-        },
+      logger.warn(`[SECURITY_EVENT] ${event}`, { userId, ...details });
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { email: true },
       });
+      if (user) {
+        await prisma.loginHistory.create({
+          data: {
+            userId,
+            email: user.email,
+            success: false,
+            message: `[SECURITY_EVENT] ${event}: ${JSON.stringify(details || {})}`,
+            ipAddress: details?.ipAddress,
+            userAgent: details?.userAgent,
+          },
+        });
+      }
     } catch (error) {
-      // Don't fail if logging fails
       logger.error('Failed to log security event', { error });
     }
   }

@@ -12,14 +12,8 @@ import {
   ForbiddenError,
 } from '../../common/errors/HttpErrors';
 import {
-  apiRequest,
-  getAllRoles,
-  createUserInSochiot,
-  getUserFromSochiot,
-  updateUserInSochiot,
-  deleteUserFromSochiot,
-  SochiotRole,
   BMSUser,
+  isSuperAdminUser,
 } from '../../common/utils/api-client';
 import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
 import { PasswordService } from '../identity/application/password.service';
@@ -28,6 +22,8 @@ import { NotificationService } from '../notifications/application/notification.s
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
+import { permissionResolver } from '../rbac/permission-resolver';
+import { resolveOrCreateRoleForFeatures } from '../rbac/feature-role-converter';
 
 const passwordService = new PasswordService();
 const notificationService = new NotificationService();
@@ -64,94 +60,27 @@ export class UserService {
   }
 
   /**
-   * Get available roles from Sochiot
-   */
-  async getAvailableRoles(token: string): Promise<SochiotRole[]> {
-    try {
-      const { list: roles } = await getAllRoles(token);
-      return roles;
-    } catch (error) {
-      logger.error('Failed to fetch roles from Sochiot', { error });
-      throw new BadRequestError('Failed to fetch available roles', 'ROLE_FETCH_FAILED');
-    }
-  }
-
-  /**
-   * Get all users from Sochiot for the current site
-   */
-  async getSochiotUsers(
-    siteId: number | undefined,
-    token: string,
-    filters?: {
-      search?: string;
-      roleId?: number;
-      enabled?: boolean;
-      page?: number;
-      pageSize?: number;
-    }
-  ): Promise<any> {
-    try {
-      const response = await apiRequest('GET', '/api/auth-engine/user/all', null, { token });
-      let users = response.list || [];
-
-      if (siteId !== undefined) {
-        const site = await siteService.findById(siteId);
-        users = users.filter((user: any) =>
-          user.organizationId === site.organizationId
-        );
-      }
-
-      if (filters?.search) {
-        const searchLower = filters.search.toLowerCase();
-        users = users.filter((user: any) =>
-          user.name?.toLowerCase().includes(searchLower) ||
-          user.email?.toLowerCase().includes(searchLower)
-        );
-      }
-
-      if (filters?.roleId) {
-        users = users.filter((user: any) => user.role?.id === filters.roleId);
-      }
-
-      if (filters?.enabled !== undefined) {
-        users = users.filter((user: any) => user.enabled === filters.enabled);
-      }
-
-      const bmsUsers = await this.repository.findAll(0, 1000, {});
-      const bmsUserIds = new Set(bmsUsers.data.map(u => u.sochiotUserId));
-
-      const usersWithStatus = users.map((user: any) => ({
-        ...user,
-        syncedToBMS: bmsUserIds.has(user.id),
-      }));
-
-      const page = filters?.page || 1;
-      const pageSize = filters?.pageSize || 20;
-      const startIndex = (page - 1) * pageSize;
-      const paginatedUsers = usersWithStatus.slice(startIndex, startIndex + pageSize);
-
-      return {
-        total: usersWithStatus.length,
-        page,
-        pageSize,
-        totalPages: Math.ceil(usersWithStatus.length / pageSize),
-        list: paginatedUsers,
-      };
-    } catch (error) {
-      logger.error('Failed to fetch users from Sochiot', { error, siteId });
-      throw new BadRequestError('Failed to fetch users from Sochiot', 'USER_FETCH_FAILED');
-    }
-  }
-
-  /**
    * Create a user in BMS
    */
   async createUser(
     siteId: number | undefined,
     data: CreateUserInput,
-    token?: string,
-    createdByUserId?: string
+    tokenOrExecutor?: string | BMSUser,
+    maybeExecutor?: BMSUser | string
   ) {
+    const rawExecutor = (typeof tokenOrExecutor === 'object' && tokenOrExecutor !== null)
+      ? tokenOrExecutor
+      : maybeExecutor;
+    const executorUser = typeof rawExecutor === 'object' ? rawExecutor : undefined;
+    const createdByUserId = typeof rawExecutor === 'string' ? rawExecutor : executorUser?.id;
+
+    // Privilege escalation prevention & role resolution
+    let { resolvedRole, resolvedRoleId } = await this.checkRoleEscalation(
+      executorUser,
+      data.role,
+      (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined)
+    );
+
     // Parallelize initial check (site lookup) and email uniqueness check
     const [site, existing] = await Promise.all([
       siteId ? siteService.findById(siteId) : Promise.resolve(null),
@@ -164,7 +93,28 @@ export class UserService {
       );
     }
 
-    const tenantId = data.tenantId || site?.tenantId || undefined;
+    let tenantId = data.tenantId || site?.tenantId || undefined;
+    if (executorUser && !isSuperAdminUser(executorUser) && executorUser.tenantId) {
+      tenantId = executorUser.tenantId;
+    }
+
+    // Option (b): If features provided and no explicit roleId given, convert to custom role
+    if (
+      data.features &&
+      Object.keys(data.features).length > 0 &&
+      !((data as any).bmsRoleId || (typeof (data as any).roleId === 'string'))
+    ) {
+      const converted = await resolveOrCreateRoleForFeatures(
+        data.name,
+        resolvedRole,
+        tenantId || null,
+        data.features
+      );
+      if (converted.roleId) {
+        resolvedRoleId = converted.roleId;
+        resolvedRole = converted.role;
+      }
+    }
 
     // Parallelize validations and password hashing concurrently
     const [, , , passwordHash] = await Promise.all([
@@ -206,31 +156,6 @@ export class UserService {
       }
     }
 
-    // Optional Sochiot sync (runs asynchronously in background if roleId is provided)
-    if (data.roleId && token && site?.organizationId) {
-      const roleType = data.user_type || 'SYSTEM';
-      const syncData = {
-        name: data.name,
-        email: data.email,
-        organizationId: site.organizationId,
-        user_type: roleType,
-        roleId: data.roleId,
-        enabled: data.status === UserStatus.ACTIVE,
-        zoneLocations: data.zoneLocations || [],
-      };
-      
-      createUserInSochiot(syncData, token, roleType)
-        .then((sochiotUserId) => {
-          logger.info('User synchronized to Sochiot', { sochiotUserId, email: data.email });
-        })
-        .catch((error: any) => {
-          logger.warn('Skipped/Failed Sochiot user sync, user created in BMS local auth', {
-            error: error.message,
-            email: data.email,
-          });
-        });
-    }
-
     // Create user in BMS
     const bmsUser = await this.repository.create({
       tenantId,
@@ -239,7 +164,8 @@ export class UserService {
       phone: data.phone ?? undefined,
       employeeId: data.employeeId ?? undefined,
       passwordHash,
-      role: data.role,
+      role: resolvedRole,
+      roleId: resolvedRoleId,
       scopeType,
       scopeId,
       scopedRoles: data.scopedRoles,
@@ -302,20 +228,29 @@ export class UserService {
       status?: UserStatus;
       scopeType?: ScopeType;
       scopeId?: string;
-    }
+      tenantId?: string;
+    },
+    executor?: BMSUser
   ) {
     const skip = (page - 1) * pageSize;
+    const isSuperAdmin = executor ? isSuperAdminUser(executor) : false;
+    const effectiveTenantId = (!isSuperAdmin && executor?.tenantId) ? executor.tenantId : filters?.tenantId;
+
     // If siteId is provided, filter by scope
     let result;
     if (siteId !== undefined) {
       await siteService.findById(siteId);
       result = await this.repository.findAll(skip, pageSize, {
         ...filters,
+        ...(effectiveTenantId && { tenantId: effectiveTenantId }),
         scopeType: ScopeType.SITE,
         scopeId: String(siteId),
       });
     } else {
-      result = await this.repository.findAll(skip, pageSize, filters);
+      result = await this.repository.findAll(skip, pageSize, {
+        ...filters,
+        ...(effectiveTenantId && { tenantId: effectiveTenantId }),
+      });
     }
 
     return {
@@ -348,8 +283,14 @@ export class UserService {
   /**
    * Get users by scope
    */
-  async getUsersByScope(scopeType: ScopeType, scopeId: string) {
+  async getUsersByScope(scopeType: ScopeType, scopeId: string, executor?: BMSUser) {
     await this.validateScope(scopeType, scopeId);
+    const isSuperAdmin = executor ? isSuperAdminUser(executor) : false;
+    if (!isSuperAdmin && executor?.tenantId) {
+      if (scopeType === ScopeType.TENANT && scopeId !== executor.tenantId) {
+        throw new ForbiddenError('You can only view users within your own tenant organization', 'FORBIDDEN');
+      }
+    }
     const users = await this.repository.findByScope(scopeType, scopeId);
     return users.map(sanitizeUser);
   }
@@ -360,10 +301,16 @@ export class UserService {
   async updateUser(
     userId: string,
     data: UpdateUserInput,
-    token: string,
-    executor?: BMSUser,
-    executorSiteId?: number
+    tokenOrExecutor?: string | BMSUser,
+    executorOrSiteId?: BMSUser | number,
+    maybeSiteId?: number
   ) {
+    const executor = typeof tokenOrExecutor === 'object' && tokenOrExecutor !== null
+      ? tokenOrExecutor
+      : (typeof executorOrSiteId === 'object' && executorOrSiteId !== null ? executorOrSiteId : undefined);
+    const executorSiteId = typeof executorOrSiteId === 'number'
+      ? executorOrSiteId
+      : maybeSiteId;
     const targetUser = await this.repository.findById(userId);
     if (!targetUser) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
@@ -372,6 +319,55 @@ export class UserService {
     // Check access permissions
     if (executor) {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
+    }
+
+    // Privilege escalation prevention & role resolution
+    let resolvedRole = data.role;
+    let resolvedRoleId = (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined);
+
+    if (data.role || resolvedRoleId) {
+      const checked = await this.checkRoleEscalation(
+        executor,
+        data.role,
+        resolvedRoleId
+      );
+      resolvedRole = checked.resolvedRole;
+      resolvedRoleId = checked.resolvedRoleId;
+    }
+
+    // Option (b): If features provided and no explicit roleId given, convert to custom role
+    if (
+      data.features !== undefined &&
+      Object.keys(data.features).length > 0 &&
+      !((data as any).bmsRoleId || (typeof (data as any).roleId === 'string'))
+    ) {
+      const baseRole = resolvedRole || targetUser.role;
+      const effectiveTenantId = data.tenantId || targetUser.tenantId || null;
+      const converted = await resolveOrCreateRoleForFeatures(
+        data.name || targetUser.name,
+        baseRole,
+        effectiveTenantId,
+        data.features
+      );
+      if (converted.roleId) {
+        resolvedRoleId = converted.roleId;
+        resolvedRole = converted.role;
+      }
+    }
+
+    // Last-admin guard on deactivation or role change away from admin
+    if (data.status && data.status !== UserStatus.ACTIVE) {
+      await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+    }
+    if (resolvedRoleId && resolvedRoleId !== targetUser.roleId) {
+      const newRole = await prisma.role.findUnique({
+        where: { id: resolvedRoleId },
+        include: { rolePermissions: { include: { permission: true } } },
+      });
+      const hasAdminPerm = newRole?.rolePermissions.some((rp) => rp.permission.code === 'role:manage');
+      if (newRole && !hasAdminPerm && newRole.name !== 'ADMIN' && newRole.name !== 'SUPER_ADMIN') {
+        await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+      }
     }
 
     // Validate email uniqueness if email is changed
@@ -400,41 +396,6 @@ export class UserService {
       await tenantService.findById(data.tenantId);
     }
 
-    // Update in Sochiot if roleId or status changed
-    const sochiotUserId = targetUser.sochiotUserId || (typeof targetUser.id === 'number' ? targetUser.id : undefined);
-    if (sochiotUserId && (data.roleId !== undefined || data.status !== undefined || (data as any).enabled !== undefined || data.name || data.email)) {
-      try {
-        const sochiotUser = await getUserFromSochiot(sochiotUserId, token);
-        const roleType = (data as any).user_type || (targetUser as any).userType || 'SYSTEM';
-
-        const updatePayload: any = {
-          name: data.name || targetUser.name,
-          email: data.email || targetUser.email,
-          organizationId: sochiotUser?.organizationId,
-          user_type: roleType,
-          enabled: data.status !== undefined ? data.status === UserStatus.ACTIVE : ((data as any).enabled !== undefined ? Boolean((data as any).enabled) : targetUser.status === UserStatus.ACTIVE),
-          version: sochiotUser?.version,
-        };
-
-        if (data.roleId !== undefined) {
-          updatePayload.roleId = data.roleId;
-        }
-
-        await updateUserInSochiot(sochiotUserId, updatePayload, token, roleType);
-        logger.info('User updated in Sochiot', { sochiotUserId, userId });
-      } catch (error: any) {
-        logger.error('Failed to update user in Sochiot', {
-          error: error.message,
-          userId,
-          sochiotUserId,
-        });
-        throw new BadRequestError(
-          `Failed to update user in Sochiot: ${error.message}`,
-          'SOCHIOT_USER_UPDATE_FAILED'
-        );
-      }
-    }
-
     let passwordHash: string | undefined;
     if (data.password) {
       passwordHash = await passwordService.hash(data.password);
@@ -446,7 +407,8 @@ export class UserService {
       phone: data.phone ?? undefined,
       employeeId: data.employeeId ?? undefined,
       ...(passwordHash && { passwordHash }),
-      role: data.role,
+      role: resolvedRole,
+      ...(resolvedRoleId !== undefined && { roleId: resolvedRoleId }),
       scopeType: data.scopeType,
       scopeId: data.scopeId,
       scopedRoles: data.scopedRoles,
@@ -455,6 +417,9 @@ export class UserService {
       preferredView: data.preferredView,
       status: data.status,
     });
+
+    // Invalidate user RBAC cache upon profile/role changes
+    await permissionResolver.invalidateUser(userId);
 
     logger.info('User updated in BMS', {
       userId,
@@ -533,10 +498,16 @@ export class UserService {
    */
   async deleteUser(
     userId: string,
-    token: string,
-    executor?: BMSUser,
-    executorSiteId?: number
+    tokenOrExecutor?: string | BMSUser,
+    executorOrSiteId?: BMSUser | number,
+    maybeSiteId?: number
   ) {
+    const executor = typeof tokenOrExecutor === 'object' && tokenOrExecutor !== null
+      ? tokenOrExecutor
+      : (typeof executorOrSiteId === 'object' && executorOrSiteId !== null ? executorOrSiteId : undefined);
+    const executorSiteId = typeof executorOrSiteId === 'number'
+      ? executorOrSiteId
+      : maybeSiteId;
     const targetUser = await this.repository.findById(userId);
     if (!targetUser) {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
@@ -546,28 +517,14 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
     }
 
-    // Delete from Sochiot
-    const sochiotUserId = targetUser.sochiotUserId || (typeof targetUser.id === 'number' ? targetUser.id : undefined);
-    if (sochiotUserId) {
-      try {
-        const roleType = (targetUser as any).userType || 'SYSTEM';
-        await deleteUserFromSochiot(sochiotUserId, token, roleType);
-        logger.info('User deleted from Sochiot', { sochiotUserId, userId });
-      } catch (error: any) {
-        logger.error('Failed to delete user from Sochiot', {
-          error: error.message,
-          userId,
-          sochiotUserId,
-        });
-        throw new BadRequestError(
-          `Failed to delete user from Sochiot: ${error.message}`,
-          'SOCHIOT_USER_DELETE_FAILED'
-        );
-      }
-    }
+    // Last-admin guard
+    await this.ensureNotLastAdmin(userId, targetUser.tenantId);
 
     const updatedEmail = `${targetUser.email}_deleted_${Date.now()}`;
     const deleted = await this.repository.softDelete(userId, updatedEmail);
+
+    // Invalidate user RBAC cache upon deletion
+    await permissionResolver.invalidateUser(userId);
 
     logger.info('User soft deleted from BMS', {
       userId,
@@ -575,42 +532,6 @@ export class UserService {
     });
 
     return deleted;
-  }
-
-  /**
-   * Sync user from Sochiot
-   */
-  async syncUserFromSochiot(userId: string, token: string) {
-    const bmsUser = await this.repository.findById(userId);
-    if (!bmsUser) {
-      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
-    }
-
-    const sochiotUserId = bmsUser.sochiotUserId || (typeof bmsUser.id === 'number' ? bmsUser.id : undefined);
-    if (!sochiotUserId) {
-      throw new BadRequestError('User does not have a Sochiot user ID', 'SOCHIOT_USER_ID_MISSING');
-    }
-
-    try {
-      const sochiotUser = await getUserFromSochiot(sochiotUserId, token);
-      if (!sochiotUser) {
-        throw new Error('User not found in Sochiot');
-      }
-
-      const updatedUser = await this.repository.update(userId, {
-        name: sochiotUser.name,
-        email: sochiotUser.email,
-        role: sochiotUser.role?.name as UserRole || bmsUser.role,
-        status: sochiotUser.enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE,
-      });
-
-      logger.info('User synced from Sochiot', { userId, sochiotUserId });
-
-      return updatedUser;
-    } catch (error) {
-      logger.error('Failed to sync user from Sochiot', { error, userId });
-      throw new BadRequestError('Failed to sync user from Sochiot', 'USER_SYNC_FAILED');
-    }
   }
 
   /**
@@ -631,14 +552,32 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'change permissions on');
     }
 
+    // Updating feature permissions demotes admin privileges, so guard last-admin
+    await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+
+    // Option (b): Convert feature permissions to custom role & sync roleId
+    const converted = await resolveOrCreateRoleForFeatures(
+      targetUser.name,
+      targetUser.role,
+      targetUser.tenantId || null,
+      permissions
+    );
+
     const updatedUser = await this.repository.update(userId, {
       features: permissions,
+      ...(converted.roleId && { roleId: converted.roleId }),
+      role: converted.role,
     });
+
+    // Invalidate user RBAC cache upon feature permission changes
+    await permissionResolver.invalidateUser(userId);
 
     logger.info('User feature permissions updated', {
       userId,
       updatedBy: executor?.id,
       permissions,
+      roleId: converted.roleId,
+      role: converted.role,
     });
 
     return updatedUser;
@@ -653,36 +592,193 @@ export class UserService {
     targetUser: any,
     operation: string
   ): void {
-    const isSuperAdmin = executor.permissions.includes('PERM_SUPER_ADMIN') || executor.isRootUser;
-
+    const isSuperAdmin = isSuperAdminUser(executor);
     if (isSuperAdmin) return;
 
-    // Non-superadmins must be in the same site
-    const targetSiteId = targetUser.scopeId ? Number(targetUser.scopeId) : (targetUser as any).siteId;
-    if (executorSiteId !== undefined && targetSiteId !== undefined && executorSiteId !== targetSiteId) {
-      throw new ForbiddenError(
-        `Access denied: You can only manage users within your own site`,
-        'ACCESS_DENIED'
-      );
-    }
-
-    // Cannot manage admin/superadmin
-    const roleStr = String(targetUser.role || '');
-    if (/admin/i.test(roleStr)) {
-      throw new ForbiddenError(
-        `Access denied: You cannot ${operation} an admin`,
-        'ACCESS_DENIED'
-      );
-    }
-
-    // Cannot manage self
+    // 1. Cannot manage self
     if (String(executor.id) === String(targetUser.id) || (targetUser.sochiotUserId && Number(executor.id) === targetUser.sochiotUserId)) {
       throw new BadRequestError(
         `Access denied: You cannot ${operation} your own user account`,
         'SELF_MANAGEMENT_DENIED'
       );
     }
+
+    // 2. Strict Tenant Parity: Non-superadmins can only access/manage users within their own tenant organization
+    if (executor.tenantId && targetUser.tenantId && executor.tenantId !== targetUser.tenantId) {
+      throw new ForbiddenError(
+        `Access denied: You cannot ${operation} users belonging to another tenant organization`,
+        'CROSS_TENANT_ACCESS_DENIED'
+      );
+    }
+
+    // 3. Site-level check when caller is scoped to a specific site
+    if (executorSiteId !== undefined && targetUser.scopeType === 'SITE' && targetUser.scopeId) {
+      const targetSiteId = Number(targetUser.scopeId);
+      if (!isNaN(targetSiteId) && executorSiteId !== targetSiteId) {
+        throw new ForbiddenError(
+          `Access denied: You can only manage users within your own site`,
+          'SITE_ACCESS_DENIED'
+        );
+      }
+    }
+
+    // 4. Cannot manage admin/superadmin unless executor is SuperAdmin
+    const roleStr = String(targetUser.role || '').toUpperCase();
+    if (roleStr === 'ADMIN' || roleStr === 'SUPER_ADMIN') {
+      throw new ForbiddenError(
+        `Access denied: You cannot ${operation} an administrator`,
+        'ADMIN_MANAGEMENT_DENIED'
+      );
+    }
   }
+
+  /**
+   * Helper to check role escalation and resolve role/roleId in lockstep
+   */
+  private async checkRoleEscalation(
+    executor?: BMSUser,
+    targetRole?: UserRole | string,
+    targetRoleId?: string
+  ): Promise<{ resolvedRole: UserRole; resolvedRoleId?: string }> {
+    let resolvedRole = (targetRole as UserRole) || UserRole.VIEWER;
+    let resolvedRoleId = targetRoleId;
+
+    if (targetRoleId) {
+      const roleRecord = await prisma.role.findFirst({
+        where: { id: targetRoleId, isDeleted: false },
+        include: {
+          rolePermissions: {
+            include: { permission: true },
+          },
+        },
+      });
+
+      if (!roleRecord) {
+        throw new NotFoundError(`Role ${targetRoleId} not found`, 'ROLE_NOT_FOUND');
+      }
+
+      const roleCodes = roleRecord.rolePermissions.map((rp: any) => rp.permission.code);
+      const isPrivileged =
+        roleRecord.name === 'SUPER_ADMIN' ||
+        roleRecord.name === 'ADMIN' ||
+        roleCodes.includes('role:manage') ||
+        roleCodes.includes('*');
+
+      if (isPrivileged && executor && !isSuperAdminUser(executor)) {
+        throw new ForbiddenError(
+          'Access denied: Only Super Administrators can assign Administrator or Role-Management roles',
+          'ROLE_ESCALATION_FORBIDDEN'
+        );
+      }
+
+      // Tenant Scope Check: Cannot assign custom roles belonging to another tenant
+      if (roleRecord.tenantId && executor?.tenantId && roleRecord.tenantId !== executor.tenantId) {
+        throw new ForbiddenError(
+          'Access denied: Cannot assign a role belonging to another tenant organization',
+          'CROSS_TENANT_ROLE_FORBIDDEN'
+        );
+      }
+
+      // Subset Check: Non-superadmin assigner must possess every permission in the target role
+      if (executor && !isSuperAdminUser(executor)) {
+        const executorPermissions = await permissionResolver.resolve(executor.id);
+        const hasAllPermissions = roleCodes.every(
+          (code: string) => executorPermissions.includes(code) || executorPermissions.includes('*')
+        );
+        if (!hasAllPermissions) {
+          throw new ForbiddenError(
+            'Access denied: You cannot assign a role with permissions exceeding your own',
+            'ROLE_ESCALATION_FORBIDDEN'
+          );
+        }
+      }
+
+      if (Object.values(UserRole).includes(roleRecord.name as UserRole)) {
+        resolvedRole = roleRecord.name as UserRole;
+      } else {
+        resolvedRole = UserRole.VIEWER;
+      }
+      resolvedRoleId = roleRecord.id;
+    } else if (targetRole) {
+      if ((targetRole === 'SUPER_ADMIN' || targetRole === 'ADMIN') && executor && !isSuperAdminUser(executor)) {
+        throw new ForbiddenError(
+          'Access denied: Only Super Administrators can assign Administrator accounts',
+          'ROLE_ESCALATION_FORBIDDEN'
+        );
+      }
+      resolvedRole = targetRole as UserRole;
+      const predefined = await prisma.role.findFirst({
+        where: { name: targetRole, tenantId: null, isDeleted: false },
+        select: { id: true },
+      });
+      if (predefined) {
+        resolvedRoleId = predefined.id;
+      }
+    }
+
+    return { resolvedRole, resolvedRoleId };
+  }
+
+  /**
+   * Guard: prevent removing, deactivating, or demoting the last administrator in a tenant
+   */
+  private async ensureNotLastAdmin(userId: string, tenantId: string | null | undefined): Promise<void> {
+    if (!tenantId) return;
+
+    const targetUser = await prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        assignedRole: {
+          include: {
+            rolePermissions: {
+              include: { permission: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!targetUser || targetUser.status !== UserStatus.ACTIVE || targetUser.deletedAt !== null) {
+      return;
+    }
+
+    const hasAdmin =
+      targetUser.role === 'ADMIN' ||
+      targetUser.role === 'SUPER_ADMIN' ||
+      targetUser.assignedRole?.rolePermissions.some((rp) => rp.permission.code === 'role:manage');
+
+    if (!hasAdmin) return;
+
+    const otherAdminCount = await prisma.user.count({
+      where: {
+        tenantId,
+        id: { not: userId },
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
+        OR: [
+          { role: 'ADMIN' },
+          { role: 'SUPER_ADMIN' },
+          {
+            assignedRole: {
+              rolePermissions: {
+                some: {
+                  permission: { code: 'role:manage' },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    if (otherAdminCount === 0) {
+      throw new BadRequestError(
+        'Cannot deactivate, delete, or demote the last active administrator in tenant',
+        'LAST_ADMIN_CANNOT_BE_REMOVED'
+      );
+    }
+  }
+
   /**
    * Validate scope exists
    */
@@ -745,3 +841,5 @@ export class UserService {
     );
   }
 }
+
+export const userService = new UserService();

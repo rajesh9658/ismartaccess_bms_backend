@@ -54,12 +54,14 @@ export function errorHandler(
       ? argumentErrorLines.join(' ').trim()
       : (lines[lines.length - 1]?.trim() || err.message);
 
+    const isProduction = process.env.NODE_ENV === 'production';
+
     res.status(400).json({
       success: false as const,
       error: {
         code: 'DATABASE_VALIDATION_ERROR',
         message: cleanMessage,
-        details: err.message,
+        ...(isProduction ? {} : { details: err.message }),
       },
     });
     return;
@@ -88,12 +90,14 @@ export function errorHandler(
       message = `Foreign key constraint failed on field ${prismaErr.meta?.field_name || 'relation'}`;
     }
 
+    const isProduction = process.env.NODE_ENV === 'production';
+
     res.status(statusCode).json({
       success: false as const,
       error: {
         code,
         message,
-        details: prismaErr.meta,
+        ...(isProduction ? {} : { details: prismaErr.meta }),
       },
     });
     return;
@@ -112,7 +116,8 @@ export function errorHandler(
       
       const statusCode = (err as any).statusCode || 500;
       const code = (err as any).code || 'INTERNAL_SERVER_ERROR';
-      const message = err.message || 'An unexpected error occurred';
+      const isProduction = process.env.NODE_ENV === 'production';
+      const message = isProduction ? 'An internal server error occurred' : (err.message || 'An unexpected error occurred');
       
       sendError(res, new AppError(statusCode, code, message, false));
     }

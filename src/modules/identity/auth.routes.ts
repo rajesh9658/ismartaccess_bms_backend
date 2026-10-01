@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AuthController } from './auth.controller';
 import { authenticate } from '../../common/middleware/authenticate';
+import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();
@@ -64,6 +65,6 @@ router.get('/me', authenticate, catchAsync(AuthController.getMe));
  * Get a valid Sochiot auth token — superadmin only.
  * Cached in Redis for 14 minutes.
  */
-router.get('/Access-token', authenticate, catchAsync(AuthController.getSochiotToken));
+router.get('/Access-token', authenticate, requireSuperAdmin(), catchAsync(AuthController.getSochiotToken));
 
 export default router;

@@ -6,7 +6,7 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
-import { apiRequest } from '../../common/utils/api-client';
+import { apiRequest, isSuperAdminUser } from '../../common/utils/api-client';
 
 const siteService = new SiteService();
 
@@ -190,6 +190,9 @@ export class SiteController {
    */
   static getByTenant = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = req.params.tenantId as string;
+    if (req.user && !isSuperAdminUser(req.user) && req.user.tenantId !== tenantId) {
+      throw new ForbiddenError('Access denied: You do not have permission to view sites for this tenant', 'FORBIDDEN');
+    }
     const sites = await siteService.findByTenant(tenantId);
     sendSuccess(res, sites);
   });

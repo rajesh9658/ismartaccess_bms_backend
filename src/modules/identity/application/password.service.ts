@@ -1,9 +1,15 @@
-import { randomBytes, scrypt, timingSafeEqual } from 'crypto';
+import { randomBytes, scrypt, timingSafeEqual, createHash } from 'crypto';
 import { promisify } from 'util';
 
 const scryptAsync = promisify(scrypt);
 
 export class PasswordService {
+  /**
+   * Hash a reset or verification token using SHA-256 for secure DB storage
+   */
+  hashToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
   /**
    * Hash a password using crypto.scrypt
    */

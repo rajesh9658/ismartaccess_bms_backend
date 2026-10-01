@@ -329,12 +329,25 @@ export class SiteService {
           if (dbUser) processUserObj(dbUser);
         }
 
-        // Verify user has access to target tenantId
-        if (tenantId && accessibleTenantIds.size > 0 && !accessibleTenantIds.has(tenantId)) {
+        const hasAnyScope = accessibleTenantIds.size > 0 || accessibleZoneIds.size > 0 || accessibleAreaIds.size > 0;
+        if (!hasAnyScope) {
           throw new ForbiddenError(
-            `You do not have permission to access or assign resources under tenant '${tenantId}'`,
+            'You do not have permission to access or assign resources under any tenant, zone, or area',
             'FORBIDDEN'
           );
+        }
+
+        // Verify user has access to target tenantId
+        if (tenantId) {
+          const tenantAllowed = accessibleTenantIds.has(tenantId) ||
+            (zone && accessibleZoneIds.has(zone.id) && zone.tenantId === tenantId) ||
+            (area && accessibleAreaIds.has(area.id) && area.tenantId === tenantId);
+          if (!tenantAllowed) {
+            throw new ForbiddenError(
+              `You do not have permission to access or assign resources under tenant '${tenantId}'`,
+              'FORBIDDEN'
+            );
+          }
         }
 
         // Verify user has access to target zoneId

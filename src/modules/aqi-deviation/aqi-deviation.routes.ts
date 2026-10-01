@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { AqiDeviationController } from './aqi-deviation.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
 
 const router = Router({ mergeParams: true });
 
@@ -12,10 +13,10 @@ router.use(requireSiteAccess());
 // GET /api/v1/sites/:siteId/aqi-deviation-range
 router.get('/', AqiDeviationController.getRange);
 
-// POST /api/v1/sites/:siteId/aqi-deviation-range (Restrict to admin)
+// POST /api/v1/sites/:siteId/aqi-deviation-range (Restrict to superadmin)
 router.post(
   '/', 
-  requirePermission('PERM_SUPER_ADMIN'),
+  requireSuperAdmin(),
   AqiDeviationController.setRange
 );
 

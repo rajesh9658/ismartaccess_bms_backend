@@ -57,6 +57,22 @@ export class RefreshTokenRepository {
   }
 
   /**
+   * Revoke a refresh token by its hashed token string
+   */
+  async revokeByToken(tokenHash: string): Promise<RefreshToken | null> {
+    const existing = await prisma.refreshToken.findUnique({
+      where: { token: tokenHash },
+    });
+    if (!existing) {
+      return null;
+    }
+    return prisma.refreshToken.update({
+      where: { id: existing.id },
+      data: { revoked: true, revokedAt: new Date() },
+    });
+  }
+
+  /**
    * Revoke all refresh tokens for a user
    */
   async revokeAllForUser(userId: string): Promise<{ count: number }> {

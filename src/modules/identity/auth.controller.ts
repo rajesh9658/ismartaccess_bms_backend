@@ -12,6 +12,9 @@ import { sendSuccess } from '../../common/utils/response';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { getSochiotToken, isSuperAdminUser } from '../../common/utils/api-client';
 import { ForbiddenError } from '../../common/errors/HttpErrors';
+import { cookieService } from './infrastructure/cookie.service';
+import { prisma } from '../../config/prisma';
+import { permissionResolver } from '../rbac/permission-resolver';
 
 const authService = new AuthService();
 
@@ -61,8 +64,8 @@ export class AuthController {
    * Logout user
    */
   static logout = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const { refreshToken } = req.body || {};
-    await authService.logout(req.user.id, refreshToken, res);
+    const rawToken = req.body?.refreshToken || cookieService.getRefreshToken(req);
+    await authService.logout(req.user.id, rawToken, res, req.token);
     sendSuccess(res, { message: 'Logged out successfully' });
   });
 
@@ -71,7 +74,7 @@ export class AuthController {
    * Logout from all devices
    */
   static logoutAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    await authService.logoutAllDevices(req.user.id, res);
+    await authService.logoutAllDevices(req.user.id, res, req.token);
     sendSuccess(res, { message: 'Logged out from all devices' });
   });
 
@@ -110,7 +113,22 @@ export class AuthController {
    * Get current user profile
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    sendSuccess(res, req.user);
+    const userId = req.user.id;
+    const [resolvedPermissions, dbUser] = await Promise.all([
+      permissionResolver.resolve(userId),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true, roleId: true },
+      }),
+    ]);
+
+    sendSuccess(res, {
+      ...req.user,
+      role: dbUser?.role || req.user.roles?.[0],
+      roleId: dbUser?.roleId,
+      permissions: resolvedPermissions,
+      resolvedPermissions,
+    });
   });
 
   /**

@@ -17,7 +17,7 @@ router.use(requireSiteAccess());
  */
 router.post(
   '/raw-telemetry/resync',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(RawTelemetryController.resyncRawTelemetry)
 );
 
@@ -28,7 +28,7 @@ router.post(
  */
 router.post(
   '/devices/:deviceId/raw-telemetry/resync',
-  requirePermission('PERM_INST_MANAGE_DEVICE'),
+  requirePermission('device:write'),
   catchAsync(RawTelemetryController.resyncDeviceRawTelemetry)
 );
 

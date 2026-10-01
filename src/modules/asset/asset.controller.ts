@@ -6,12 +6,29 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
-import { BadRequestError } from '../../common/errors/HttpErrors';
+import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 
 const assetService = new AssetService();
 const siteService = new SiteService();
 
 export class AssetController {
+  private static async verifySiteAccess(req: AuthenticatedRequest, siteId: number): Promise<void> {
+    const user = req.user;
+    const isSuperAdmin = Boolean(
+      user?.isRootUser ||
+      user?.permissions?.includes('PERM_SUPER_ADMIN') ||
+      user?.roles?.includes('SUPER_ADMIN') ||
+      (user as any)?.role === 'SUPER_ADMIN'
+    );
+    if (!isSuperAdmin) {
+      const accessibleSites = await siteService.getAccessibleSites(null, user);
+      const permittedSiteIds = accessibleSites.map((s: any) => s.id);
+      if (!permittedSiteIds.includes(siteId)) {
+        throw new ForbiddenError('You do not have access to this site or its assets', 'FORBIDDEN_SITE_ACCESS');
+      }
+    }
+  }
+
   /**
    * POST /api/v1/sites/:siteId/assets or POST /api/v1/assets
    * Create a new asset
@@ -31,6 +48,8 @@ export class AssetController {
     if (!siteId || isNaN(siteId)) {
       throw new BadRequestError('siteId is required to create an asset', 'SITE_ID_REQUIRED');
     }
+
+    await AssetController.verifySiteAccess(req, siteId);
 
     const validated = createAssetSchema.parse(req.body);
     const asset = await assetService.create(siteId, validated, req.user?.id);
@@ -103,6 +122,8 @@ export class AssetController {
       throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
     }
 
+    await AssetController.verifySiteAccess(req, siteId);
+
     const hierarchy = await assetService.getHierarchy(siteId, rootAssetId);
     sendSuccess(res, hierarchy);
   });
@@ -114,6 +135,7 @@ export class AssetController {
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
     const asset = await assetService.findById(assetId);
+    await AssetController.verifySiteAccess(req, asset.siteId);
     sendSuccess(res, asset);
   });
 
@@ -124,6 +146,7 @@ export class AssetController {
   static getTree = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
     const asset = await assetService.findById(assetId);
+    await AssetController.verifySiteAccess(req, asset.siteId);
     const tree = await assetService.getHierarchy(asset.siteId, assetId);
     sendSuccess(res, tree);
   });
@@ -134,6 +157,8 @@ export class AssetController {
    */
   static getDevices = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
+    const asset = await assetService.findById(assetId);
+    await AssetController.verifySiteAccess(req, asset.siteId);
     const devices = await assetService.getDevicesUnderAsset(assetId);
     sendSuccess(res, devices);
   });
@@ -144,6 +169,8 @@ export class AssetController {
    */
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
+    const existing = await assetService.findById(assetId);
+    await AssetController.verifySiteAccess(req, existing.siteId);
     const validated = updateAssetSchema.parse(req.body);
     const asset = await assetService.update(assetId, validated, req.user?.id);
     sendSuccess(res, asset);
@@ -155,6 +182,8 @@ export class AssetController {
    */
   static delete = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
+    const existing = await assetService.findById(assetId);
+    await AssetController.verifySiteAccess(req, existing.siteId);
     const asset = await assetService.delete(assetId, req.user?.id);
     sendSuccess(res, asset);
   });
@@ -168,6 +197,7 @@ export class AssetController {
     if (!siteId || isNaN(siteId)) {
       throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
     }
+    await AssetController.verifySiteAccess(req, siteId);
     const stats = await assetService.getStats(siteId);
     sendSuccess(res, stats);
   });
@@ -181,6 +211,7 @@ export class AssetController {
     if (!siteId || isNaN(siteId)) {
       throw new BadRequestError('siteId is required', 'SITE_ID_REQUIRED');
     }
+    await AssetController.verifySiteAccess(req, siteId);
     const assetType = req.params.assetType as string;
     const assets = await assetService.findByType(siteId, assetType);
     sendSuccess(res, assets);
