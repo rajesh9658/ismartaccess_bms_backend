@@ -840,6 +840,63 @@ export class UserService {
       })
     );
   }
+
+  /**
+   * Bulk import users
+   */
+  async bulkImportUsers(
+    siteId: number | undefined,
+    userList: CreateUserInput[],
+    caller?: BMSUser
+  ): Promise<{
+    total: number;
+    created: number;
+    failed: number;
+    errors: Array<{ email: string; error: string }>;
+    users: any[];
+  }> {
+    const successUsers: any[] = [];
+    const errors: Array<{ email: string; error: string }> = [];
+
+    for (const userData of userList) {
+      try {
+        const user = await this.createUser(siteId, userData, caller);
+        successUsers.push(user);
+      } catch (err: any) {
+        errors.push({
+          email: userData.email,
+          error: err.message || 'Failed to create user',
+        });
+      }
+    }
+
+    return {
+      total: userList.length,
+      created: successUsers.length,
+      failed: errors.length,
+      errors,
+      users: successUsers,
+    };
+  }
+
+  /**
+   * Format users as CSV string
+   */
+  generateUsersCsv(users: any[]): string {
+    const headers = ['ID', 'Name', 'Email', 'Role', 'Role ID', 'Status', 'Tenant ID', 'Created At'];
+    const rows = users.map((u: any) => [
+      `"${u.id || ''}"`,
+      `"${(u.name || '').replace(/"/g, '""')}"`,
+      `"${(u.email || '').replace(/"/g, '""')}"`,
+      `"${u.role || ''}"`,
+      `"${u.roleId || ''}"`,
+      `"${u.status || ''}"`,
+      `"${u.tenantId || ''}"`,
+      `"${u.createdAt ? new Date(u.createdAt).toISOString() : ''}"`,
+    ]);
+
+    return [headers.join(','), ...rows.map((r: any) => r.join(','))].join('\n');
+  }
 }
 
 export const userService = new UserService();

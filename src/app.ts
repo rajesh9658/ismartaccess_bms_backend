@@ -37,6 +37,8 @@ import assetRoutes from './modules/asset/asset.routes';
 import widgetRoutes, { standaloneWidgetRouter } from './modules/device/widget/widget.routes';
 import authRoutes from './modules/identity/auth.routes';
 import { roleRoutes, permissionRoutes } from './modules/rbac/role.routes';
+import locationRoutes from './modules/location/location.routes';
+import invitationRoutes from './modules/invitation/invitation.routes';
 
 /**
  * Express application factory
@@ -80,6 +82,8 @@ export function createApp() {
   apiRouter.use('/auth', authRoutes);
   apiRouter.use('/roles', roleRoutes);
   apiRouter.use('/permissions', permissionRoutes);
+  apiRouter.use('/invitations', invitationRoutes);
+  apiRouter.use('/locations', locationRoutes);
   apiRouter.use('/companies', companyRoutes);
   apiRouter.use('/tenants', tenantRoutes);
   apiRouter.use('/users', userRoutes);
@@ -112,6 +116,7 @@ export function createApp() {
   apiRouter.use('/widgets', standaloneWidgetRouter);
   
   app.use('/api/v1', apiRouter);
+  app.use('/invitations', invitationRoutes);
   
   // root check
   app.get('/', (_req, res) => {

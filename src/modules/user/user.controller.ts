@@ -4,6 +4,7 @@ import {
   createUserSchema,
   updateUserSchema,
   userQuerySchema,
+  bulkImportSchema,
 } from './user.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -250,4 +251,90 @@ export class UserController {
     const meta = buildMeta(total, page, pageSize);
     sendSuccess(res, data, meta);
   });
+
+  /**
+   * POST /api/v1/users/bulk-import
+   * Bulk import users from JSON array or CSV text
+   */
+  static bulkImport = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    let usersToImport: any[] = [];
+
+    if (Array.isArray(req.body?.users)) {
+      const validated = bulkImportSchema.parse(req.body);
+      usersToImport = validated.users;
+    } else if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) {
+      const csvStr = req.body.toString();
+      usersToImport = parseUsersFromCsv(csvStr);
+    } else if (Array.isArray(req.body)) {
+      const validated = bulkImportSchema.parse({ users: req.body });
+      usersToImport = validated.users;
+    } else {
+      throw new BadRequestError('Request body must contain { users: [...] } or CSV content', 'INVALID_PAYLOAD');
+    }
+
+    const result = await userService.bulkImportUsers(req.siteId, usersToImport, req.user);
+    sendSuccess(res, result);
+  });
+
+  /**
+   * GET /api/v1/users/export
+   * Export users as CSV or JSON
+   */
+  static exportUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const format = ((req.query.format as string) || 'csv').toLowerCase();
+    const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled, tenantId } = userQuerySchema.parse(req.query);
+
+    const isSuperAdmin = isSuperAdminUser(req.user);
+    const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
+
+    const { data, total } = await userService.getUsers(
+      siteId,
+      1,
+      10000,
+      {
+        search,
+        role,
+        status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
+        scopeType,
+        scopeId,
+        tenantId,
+      },
+      req.user
+    );
+
+    if (format === 'csv') {
+      const csv = userService.generateUsersCsv(data);
+      const filename = `users-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.status(200).send(csv);
+      return;
+    }
+
+    sendSuccess(res, data, buildMeta(total, 1, total));
+  });
+}
+
+function parseUsersFromCsv(csvText: string): any[] {
+  const lines = csvText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length < 2) return [];
+  const header = lines[0].split(',').map((h) => h.trim().toLowerCase().replace(/['"]/g, ''));
+  const users: any[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
+    const userObj: any = {};
+    header.forEach((h, idx) => {
+      if (h === 'name') userObj.name = cols[idx];
+      else if (h === 'email') userObj.email = cols[idx];
+      else if (h === 'role') userObj.role = cols[idx];
+      else if (h === 'roleid' || h === 'role_id') userObj.roleId = cols[idx];
+      else if (h === 'tenantid' || h === 'tenant_id') userObj.tenantId = cols[idx];
+      else if (h === 'password') userObj.password = cols[idx];
+      else if (h === 'phone') userObj.phone = cols[idx];
+    });
+    if (userObj.email && userObj.name) {
+      users.push(userObj);
+    }
+  }
+  return users;
 }

@@ -34,6 +34,8 @@ export const createUserSchema = z.object({
   
   // Role & Scoping
   role: z.nativeEnum(UserRole).default(UserRole.VIEWER),
+  roleType: z.string().optional(),
+  permissions: z.any().optional(),
   scopeType: z.nativeEnum(ScopeType).optional(),
   scopeId: z.string().optional(),
   scopedRoles: z.record(z.string(), z.string()).optional(),
@@ -54,11 +56,16 @@ export const createUserSchema = z.object({
   
   // BMS specific
   siteId: optionalSochiotInt,
-  tenantId: strictCuidString.optional(),
-});
+  tenantId: z.string().min(1).optional(),
+}).passthrough();
 
 // Update user schema
-export const updateUserSchema = createUserSchema.partial();
+export const updateUserSchema = createUserSchema.partial().passthrough();
+
+// Bulk import schema
+export const bulkImportSchema = z.object({
+  users: z.array(createUserSchema).min(1, 'At least one user is required for bulk import'),
+});
 
 // User query params
 export const userQuerySchema = z.object({

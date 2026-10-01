@@ -49,6 +49,26 @@ router.get(
 );
 
 /**
+ * POST /api/v1/users/bulk-import
+ * Bulk import users
+ */
+router.post(
+  '/bulk-import',
+  requirePermission('user:write'),
+  catchAsync(UserController.bulkImport)
+);
+
+/**
+ * GET /api/v1/users/export
+ * Export users as CSV or JSON
+ */
+router.get(
+  '/export',
+  requirePermission('user:read'),
+  catchAsync(UserController.exportUsers)
+);
+
+/**
  * GET /api/v1/users/:userId
  * Get user by ID
  */
