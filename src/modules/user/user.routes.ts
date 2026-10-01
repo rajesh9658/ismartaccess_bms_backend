@@ -20,7 +20,7 @@ router.get(
 
 /**
  * POST /api/v1/users
- * Create a new user (BMS + Sochiot)
+ * Create a new BMS user
  */
 router.post(
   '/',

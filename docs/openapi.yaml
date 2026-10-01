@@ -92,6 +92,49 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register New User
+      description: Self-registers a new BMS user account.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '200':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        example: "usr_123456789"
+                      name:
+                        type: string
+                        example: "John Doe"
+                      email:
+                        type: string
+                        format: email
+                        example: "john@example.com"
+                      role:
+                        $ref: '#/components/schemas/UserRole'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /auth/refresh:
     post:
       tags: [Auth]
@@ -152,6 +195,48 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: Logout All Devices
+      description: Revokes all refresh tokens and sessions across all devices for the current user.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logged out from all devices successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Change Current User Password
+      description: Changes password for the authenticated user and revokes existing sessions.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '200':
+          description: Password changed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /auth/forgot-password:
     post:
       tags: [Auth]
@@ -204,32 +289,6 @@ paths:
       responses:
         '200':
           description: Password reset successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessMessageResponse'
-
-  /auth/verify-email:
-    post:
-      tags: [Auth]
-      summary: Verify Email Address
-      description: Verifies user account using verification token.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [token]
-              properties:
-                token:
-                  type: string
-            example:
-              token: "v9u8t7s6r5q4..."
-      responses:
-        '200':
-          description: Email verified successfully
           content:
             application/json:
               schema:
@@ -334,7 +393,7 @@ paths:
     get:
       tags: [Users]
       summary: Get Current User Profile
-      description: Returns the authenticated user's profile with both dynamically resolved permissions (`resolvedPermissions`) and legacy permissions (`legacyPermissions`).
+      description: Returns the authenticated user's profile with granular dynamically resolved RBAC permissions (`resolvedPermissions`).
       responses:
         '200':
           description: Current user profile
@@ -344,75 +403,6 @@ paths:
                 $ref: '#/components/schemas/User'
         '401':
           $ref: '#/components/responses/Unauthorized'
-
-  /users/roles:
-    get:
-      tags: [Users]
-      summary: Get Available Sochiot Roles
-      description: Retrieve available predefined roles from the Sochiot platform.
-      responses:
-        '200':
-          description: Available roles list
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: array
-                    items:
-                      type: object
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /users/all:
-    get:
-      tags: [Users]
-      summary: Get All Sochiot Users (Admin)
-      description: Query all users across sites from the Sochiot platform. Requires user:write permission.
-      parameters:
-        - name: siteId
-          in: query
-          schema:
-            type: integer
-          description: Optional site ID filter
-        - name: search
-          in: query
-          schema:
-            type: string
-          description: Search by name or email
-        - name: roleId
-          in: query
-          schema:
-            type: integer
-        - name: enabled
-          in: query
-          schema:
-            type: boolean
-        - $ref: '#/components/parameters/PageQuery'
-        - $ref: '#/components/parameters/LimitQuery'
-      responses:
-        '200':
-          description: List of Sochiot users
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: array
-                    items:
-                      type: object
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
 
   /users/scope/{scopeType}/{scopeId}:
     get:
@@ -582,38 +572,6 @@ paths:
                     example: "User account unlocked successfully"
                   data:
                     $ref: '#/components/schemas/User'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  /users/{id}/sync:
-    post:
-      tags: [Users]
-      summary: Sync User from Sochiot
-      description: Re-synchronizes a user profile and role details from the Sochiot platform into BMS. Requires user:write permission.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: User ID
-      responses:
-        '200':
-          description: User synchronized successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    $ref: '#/components/schemas/User'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -1824,7 +1782,7 @@ paths:
     post:
       tags: [Telemetry]
       summary: Resync Telemetry Data
-      description: Re-aggregates raw MongoDB events into PostgreSQL rollups for a site over a date range. Requires PERM_INST_MANAGE_DEVICE permission.
+      description: Re-aggregates raw MongoDB events into PostgreSQL rollups for a site over a date range. Requires device:write permission.
       parameters:
         - name: siteId
           in: path
@@ -2532,7 +2490,7 @@ paths:
     post:
       tags: [DeviceProfiles]
       summary: Create Device Profile
-      description: Creates a new device profile schema defining field mappings, default telemetry thresholds, and dashboard config. Requires ADMIN permission. Category must be unique.
+      description: Creates a new device profile schema defining field mappings, default telemetry thresholds, and dashboard config. Requires profile:manage permission. Category must be unique.
       requestBody:
         required: true
         content:
@@ -2695,7 +2653,7 @@ paths:
     patch:
       tags: [DeviceProfiles]
       summary: Update Device Profile
-      description: Updates an existing device profile's attributes, field mappings, thresholds, or dashboard configuration. Requires ADMIN permission.
+      description: Updates an existing device profile's attributes, field mappings, thresholds, or dashboard configuration. Requires profile:manage permission.
       parameters:
         - name: profileId
           in: path
@@ -2745,7 +2703,7 @@ paths:
     delete:
       tags: [DeviceProfiles]
       summary: Delete (Deactivate) Device Profile
-      description: Soft deletes a device profile by setting isActive to false. Requires ADMIN permission.
+      description: Soft deletes a device profile by setting isActive to false. Requires profile:manage permission.
       parameters:
         - name: profileId
           in: path
@@ -2866,7 +2824,7 @@ paths:
       description: |
         Update device attributes, category, relations (area, building, asset, energy group), or configuration by internal device ID.
         The associated `siteId` can be supplied via query parameter (`?siteId=...`), in the request body (`siteId`), or omitted completely (in which case it is automatically resolved from the device record).
-        Requires `PERM_INST_MANAGE_DEVICE` permission. For non-superadmin users, multi-tenant site access is strictly verified against the user's permitted sites.
+        Requires `device:write` permission. For non-superadmin users, multi-tenant site access is strictly verified against the user's permitted sites.
       security:
         - BearerAuth: []
       parameters:
@@ -3049,7 +3007,7 @@ paths:
     post:
       tags: [Devices]
       summary: Global Device Event & Telemetry Resync
-      description: Resyncs device raw telemetry events from MongoDB into PostgreSQL rollups starting from a given date. Requires PERM_INST_MANAGE_DEVICE permission.
+      description: Resyncs device raw telemetry events from MongoDB into PostgreSQL rollups starting from a given date. Requires device:write permission.
       requestBody:
         required: true
         content:
@@ -4545,7 +4503,7 @@ paths:
     post:
       tags: [Telemetry]
       summary: Resync Single Device Telemetry
-      description: Re-aggregates raw MongoDB events into PostgreSQL rollups for a single device over a date range. Requires PERM_INST_MANAGE_DEVICE permission.
+      description: Re-aggregates raw MongoDB events into PostgreSQL rollups for a single device over a date range. Requires device:write permission.
       parameters:
         - name: siteId
           in: path
@@ -4843,6 +4801,41 @@ components:
         rememberMe:
           type: boolean
 
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          example: "John Doe"
+        email:
+          type: string
+          format: email
+          example: "john@example.com"
+        password:
+          type: string
+          minLength: 8
+          example: "StrongPassword@123"
+        phone:
+          type: string
+          nullable: true
+          example: "+1234567890"
+        tenantId:
+          type: string
+          example: "cm01ab23cd45ef67gh89"
+
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          example: "OldPassword@123"
+        newPassword:
+          type: string
+          minLength: 8
+          example: "NewStrongPassword@123"
+
     AuthUser:
       type: object
       properties:
@@ -4954,12 +4947,6 @@ components:
           type: array
           items:
             type: string
-          example: ["device:read", "ticket:read", "report:read"]
-        legacyPermissions:
-          type: array
-          items:
-            type: string
-          example: ["device:read", "ticket:read", "report:read"]
         zoneLocations:
           type: array
           items:
