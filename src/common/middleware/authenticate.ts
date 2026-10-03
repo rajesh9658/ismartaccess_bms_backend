@@ -106,6 +106,7 @@ export async function authenticate(
       permissions: [], // Decoupled from JWT; resolved strictly via PermissionResolver
       isRootUser: localUser.role === 'SUPER_ADMIN',
       tenantId: localUser.tenantId || undefined,
+      companyId: localUser.companyId || undefined,
       organizationId: localUser.sochiotUserId || 0,
       organizationName: 'BMS',
       organizationType: 'SAAS',

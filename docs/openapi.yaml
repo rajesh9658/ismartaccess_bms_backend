@@ -1685,13 +1685,24 @@ paths:
     get:
       tags: [Sites]
       summary: Get Unified Location Hierarchy Tree
-      description: Returns the complete recursive multi-level location tree (Tenant -> Zones -> Areas -> Sites -> Buildings -> Assets/Floors/Rooms) for location pickers and zone assignment.
+      description: "Returns the complete recursive multi-level spatial hierarchy tree ([Company] -> Tenant -> Zone -> TenantArea -> Site -> Asset: Building -> Floor -> Room -> Equipment...). NOTE: Legacy Building model is deprecated; physical hierarchy below Site is derived exclusively from the Asset model."
       parameters:
         - name: tenantId
           in: query
           schema:
             type: string
           description: Filter hierarchy by tenant ID (SuperAdmin only)
+        - name: companyId
+          in: query
+          schema:
+            type: string
+          description: Filter hierarchy by company ID (SuperAdmin only)
+        - name: includeCompany
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: When true, returns the tree rooted at Company level (Company -> Tenant -> ...). When false/omitted, preserves backward-compatible Tenant-rooted structure.
       responses:
         '200':
           description: Location hierarchy tree
@@ -5258,12 +5269,36 @@ components:
           example: "North Wing Floor 2"
         type:
           type: string
-          enum: [TENANT, ZONE, AREA, SITE, BUILDING, ASSET, FLOOR, ROOM, EQUIPMENT]
+          enum: [COMPANY, TENANT, ZONE, AREA, SITE, BUILDING, FLOOR, ROOM, CUBICLE, EQUIPMENT, MACHINE, LINE, PANEL, DG, LT_ROOM, PUMP_ROOM, OTHER, ASSET]
           example: "FLOOR"
         parentId:
           type: string
           nullable: true
           example: "cm01ab23cd45ef67gh00"
+        siteId:
+          type: integer
+          nullable: true
+          example: 7
+        sochiotLocationId:
+          type: integer
+          nullable: true
+          example: 7
+        address:
+          type: string
+          nullable: true
+          example: "Sector 63, Noida"
+        city:
+          type: string
+          nullable: true
+          example: "Noida"
+        assetType:
+          type: string
+          nullable: true
+          example: "FLOOR"
+        depth:
+          type: integer
+          nullable: true
+          example: 1
         children:
           type: array
           items:

@@ -293,8 +293,10 @@ async function runInvitationAndLocationTests() {
 }
 
 runInvitationAndLocationTests()
+  .then(() => process.exit(0))
   .catch((err) => {
     console.error('Test failure:', err);
     process.exit(1);
   })
   .finally(() => prisma.$disconnect());
+

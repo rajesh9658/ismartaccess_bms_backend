@@ -92,6 +92,7 @@ export interface BMSUser {
   permissions: string[];
   isRootUser: boolean;
   tenantId?: string;
+  companyId?: string;
   organizationId: number;
   organizationName: string;
   organizationType: string;
