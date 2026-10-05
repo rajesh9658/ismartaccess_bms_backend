@@ -1,0 +1,366 @@
+TOTAL_VIOLATIONS=271
+TOTAL_FILES=46
+
+FILE: src/calculators/dg.calculator.ts (2 violations)
+  Line 3 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 20 [DIRECT_PRISMA_OR_TX_CALL]: const settings = await prisma.deviceSetting.findMany({
+
+FILE: src/calculators/energy-meter.calculator.ts (2 violations)
+  Line 3 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 20 [DIRECT_PRISMA_OR_TX_CALL]: const settings = await prisma.deviceSetting.findMany({
+
+FILE: src/calculators/pump.calculator.ts (2 violations)
+  Line 3 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 20 [DIRECT_PRISMA_OR_TX_CALL]: const settings = await prisma.deviceSetting.findMany({
+
+FILE: src/calculators/tank.calculator.ts (2 violations)
+  Line 3 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 20 [DIRECT_PRISMA_OR_TX_CALL]: const settings = await prisma.deviceSetting.findMany({
+
+FILE: src/calculators/temperature-humidity.calculator.ts (4 violations)
+  Line 3 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 20 [DIRECT_PRISMA_OR_TX_CALL]: const settings = await prisma.deviceSetting.findMany({
+  Line 66 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({ where: { id: deviceId }, select: { siteId: true } });
+  Line 70 [DIRECT_PRISMA_OR_TX_CALL]: const range = device.siteId ? await prisma.aqiDeviationRange.findFirst({
+
+FILE: src/common/middleware/authenticate.ts (2 violations)
+  Line 7 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 115 [DIRECT_PRISMA_OR_TX_CALL]: const localUser = await prisma.user.findUnique({ where: { id: decodedBmsJwt.sub } });
+
+FILE: src/consumer/event.processor.ts (2 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 15 [DIRECT_PRISMA_OR_TX_CALL]: const site = await prisma.site.findUnique({
+
+FILE: src/gateway/socket.gateway.ts (8 violations)
+  Line 6 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 165 [DIRECT_PRISMA_OR_TX_CALL]: const site = await prisma.site.findFirst({
+  Line 176 [DIRECT_PRISMA_OR_TX_CALL]: const area = await prisma.area.findUnique({
+  Line 187 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+  Line 266 [DIRECT_PRISMA_OR_TX_CALL]: const sites = await prisma.site.findMany({
+  Line 289 [DIRECT_PRISMA_OR_TX_CALL]: const site = await prisma.site.findFirst({
+  Line 332 [DIRECT_PRISMA_OR_TX_CALL]: const area = await prisma.area.findUnique({
+  Line 385 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+
+FILE: src/index.ts (3 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from './config/prisma';
+  Line 32 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 107 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+
+FILE: src/modules/aqi-deviation/aqi-deviation.service.ts (3 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 12 [DIRECT_PRISMA_OR_TX_CALL]: const latest = await prisma.aqiDeviationRange.findFirst({
+  Line 29 [DIRECT_PRISMA_OR_TX_CALL]: const range = await prisma.aqiDeviationRange.create({
+
+FILE: src/modules/asset/asset.service.ts (7 violations)
+  Line 4 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 43 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.asset.findFirst({
+  Line 184 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.asset.findFirst({
+  Line 224 [DIRECT_PRISMA_OR_TX_CALL]: const subtreeAssets = await prisma.asset.findMany({
+  Line 239 [DIRECT_PRISMA_OR_TX_CALL]: const devicesCount = await prisma.device.count({
+  Line 293 [DIRECT_PRISMA_OR_TX_CALL]: const subtreeAssets = await prisma.asset.findMany({
+  Line 308 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+
+FILE: src/modules/company/company.service.ts (6 violations)
+  Line 4 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 42 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.company.findFirst({
+  Line 120 [DIRECT_PRISMA_OR_TX_CALL]: const tenants = await prisma.tenant.findMany({
+  Line 125 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.tenant.update({
+  Line 146 [DIRECT_PRISMA_OR_TX_CALL]: prisma.tenant.findMany({
+  Line 152 [DIRECT_PRISMA_OR_TX_CALL]: prisma.tenant.count({ where: { companyId, deletedAt: null } }),
+
+FILE: src/modules/device/device.controller.ts (2 violations)
+  Line 24 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 194 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+
+FILE: src/modules/device/device.service.ts (24 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 76 [DIRECT_PRISMA_OR_TX_CALL]: prisma.asset.findFirst({
+  Line 109 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.moduleActionLog.create({
+  Line 139 [DIRECT_PRISMA_OR_TX_CALL]: const existingProfiles = await prisma.deviceProfile.findMany({
+  Line 152 [DIRECT_PRISMA_OR_TX_CALL]: const newProfile = await prisma.deviceProfile.create({
+  Line 187 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.create({
+  Line 225 [DIRECT_PRISMA_OR_TX_CALL]: const rules = await prisma.deviceRule.findMany({
+  Line 242 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findFirst({
+  Line 268 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findFirst({
+  Line 277 [DIRECT_PRISMA_OR_TX_CALL]: const updatedRule = await prisma.deviceRule.update({
+  Line 293 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.deviceRuleField.update({
+  Line 306 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.deviceRuleField.create({
+  Line 352 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findFirst({
+  Line 360 [DIRECT_PRISMA_OR_TX_CALL]: const updatedField = await prisma.deviceRuleField.update({
+  Line 393 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findFirst({
+  Line 402 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.deviceRule.update({
+  Line 460 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.upsert({
+  Line 485 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.deviceRuleField.upsert({
+  Line 557 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+  Line 758 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+  Line 785 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+  Line 1519 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+  Line 1602 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findFirst({
+  Line 1655 [DIRECT_PRISMA_OR_TX_CALL]: settings = await prisma.deviceSetting.findMany({
+
+FILE: src/modules/device-rule/device_rule.controller.ts (2 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 49 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findUnique({
+
+FILE: src/modules/device-rule/device_rule.service.ts (5 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 25 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findUnique({
+  Line 83 [DIRECT_PRISMA_OR_TX_CALL]: const updated = await prisma.deviceRuleField.update({
+  Line 169 [DIRECT_PRISMA_OR_TX_CALL]: const rule = await prisma.deviceRule.findUnique({
+  Line 211 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.deviceRuleField.update({
+
+FILE: src/modules/dg/dg.service.ts (2 violations)
+  Line 7 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 35 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.moduleActionLog.create({
+
+FILE: src/modules/identity/application/auth.service.ts (6 violations)
+  Line 23 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../../config/prisma';
+  Line 401 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.passwordReset.updateMany({
+  Line 407 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.passwordReset.create({
+  Line 435 [DIRECT_PRISMA_OR_TX_CALL]: const reset = await prisma.passwordReset.findFirst({
+  Line 465 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.passwordReset.updateMany({
+  Line 500 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.loginHistory.create({
+
+FILE: src/modules/identity/application/refresh-token.service.ts (5 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../../config/prisma';
+  Line 62 [DIRECT_PRISMA_OR_TX_CALL]: const token = await prisma.refreshToken.findUnique({
+  Line 107 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.refreshToken.findUnique({
+  Line 212 [DIRECT_PRISMA_OR_TX_CALL]: const user = await prisma.user.findUnique({
+  Line 217 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.loginHistory.create({
+
+FILE: src/modules/identity/auth.controller.ts (2 violations)
+  Line 16 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 119 [DIRECT_PRISMA_OR_TX_CALL]: prisma.user.findUnique({
+
+FILE: src/modules/invitation/invitation.service.ts (5 violations)
+  Line 17 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 55 [DIRECT_PRISMA_OR_TX_CALL]: const roleRecord = await prisma.role.findFirst({
+  Line 102 [DIRECT_PRISMA_OR_TX_CALL]: const targetTenant = await prisma.tenant.findUnique({
+  Line 130 [DIRECT_PRISMA_OR_TX_CALL]: const predefined = await prisma.role.findFirst({
+  Line 176 [DIRECT_PRISMA_OR_TX_CALL]: const targetTenant = await prisma.tenant.findUnique({
+
+FILE: src/modules/raw-telemetry/raw-telemetry.controller.ts (2 violations)
+  Line 14 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 124 [DIRECT_PRISMA_OR_TX_CALL]: const count = await prisma.rawTelemetry.count({
+
+FILE: src/modules/rbac/entitlement.service.ts (2 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 51 [DIRECT_PRISMA_OR_TX_CALL]: const sites = await prisma.site.findMany({
+
+FILE: src/modules/rbac/feature-role-converter.ts (12 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 151 [DIRECT_PRISMA_OR_TX_CALL]: const predefined = await prisma.role.findFirst({
+  Line 168 [DIRECT_PRISMA_OR_TX_CALL]: let customRole = await prisma.role.findFirst({
+  Line 181 [DIRECT_PRISMA_OR_TX_CALL]: const permissions = await prisma.featurePermission.findMany({
+  Line 187 [DIRECT_PRISMA_TRANSACTION_OR_RAW]: customRole = await prisma.$transaction(async (tx) => {
+  Line 187 [DIRECT_PRISMA_OR_TX_CALL]: customRole = await prisma.$transaction(async (tx) => {
+  Line 188 [DIRECT_PRISMA_OR_TX_CALL]: const created = await tx.role.create({
+  Line 198 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.createMany({
+  Line 222 [DIRECT_PRISMA_TRANSACTION_OR_RAW]: await prisma.$transaction(async (tx) => {
+  Line 222 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$transaction(async (tx) => {
+  Line 223 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.deleteMany({ where: { roleId: customRole!.id } });
+  Line 225 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.createMany({
+
+FILE: src/modules/rbac/permission-resolver.ts (4 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 51 [DIRECT_PRISMA_OR_TX_CALL]: const user = await prisma.user.findUnique({
+  Line 116 [DIRECT_PRISMA_OR_TX_CALL]: const predefinedRole = await prisma.role.findFirst({
+  Line 198 [DIRECT_PRISMA_OR_TX_CALL]: const users = await prisma.user.findMany({
+
+FILE: src/modules/rbac/rbac.deploy.ts (3 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 28 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+  Line 33 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+
+FILE: src/modules/rbac/rbac.seed.ts (8 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma as defaultPrisma } from '../../config/prisma';
+  Line 17 [DIRECT_PRISMA_OR_TX_CALL]: const record = await prisma.featurePermission.upsert({
+  Line 48 [DIRECT_PRISMA_OR_TX_CALL]: let role = await prisma.role.findFirst({
+  Line 57 [DIRECT_PRISMA_OR_TX_CALL]: role = await prisma.role.create({
+  Line 68 [DIRECT_PRISMA_OR_TX_CALL]: role = await prisma.role.update({
+  Line 90 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.rolePermission.upsert({
+  Line 116 [DIRECT_PRISMA_OR_TX_CALL]: await defaultPrisma.$disconnect();
+  Line 121 [DIRECT_PRISMA_OR_TX_CALL]: await defaultPrisma.$disconnect();
+
+FILE: src/modules/rbac/role.service.ts (28 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 54 [DIRECT_PRISMA_OR_TX_CALL]: const roles = await prisma.role.findMany({
+  Line 88 [DIRECT_PRISMA_OR_TX_CALL]: const role = await prisma.role.findFirst({
+  Line 196 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.role.findFirst({
+  Line 212 [DIRECT_PRISMA_OR_TX_CALL]: const permissions = await prisma.featurePermission.findMany({
+  Line 219 [DIRECT_PRISMA_TRANSACTION_OR_RAW]: const newRole = await prisma.$transaction(async (tx) => {
+  Line 219 [DIRECT_PRISMA_OR_TX_CALL]: const newRole = await prisma.$transaction(async (tx) => {
+  Line 220 [DIRECT_PRISMA_OR_TX_CALL]: const role = await tx.role.create({
+  Line 231 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.createMany({
+  Line 260 [DIRECT_PRISMA_OR_TX_CALL]: const role = await prisma.role.findFirst({
+  Line 288 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.role.findFirst({
+  Line 354 [DIRECT_PRISMA_OR_TX_CALL]: const assignedUsersCount = await prisma.user.count({
+  Line 364 [DIRECT_PRISMA_OR_TX_CALL]: const otherAdminCount = await prisma.user.count({
+  Line 396 [DIRECT_PRISMA_TRANSACTION_OR_RAW]: await prisma.$transaction(async (tx) => {
+  Line 396 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$transaction(async (tx) => {
+  Line 397 [DIRECT_PRISMA_OR_TX_CALL]: await tx.role.update({
+  Line 406 [DIRECT_PRISMA_OR_TX_CALL]: const perms = await tx.featurePermission.findMany({
+  Line 411 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.deleteMany({ where: { roleId } });
+  Line 414 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.createMany({
+  Line 445 [DIRECT_PRISMA_OR_TX_CALL]: const role = await prisma.role.findFirst({
+  Line 465 [DIRECT_PRISMA_OR_TX_CALL]: const usersCount = await prisma.user.count({
+  Line 476 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.role.update({
+  Line 507 [DIRECT_PRISMA_OR_TX_CALL]: const sourceRole = await prisma.role.findFirst({
+  Line 555 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.role.findFirst({
+  Line 570 [DIRECT_PRISMA_TRANSACTION_OR_RAW]: const cloned = await prisma.$transaction(async (tx) => {
+  Line 570 [DIRECT_PRISMA_OR_TX_CALL]: const cloned = await prisma.$transaction(async (tx) => {
+  Line 571 [DIRECT_PRISMA_OR_TX_CALL]: const newRole = await tx.role.create({
+  Line 582 [DIRECT_PRISMA_OR_TX_CALL]: await tx.rolePermission.createMany({
+
+FILE: src/modules/report/report.service.ts (8 violations)
+  Line 5 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 65 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+  Line 73 [DIRECT_PRISMA_OR_TX_CALL]: const buildingDevices = await prisma.device.findMany({
+  Line 81 [DIRECT_PRISMA_OR_TX_CALL]: const areaDevices = await prisma.device.findMany({
+  Line 93 [DIRECT_PRISMA_OR_TX_CALL]: const energyGroupDevices = await prisma.device.findMany({
+  Line 141 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+  Line 158 [DIRECT_PRISMA_OR_TX_CALL]: const snapshots = await prisma.telemetrySnapshot.findMany({
+  Line 222 [DIRECT_PRISMA_OR_TX_CALL]: const dgSessions = await prisma.dgSession.findMany({
+
+FILE: src/modules/site/site.service.ts (5 violations)
+  Line 8 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 156 [DIRECT_PRISMA_OR_TX_CALL]: const dbUser = await prisma.user.findFirst({
+  Line 320 [DIRECT_PRISMA_OR_TX_CALL]: const dbUser = await prisma.user.findFirst({
+  Line 573 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.count({
+  Line 579 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.device.updateMany({
+
+FILE: src/modules/telemetry/telemetry.service.ts (2 violations)
+  Line 9 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 415 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.telemetrySnapshot.deleteMany({
+
+FILE: src/modules/tenant/tenant.service.ts (16 violations)
+  Line 5 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 45 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.tenant.findFirst({
+  Line 59 [DIRECT_PRISMA_OR_TX_CALL]: const zone = await prisma.zone.create({
+  Line 70 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.tenantArea.create({
+  Line 143 [DIRECT_PRISMA_OR_TX_CALL]: const dbUser = await prisma.user.findUnique({
+  Line 173 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.tenant.findFirst({
+  Line 208 [DIRECT_PRISMA_OR_TX_CALL]: const zones = await prisma.zone.findMany({
+  Line 214 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.zone.update({
+  Line 218 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.tenantArea.updateMany({
+  Line 239 [DIRECT_PRISMA_OR_TX_CALL]: const tenant = await prisma.tenant.findUnique({
+  Line 247 [DIRECT_PRISMA_OR_TX_CALL]: const reactivated = await prisma.tenant.update({
+  Line 253 [DIRECT_PRISMA_OR_TX_CALL]: const zones = await prisma.zone.findMany({
+  Line 257 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.zone.update({
+  Line 261 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.tenantArea.updateMany({
+  Line 324 [DIRECT_PRISMA_OR_TX_CALL]: prisma.device.count({
+  Line 330 [DIRECT_PRISMA_OR_TX_CALL]: prisma.$queryRaw<[{ count: bigint }]>`
+
+FILE: src/modules/tenant-area/tenant-area.service.ts (8 violations)
+  Line 6 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 36 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.tenantArea.findFirst({
+  Line 116 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.tenantArea.findFirst({
+  Line 157 [DIRECT_PRISMA_OR_TX_CALL]: const sites = await prisma.site.findMany({
+  Line 164 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.site.update({
+  Line 189 [DIRECT_PRISMA_OR_TX_CALL]: const area = await prisma.tenantArea.findUnique({
+  Line 197 [DIRECT_PRISMA_OR_TX_CALL]: const reactivated = await prisma.tenantArea.update({
+  Line 203 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.site.updateMany({
+
+FILE: src/modules/user/user.controller.ts (2 violations)
+  Line 16 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 90 [DIRECT_PRISMA_OR_TX_CALL]: prisma.user.findUnique({
+
+FILE: src/modules/user/user.service.ts (10 violations)
+  Line 22 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 95 [DIRECT_PRISMA_OR_TX_CALL]: const targetTenant = await prisma.tenant.findUnique({
+  Line 206 [DIRECT_PRISMA_OR_TX_CALL]: prisma.passwordReset.create({
+  Line 359 [DIRECT_PRISMA_OR_TX_CALL]: const targetTenant = await prisma.tenant.findUnique({
+  Line 420 [DIRECT_PRISMA_OR_TX_CALL]: const newRole = await prisma.role.findUnique({
+  Line 659 [DIRECT_PRISMA_OR_TX_CALL]: const roleRecord = await prisma.role.findFirst({
+  Line 707 [DIRECT_PRISMA_OR_TX_CALL]: const targetTenant = await prisma.tenant.findUnique({
+  Line 751 [DIRECT_PRISMA_OR_TX_CALL]: const predefined = await prisma.role.findFirst({
+  Line 791 [DIRECT_PRISMA_OR_TX_CALL]: const targetUser = await prisma.user.findUnique({
+  Line 815 [DIRECT_PRISMA_OR_TX_CALL]: const otherAdminCount = await prisma.user.count({
+
+FILE: src/modules/zone/zone.service.ts (8 violations)
+  Line 5 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../../config/prisma';
+  Line 31 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.zone.findFirst({
+  Line 107 [DIRECT_PRISMA_OR_TX_CALL]: const existing = await prisma.zone.findFirst({
+  Line 147 [DIRECT_PRISMA_OR_TX_CALL]: const areas = await prisma.tenantArea.findMany({
+  Line 154 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.tenantArea.update({
+  Line 178 [DIRECT_PRISMA_OR_TX_CALL]: const zone = await prisma.zone.findUnique({
+  Line 186 [DIRECT_PRISMA_OR_TX_CALL]: const reactivated = await prisma.zone.update({
+  Line 192 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.tenantArea.updateMany({
+
+FILE: src/scheduler/telemetryRollup.ts (7 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 70 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+  Line 193 [DIRECT_PRISMA_OR_TX_CALL]: const settings = await prisma.deviceSetting.findMany({
+  Line 414 [DIRECT_PRISMA_OR_TX_CALL]: const existingSnapshot = await prisma.telemetrySnapshot.findUnique({
+  Line 451 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.telemetrySnapshot.upsert({
+  Line 563 [DIRECT_PRISMA_OR_TX_CALL]: const deleted = await prisma.telemetrySnapshot.deleteMany({
+  Line 615 [DIRECT_PRISMA_OR_TX_CALL]: const previousSnapshots = await prisma.telemetrySnapshot.findMany({
+
+FILE: src/scratch/backfill_aggregates.ts (4 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 11 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 67 [DIRECT_PRISMA_OR_TX_CALL]: const pgCount = await prisma.telemetryAggregate.count();
+  Line 73 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+
+FILE: src/scratch/check_logs.ts (3 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 4 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 6 [DIRECT_PRISMA_OR_TX_CALL]: const logs = await prisma.moduleActionLog.findMany({
+
+FILE: src/scratch/check_roles.ts (4 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 5 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 7 [DIRECT_PRISMA_OR_TX_CALL]: const users = await prisma.user.findMany({
+  Line 19 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+
+FILE: src/scratch/deep_dive.ts (11 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 7 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 12 [DIRECT_PRISMA_OR_TX_CALL]: const d4 = await prisma.device.findUnique({
+  Line 27 [DIRECT_PRISMA_OR_TX_CALL]: const d4Snapshots = await prisma.telemetrySnapshot.findMany({
+  Line 38 [DIRECT_PRISMA_OR_TX_CALL]: const lastD4Hourly = await prisma.telemetrySnapshot.findFirst({
+  Line 49 [DIRECT_PRISMA_OR_TX_CALL]: const lastD415Min = await prisma.telemetrySnapshot.findFirst({
+  Line 61 [DIRECT_PRISMA_OR_TX_CALL]: const distinctDevIds = await prisma.telemetrySnapshot.findMany({
+  Line 69 [DIRECT_PRISMA_OR_TX_CALL]: const site4 = await prisma.site.findUnique({
+  Line 96 [DIRECT_PRISMA_OR_TX_CALL]: const site4Snapshots = await prisma.telemetrySnapshot.findMany({
+  Line 106 [DIRECT_PRISMA_OR_TX_CALL]: const lastSite4Hourly = await prisma.telemetrySnapshot.findFirst({
+  Line 118 [DIRECT_PRISMA_OR_TX_CALL]: const lastSite415Min = await prisma.telemetrySnapshot.findFirst({
+
+FILE: src/scratch/diagnose_device_4.ts (9 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 11 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 15 [DIRECT_PRISMA_OR_TX_CALL]: const sites = await prisma.site.findMany();
+  Line 21 [DIRECT_PRISMA_OR_TX_CALL]: const device4 = await prisma.device.findUnique({
+  Line 57 [DIRECT_PRISMA_OR_TX_CALL]: const devicesInSite4 = await prisma.device.findMany({
+  Line 65 [DIRECT_PRISMA_OR_TX_CALL]: const snapshotsDev4 = await prisma.telemetrySnapshot.findMany({
+  Line 82 [DIRECT_PRISMA_OR_TX_CALL]: const snapCounts = await prisma.telemetrySnapshot.groupBy({
+  Line 95 [DIRECT_PRISMA_OR_TX_CALL]: const latestSnapshot = await prisma.telemetrySnapshot.findFirst({
+  Line 185 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+
+FILE: src/scratch/inspect.ts (8 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 11 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 39 [DIRECT_PRISMA_OR_TX_CALL]: const deviceCount = await prisma.device.count();
+  Line 40 [DIRECT_PRISMA_OR_TX_CALL]: const activeDeviceCount = await prisma.device.count({ where: { isActive: true } });
+  Line 41 [DIRECT_PRISMA_OR_TX_CALL]: const settingsCount = await prisma.deviceSetting.count();
+  Line 42 [DIRECT_PRISMA_OR_TX_CALL]: const aggregatesCount = await prisma.telemetryAggregate.count();
+  Line 50 [DIRECT_PRISMA_OR_TX_CALL]: const sampleDevices = await prisma.device.findMany({
+  Line 61 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$disconnect();
+
+FILE: src/scratch/test-raw.ts (3 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 4 [DIRECT_PRISMA_OR_TX_CALL]: await prisma.$connect();
+  Line 5 [DIRECT_PRISMA_OR_TX_CALL]: const indexes: any[] = await prisma.$queryRaw`
+
+FILE: src/services/aggregation.service.ts (3 violations)
+  Line 1 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 40 [DIRECT_PRISMA_OR_TX_CALL]: const devices = await prisma.device.findMany({
+  Line 223 [DIRECT_PRISMA_OR_TX_CALL]: const subRecords = await prisma.telemetryAggregate.findMany({
+
+FILE: src/services/report.service.ts (5 violations)
+  Line 2 [IMPORT_CONFIG_PRISMA]: import { prisma } from '../config/prisma';
+  Line 39 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+  Line 171 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+  Line 262 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+  Line 406 [DIRECT_PRISMA_OR_TX_CALL]: const device = await prisma.device.findUnique({
+
