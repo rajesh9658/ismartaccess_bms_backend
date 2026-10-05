@@ -76,8 +76,9 @@ model Device {
   commands          DeviceCommand[]
   tickets           Ticket[]
   actionLogs        ModuleActionLog[]
-  reportItems       ReportDevice[]
-  dgSessions        DgSession[]
+  reportItems          ReportDevice[]
+  dgSessions           DgSession[]
+  userLocationMappings UserLocationMapping[]
 
   @@index([siteId])
   @@index([areaId])

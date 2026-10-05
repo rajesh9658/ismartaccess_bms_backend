@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { AqiDeviationController } from './aqi-deviation.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requireSiteAccess } from '../../common/middleware/requireScopeAccess';
 import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
 
 const router = Router({ mergeParams: true });

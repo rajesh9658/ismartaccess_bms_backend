@@ -3,6 +3,7 @@ import { roleService } from '../modules/rbac/role.service';
 import { userService } from '../modules/user/user.service';
 import { entitlementService } from '../modules/rbac/entitlement.service';
 import { PERMISSION_DEFINITIONS } from '../modules/rbac/permissions.registry';
+import { permissionResolver } from '../modules/rbac/permission-resolver';
 import { BMSUser } from '../common/utils/api-client';
 import { prisma } from '../config/prisma';
 import { UserRole, UserStatus } from '../generated/prisma';
@@ -269,6 +270,50 @@ async function runRoleCrudSelfChecks() {
 
     // Clean up sync user
     await prisma.user.delete({ where: { id: syncUser.id } });
+
+    // --- Test 9: A6 Cache Eviction - Role edit takes effect on next request ---
+    console.log('\n--- Test 9: A6 Cache Eviction - Role edit takes effect on next request ---');
+    const editableRole = await roleService.createRole(
+      {
+        name: `Dynamic Role ${Date.now()}`,
+        description: 'Role for cache eviction test',
+        tenantId: TEST_TENANT_1,
+        permissionCodes: ['device:read'],
+      },
+      superAdminCaller
+    );
+
+    const dynamicUser = await userService.createUser(
+      undefined,
+      {
+        name: 'Dynamic User',
+        email: `dynamic_${Date.now()}@test.com`,
+        roleId: editableRole.id,
+        tenantId: TEST_TENANT_1,
+      } as any,
+      superAdminCaller
+    );
+
+    // Initial resolve populates Redis cache
+    const initialPerms = await permissionResolver.resolve(dynamicUser.id);
+    assert(initialPerms.includes('device:read'), 'User has initial device:read permission');
+    assert(!initialPerms.includes('device:write'), 'User does not have device:write permission yet');
+
+    // Update role permissions -> triggers permissionResolver.invalidateRole
+    await roleService.updateRole(
+      editableRole.id,
+      { permissionCodes: ['device:read', 'device:write'] },
+      superAdminCaller
+    );
+
+    // Immediate next request resolution sees updated permissions
+    const nextPerms = await permissionResolver.resolve(dynamicUser.id);
+    assert(nextPerms.includes('device:write'), 'Role edit takes effect immediately on the next request');
+    console.log('✅ Passed: Role edit invalidates user cache and takes effect on the next request');
+
+    // Clean up dynamic user and role
+    await prisma.user.delete({ where: { id: dynamicUser.id } });
+    await roleService.deleteRole(editableRole.id, superAdminCaller);
   } finally {
     // Teardown test fixtures
     await prisma.user.deleteMany({

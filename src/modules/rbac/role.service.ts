@@ -191,9 +191,11 @@ export class RoleService {
       action: 'ROLE_CREATED',
       actorId: caller.id,
       tenantId: targetTenantId,
+      targetId: newRole.id,
       roleId: newRole.id,
       roleName: newRole.name,
-      permissions: data.permissionCodes,
+      addedPermissions: data.permissionCodes,
+      removedPermissions: [],
     });
 
     return this.getRoleById(newRole.id, caller);
@@ -312,13 +314,20 @@ export class RoleService {
     // Invalidate cached permissions for all users assigned to this role
     await permissionResolver.invalidateRole(roleId);
 
+    const oldPermissions = role.rolePermissions.map((rp: any) => rp.permission.code);
+    const newPermissions = data.permissionCodes !== undefined ? data.permissionCodes : oldPermissions;
+    const addedPermissions = newPermissions.filter((p: string) => !oldPermissions.includes(p));
+    const removedPermissions = oldPermissions.filter((p: string) => !newPermissions.includes(p));
+
     logger.info('RBAC_ROLE_MUTATION', {
       action: 'ROLE_UPDATED',
       actorId: caller.id,
       tenantId: role.tenantId,
+      targetId: role.id,
       roleId: role.id,
       roleName: data.name || role.name,
-      updatedFields: Object.keys(data),
+      addedPermissions,
+      removedPermissions,
     });
 
     return this.getRoleById(roleId, caller);
@@ -352,12 +361,17 @@ export class RoleService {
 
     await permissionResolver.invalidateRole(roleId);
 
+    const oldRolePermissions = role.rolePermissions.map((rp: any) => rp.permission.code);
+
     logger.info('RBAC_ROLE_MUTATION', {
       action: 'ROLE_DELETED',
       actorId: caller.id,
       tenantId: role.tenantId,
+      targetId: role.id,
       roleId: role.id,
       roleName: role.name,
+      addedPermissions: [],
+      removedPermissions: oldRolePermissions,
     });
 
     return { message: 'Role deleted successfully' };

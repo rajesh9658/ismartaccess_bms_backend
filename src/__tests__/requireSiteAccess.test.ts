@@ -1,4 +1,4 @@
-import { requireSiteAccess } from '../common/middleware/requirePermission';
+import { requireSiteAccess } from '../common/middleware/requireScopeAccess';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {

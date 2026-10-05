@@ -13,8 +13,9 @@ import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { getSochiotToken, isSuperAdminUser } from '../../common/utils/api-client';
 import { ForbiddenError } from '../../common/errors/HttpErrors';
 import { cookieService } from './infrastructure/cookie.service';
-import { prisma } from '../../config/prisma';
 import { permissionResolver } from '../rbac/permission-resolver';
+import { userRepository } from '../user/user.repository';
+import { roleRepository } from '../rbac/role.repository';
 
 const authService = new AuthService();
 
@@ -116,18 +117,48 @@ export class AuthController {
     const userId = req.user.id;
     const [resolvedPermissions, dbUser] = await Promise.all([
       permissionResolver.resolve(userId),
-      prisma.user.findUnique({
-        where: { id: userId },
-        select: { role: true, roleId: true },
-      }),
+      userRepository.findProfile(userId),
     ]);
 
+    let roleMetadata: any = null;
+    if (dbUser?.roleId) {
+      const roleRecord = await roleRepository.findById(dbUser.roleId);
+      if (roleRecord) {
+        roleMetadata = {
+          id: roleRecord.id,
+          name: roleRecord.name,
+          description: roleRecord.description,
+          isPredefined: roleRecord.isPredefined,
+          tenantId: roleRecord.tenantId,
+        };
+      }
+    }
+
+    if (!roleMetadata && (dbUser?.role || req.user.roles?.[0])) {
+      const roleName = dbUser?.role || req.user.roles?.[0];
+      const predefinedRole = await roleRepository.findPredefinedByName(roleName);
+      if (predefinedRole) {
+        roleMetadata = {
+          id: predefinedRole.id,
+          name: predefinedRole.name,
+          description: predefinedRole.description,
+          isPredefined: true,
+          tenantId: null,
+        };
+      } else {
+        roleMetadata = {
+          id: null,
+          name: roleName,
+          description: null,
+          isPredefined: true,
+          tenantId: null,
+        };
+      }
+    }
+
     sendSuccess(res, {
-      ...req.user,
-      role: dbUser?.role || req.user.roles?.[0],
-      roleId: dbUser?.roleId,
+      role: roleMetadata,
       permissions: resolvedPermissions,
-      resolvedPermissions,
     });
   });
 

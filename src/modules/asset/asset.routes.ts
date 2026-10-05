@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { AssetController } from './asset.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSiteAccess, requireAssetAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All asset routes require authentication and site access verification (when site-scoped)
+// All asset routes require authentication
 router.use(authenticate);
-router.use(requireSiteAccess());
 
 /**
  * POST /api/v1/assets
@@ -16,6 +16,7 @@ router.use(requireSiteAccess());
  */
 router.post(
   '/',
+  requireSiteAccess(),
   requirePermission('device:write'),
   catchAsync(AssetController.create)
 );
@@ -26,6 +27,7 @@ router.post(
  */
 router.get(
   '/',
+  requireSiteAccess(),
   catchAsync(AssetController.getAll)
 );
 
@@ -35,6 +37,7 @@ router.get(
  */
 router.get(
   '/hierarchy',
+  requireSiteAccess(),
   catchAsync(AssetController.getHierarchy)
 );
 
@@ -44,6 +47,7 @@ router.get(
  */
 router.get(
   '/stats',
+  requireSiteAccess(),
   catchAsync(AssetController.getStats)
 );
 
@@ -53,8 +57,12 @@ router.get(
  */
 router.get(
   '/types/:assetType',
+  requireSiteAccess(),
   catchAsync(AssetController.getByType)
 );
+
+// ==================== Asset-scoped Routes ====================
+router.use('/:assetId', requireAssetAccess());
 
 /**
  * GET /api/v1/assets/:assetId

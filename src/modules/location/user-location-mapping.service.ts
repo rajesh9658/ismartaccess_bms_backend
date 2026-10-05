@@ -1,0 +1,170 @@
+import logger from '../../common/utils/logger';
+import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
+import { ForbiddenError, NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
+import { userLocationMappingRepository } from './user-location-mapping.repository';
+import { accessScopeResolver, ScopedResource } from '../rbac/access-scope-resolver';
+
+export interface LocationMappingInput {
+  companyId?: string | null;
+  tenantId?: string | null;
+  zoneId?: string | null;
+  tenantAreaId?: string | null;
+  siteId?: number | null;
+  areaId?: number | null;
+  assetId?: string | null;
+  deviceId?: number | null;
+}
+
+export class UserLocationMappingService {
+  /**
+   * Save user location mappings by diff inside one atomic transaction with audit logging
+   */
+  async saveUserLocationMappings(
+    targetUserId: string,
+    mappings: LocationMappingInput[],
+    executor: BMSUser
+  ): Promise<{ added: LocationMappingInput[]; removed: LocationMappingInput[] }> {
+    const targetUser = await userLocationMappingRepository.getUserLocationContext(targetUserId);
+
+    if (!targetUser) {
+      throw new NotFoundError(`User ${targetUserId} not found`, 'USER_NOT_FOUND');
+    }
+
+    const targetTenantId = targetUser.tenantId;
+    if (!targetTenantId) {
+      throw new BadRequestError('User does not belong to any tenant organization', 'TENANT_REQUIRED');
+    }
+
+    const isSuper = isSuperAdminUser(executor);
+
+    // 1. Validate each target node: must belong to target user's tenant AND executor must have access
+    for (const m of mappings) {
+      const nonNullFields = Object.entries(m).filter(([_, v]) => v !== null && v !== undefined);
+      if (nonNullFields.length !== 1) {
+        throw new BadRequestError(
+          'Each mapping must target exactly one entity level',
+          'INVALID_MAPPING_TARGET'
+        );
+      }
+
+      let resource: ScopedResource | null = null;
+      let ownerTenant: string | null = null;
+
+      if (m.tenantId) {
+        ownerTenant = m.tenantId;
+      } else if (m.siteId) {
+        ownerTenant = await userLocationMappingRepository.getNodeTenantId('site', m.siteId);
+        resource = { type: 'site', id: m.siteId };
+      } else if (m.deviceId) {
+        ownerTenant = await userLocationMappingRepository.getNodeTenantId('device', m.deviceId);
+        resource = { type: 'device', id: m.deviceId };
+      } else if (m.assetId) {
+        ownerTenant = await userLocationMappingRepository.getNodeTenantId('asset', m.assetId);
+        resource = { type: 'asset', id: m.assetId };
+      } else if (m.areaId) {
+        ownerTenant = await userLocationMappingRepository.getNodeTenantId('area', m.areaId);
+        resource = { type: 'area', id: m.areaId };
+      } else if (m.zoneId) {
+        ownerTenant = await userLocationMappingRepository.getNodeTenantId('zone', m.zoneId);
+        resource = { type: 'zone', id: m.zoneId };
+      } else if (m.tenantAreaId) {
+        ownerTenant = await userLocationMappingRepository.getNodeTenantId('tenantArea', m.tenantAreaId);
+        resource = { type: 'tenantArea', id: m.tenantAreaId };
+      } else if (m.companyId) {
+        const companyTenantIds = await userLocationMappingRepository.getCompanyTenantIds(m.companyId);
+        if (companyTenantIds.includes(targetTenantId)) {
+          ownerTenant = targetTenantId;
+        }
+      }
+
+      // Check tenant ownership
+      if (!ownerTenant || ownerTenant !== targetTenantId) {
+        throw new ForbiddenError(
+          'Access denied: Target location entity does not belong to user organization',
+          'CROSS_TENANT_LOCATION_FORBIDDEN'
+        );
+      }
+
+      // Check executor escalation barrier: executor can only grant entities within their own scope
+      if (!isSuper) {
+        if (m.tenantId) {
+          if (executor.tenantId !== m.tenantId || executor.locationRestricted) {
+            throw new ForbiddenError(
+              'Access denied: You cannot grant tenant-wide access',
+              'LOCATION_ESCALATION_FORBIDDEN'
+            );
+          }
+        } else if (m.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Only system administrators can grant company-wide access',
+            'LOCATION_ESCALATION_FORBIDDEN'
+          );
+        } else if (resource) {
+          try {
+            await accessScopeResolver.assertAccess(executor, resource);
+          } catch (err: any) {
+            throw new ForbiddenError(
+              'Access denied: You cannot grant access to locations outside your authorized scope',
+              'LOCATION_ESCALATION_FORBIDDEN'
+            );
+          }
+        }
+      }
+    }
+
+    // 2. Save diff in one transaction (sets locationRestricted = true)
+    const diff = await userLocationMappingRepository.saveLocationMappingsDiff(
+      targetUserId,
+      mappings,
+      executor.id
+    );
+
+    // 3. Invalidate target user scope cache
+    await accessScopeResolver.invalidateUser(targetUserId);
+
+    // 4. Structured audit log line
+    logger.info('RBAC_LOCATION_MUTATION', {
+      action: 'LOCATION_MAPPINGS_UPDATED',
+      actorId: executor.id,
+      tenantId: targetTenantId,
+      targetId: targetUserId,
+      addedMappings: diff.added,
+      removedMappings: diff.removed,
+      locationRestricted: true,
+    });
+
+    return diff;
+  }
+
+  /**
+   * Explicit administrative clear of user location restrictions
+   */
+  async clearLocationRestrictions(targetUserId: string, executor: BMSUser): Promise<void> {
+    const targetUser = await userLocationMappingRepository.getUserLocationContext(targetUserId);
+
+    if (!targetUser) {
+      throw new NotFoundError(`User ${targetUserId} not found`, 'USER_NOT_FOUND');
+    }
+
+    const isSuper = isSuperAdminUser(executor);
+    if (!isSuper && executor.tenantId !== targetUser.tenantId) {
+      throw new ForbiddenError(
+        'Access denied: Cannot clear location restrictions for another organization',
+        'CROSS_TENANT_ACCESS_DENIED'
+      );
+    }
+
+    await userLocationMappingRepository.clearLocationRestrictions(targetUserId);
+    await accessScopeResolver.invalidateUser(targetUserId);
+
+    logger.info('RBAC_LOCATION_MUTATION', {
+      action: 'LOCATION_RESTRICTIONS_CLEARED',
+      actorId: executor.id,
+      tenantId: targetUser.tenantId,
+      targetId: targetUserId,
+      locationRestricted: false,
+    });
+  }
+}
+
+export const userLocationMappingService = new UserLocationMappingService();

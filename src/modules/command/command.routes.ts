@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { CommandController } from './command.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All command routes require authentication and site access verification
+// All command routes require authentication and device access verification
 router.use(authenticate);
-router.use(requireSiteAccess());
+router.use(requireDeviceAccess());
 
 // Command endpoints
 router.post('/commands', requirePermission('device:control'), catchAsync(CommandController.send));

@@ -1,30 +1,51 @@
 import { Router } from 'express';
 import { TelemetryController } from './telemetry.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSiteAccess, requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All telemetry routes require authentication and site access verification
+// All telemetry routes require authentication
 router.use(authenticate);
-router.use(requireSiteAccess());
 
 // Telemetry endpoints
-router.get('/devices/:deviceId/telemetry/snapshots', catchAsync(TelemetryController.getDeviceSnapshots));
-router.get('/telemetry/area/:areaId/summary', catchAsync(TelemetryController.getAreaSummary));
-router.get('/telemetry/system/:functionalSystem/summary', catchAsync(TelemetryController.getSystemSummary));
-router.get('/telemetry/energy-summary', catchAsync(TelemetryController.getEnergySummary));
+router.get(
+  '/devices/:deviceId/telemetry/snapshots',
+  requireDeviceAccess(),
+  catchAsync(TelemetryController.getDeviceSnapshots)
+);
+
+router.get(
+  '/telemetry/area/:areaId/summary',
+  requireSiteAccess(),
+  catchAsync(TelemetryController.getAreaSummary)
+);
+
+router.get(
+  '/telemetry/system/:functionalSystem/summary',
+  requireSiteAccess(),
+  catchAsync(TelemetryController.getSystemSummary)
+);
+
+router.get(
+  '/telemetry/energy-summary',
+  requireSiteAccess(),
+  catchAsync(TelemetryController.getEnergySummary)
+);
 
 // Telemetry resync endpoints
 router.post(
   '/telemetry/resync',
+  requireSiteAccess(),
   requirePermission('device:write'),
   catchAsync(TelemetryController.resyncTelemetry)
 );
 
 router.post(
   '/devices/:deviceId/telemetry/resync',
+  requireDeviceAccess(),
   requirePermission('device:write'),
   catchAsync(TelemetryController.resyncDeviceTelemetry)
 );

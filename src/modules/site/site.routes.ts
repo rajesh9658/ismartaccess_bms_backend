@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { SiteController } from './site.controller';
 import { DeviceController } from '../device/device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSiteAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();

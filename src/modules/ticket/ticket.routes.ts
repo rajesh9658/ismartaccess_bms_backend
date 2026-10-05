@@ -1,18 +1,21 @@
 import { Router } from 'express';
 import { TicketController } from './ticket.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSiteAccess, requireTicketAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All ticket routes require authentication and site access verification
+// All ticket routes require authentication
 router.use(authenticate);
-router.use(requireSiteAccess());
 
-// Ticket CRUD
-router.post('/', requirePermission('ticket:write'), catchAsync(TicketController.create));
-router.get('/', requirePermission('ticket:read'), catchAsync(TicketController.getAll));
+// Site-level ticket CRUD
+router.post('/', requireSiteAccess(), requirePermission('ticket:write'), catchAsync(TicketController.create));
+router.get('/', requireSiteAccess(), requirePermission('ticket:read'), catchAsync(TicketController.getAll));
+
+// Ticket-scoped routes
+router.use('/:ticketId', requireTicketAccess());
 router.get('/:ticketId', requirePermission('ticket:read'), catchAsync(TicketController.getOne));
 router.patch('/:ticketId', requirePermission('ticket:manage'), catchAsync(TicketController.update));
 router.delete('/:ticketId', requirePermission('ticket:manage'), catchAsync(TicketController.delete));

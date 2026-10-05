@@ -26,6 +26,7 @@ import { resolveOrCreateRoleForFeatures } from '../rbac/feature-role-converter';
 import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
 import { roleRepository } from '../rbac/role.repository';
 import { tenantRepository } from '../tenant/tenant.repository';
+import { userLocationMappingService } from '../location/user-location-mapping.service';
 
 const passwordService = new PasswordService();
 const notificationService = new NotificationService();
@@ -75,6 +76,13 @@ export class UserService {
       : maybeExecutor;
     const executorUser = typeof rawExecutor === 'object' ? rawExecutor : undefined;
     const createdByUserId = typeof rawExecutor === 'string' ? rawExecutor : executorUser?.id;
+
+    if ((data as any).zoneLocations !== undefined) {
+      throw new BadRequestError(
+        'zoneLocations is deprecated and rejected. Use locationMappings instead.',
+        'ZONE_LOCATIONS_REJECTED'
+      );
+    }
 
     // Parallelize initial check (site lookup) and email uniqueness check
     const [site, existing] = await Promise.all([
@@ -130,14 +138,8 @@ export class UserService {
     }
 
     // Parallelize validations and password hashing concurrently
-    const [, , , passwordHash] = await Promise.all([
+    const [, passwordHash] = await Promise.all([
       data.tenantId ? tenantService.findById(data.tenantId) : Promise.resolve(null),
-      data.zoneLocations && data.zoneLocations.length > 0
-        ? this.validateZoneLocations(data.zoneLocations)
-        : Promise.resolve(null),
-      data.scopeType && data.scopeId
-        ? this.validateScope(data.scopeType, data.scopeId)
-        : Promise.resolve(null),
       data.password ? passwordService.hash(data.password) : Promise.resolve(undefined),
     ]);
 
@@ -145,28 +147,9 @@ export class UserService {
     let scopeType = data.scopeType;
     let scopeId = data.scopeId;
 
-    if (!scopeType) {
-      if (data.zoneLocations && data.zoneLocations.length > 0) {
-        const zoneNode = data.zoneLocations.find((z: any) => (z.zoneNodeType || '').toUpperCase() === 'ZONE');
-        const siteNode = data.zoneLocations.find((z: any) => ['SITE', 'LOCATION'].includes((z.zoneNodeType || '').toUpperCase()));
-        const tenantNode = data.zoneLocations.find((z: any) => ['TENANT', 'COMPANY', 'CLIENT'].includes((z.zoneNodeType || '').toUpperCase()));
-
-        if (zoneNode && zoneNode.zoneNodeId) {
-          scopeType = ScopeType.ZONE;
-          scopeId = zoneNode.zoneNodeId;
-        } else if (siteNode && siteNode.zoneNodeId) {
-          scopeType = ScopeType.SITE;
-          scopeId = String(siteNode.zoneNodeId);
-        } else if (tenantNode && tenantNode.zoneNodeId) {
-          scopeType = ScopeType.TENANT;
-          scopeId = tenantNode.zoneNodeId;
-        }
-      }
-
-      if (!scopeType && tenantId) {
-        scopeType = ScopeType.TENANT;
-        scopeId = tenantId;
-      }
+    if (!scopeType && tenantId) {
+      scopeType = ScopeType.TENANT;
+      scopeId = tenantId;
     }
 
     // Create user in BMS
@@ -184,11 +167,24 @@ export class UserService {
       scopedRoles: data.scopedRoles,
       access: data.access,
       features: data.features,
-      zoneLocations: data.zoneLocations,
+      zoneLocations: [],
       preferredView: data.preferredView,
       status: data.status,
       createdBy: createdByUserId,
     });
+
+    if ((data as any).locationMappings && (data as any).locationMappings.length > 0) {
+      const executorObj: BMSUser = executorUser || ({
+        id: createdByUserId || 'system',
+        role: UserRole.SUPER_ADMIN,
+        roles: [UserRole.SUPER_ADMIN],
+      } as any);
+      await userLocationMappingService.saveUserLocationMappings(
+        bmsUser.id,
+        (data as any).locationMappings,
+        executorObj
+      );
+    }
 
     logger.info('User created in BMS', {
       userId: bmsUser.id,
@@ -316,6 +312,13 @@ export class UserService {
     executorOrSiteId?: BMSUser | number,
     maybeSiteId?: number
   ) {
+    if ((data as any).zoneLocations !== undefined) {
+      throw new BadRequestError(
+        'zoneLocations is deprecated and rejected. Use locationMappings instead.',
+        'ZONE_LOCATIONS_REJECTED'
+      );
+    }
+
     const executor = typeof tokenOrExecutor === 'object' && tokenOrExecutor !== null
       ? tokenOrExecutor
       : (typeof executorOrSiteId === 'object' && executorOrSiteId !== null ? executorOrSiteId : undefined);
@@ -439,11 +442,6 @@ export class UserService {
       await this.validateScope(data.scopeType, data.scopeId);
     }
 
-    // Validate new zoneLocations if provided
-    if (data.zoneLocations && data.zoneLocations.length > 0) {
-      await this.validateZoneLocations(data.zoneLocations);
-    }
-
     // Validate new tenantId if provided
     if (data.tenantId) {
       await tenantService.findById(data.tenantId);
@@ -473,6 +471,19 @@ export class UserService {
 
     // Invalidate user RBAC cache upon profile/role changes
     await permissionResolver.invalidateUser(userId);
+
+    if ((data as any).locationMappings !== undefined) {
+      const executorObj: BMSUser = executor || ({
+        id: 'system',
+        role: UserRole.SUPER_ADMIN,
+        roles: [UserRole.SUPER_ADMIN],
+      } as any);
+      await userLocationMappingService.saveUserLocationMappings(
+        userId,
+        (data as any).locationMappings,
+        executorObj
+      );
+    }
 
     logger.info('User updated in BMS', {
       userId,
@@ -689,45 +700,6 @@ export class UserService {
         await assetService.findById(scopeId);
         break;
     }
-  }
-
-  /**
-   * Validate that all entities referenced in zoneLocations exist (parallelized)
-   */
-  private async validateZoneLocations(
-    zoneLocations: Array<{ zoneNodeType: string; zoneNodeId: string }>
-  ): Promise<void> {
-    if (!zoneLocations || !Array.isArray(zoneLocations) || zoneLocations.length === 0) return;
-
-    await Promise.all(
-      zoneLocations.map(async (location) => {
-        if (!location || !location.zoneNodeId) return;
-        const type = (location.zoneNodeType || '').toUpperCase();
-        switch (type) {
-          case 'ZONE':
-            await zoneService.findById(location.zoneNodeId);
-            break;
-          case 'SITE':
-          case 'LOCATION':
-            const siteId = Number(location.zoneNodeId);
-            if (!isNaN(siteId) && siteId > 0) {
-              await siteService.findById(siteId);
-            }
-            break;
-          case 'TENANT':
-          case 'COMPANY':
-          case 'CLIENT':
-            await tenantService.findById(location.zoneNodeId);
-            break;
-          case 'AREA':
-            await areaService.findById(location.zoneNodeId);
-            break;
-          case 'ASSET':
-            await assetService.findById(location.zoneNodeId);
-            break;
-        }
-      })
-    );
   }
 
   /**

@@ -124,6 +124,7 @@ export function extractAllRoutes(): ExtractedRoute[] {
 
 export async function evaluateGuard(guard: any, req: any): Promise<boolean> {
   if (guard.name === 'authenticate') return true;
+  if (guard.scopeGuard) return true;
   if (guard.name === 'siteAccessMiddleware' || guard.name === '') {
     const fnStr = guard.toString();
     if (fnStr.includes('requireSiteAccess') || fnStr.includes('targetSiteId')) {

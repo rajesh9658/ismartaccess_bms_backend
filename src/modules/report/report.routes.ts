@@ -1,18 +1,21 @@
 import { Router } from 'express';
 import { ReportController } from './report.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSiteAccess, requireReportAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All report routes require authentication and site access verification
+// All report routes require authentication
 router.use(authenticate);
-router.use(requireSiteAccess());
 
-// Report CRUD
-router.post('/', requirePermission('report:generate'), catchAsync(ReportController.create));
-router.get('/', requirePermission('report:read'), catchAsync(ReportController.getAll));
+// Site-level report CRUD
+router.post('/', requireSiteAccess(), requirePermission('report:generate'), catchAsync(ReportController.create));
+router.get('/', requireSiteAccess(), requirePermission('report:read'), catchAsync(ReportController.getAll));
+
+// Report-scoped routes
+router.use('/:reportId', requireReportAccess());
 router.get('/:reportId', requirePermission('report:read'), catchAsync(ReportController.getOne));
 router.get('/:reportId/download', requirePermission('report:read'), catchAsync(ReportController.download));
 router.delete('/:reportId', requirePermission('report:manage'), catchAsync(ReportController.delete));

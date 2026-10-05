@@ -13,14 +13,21 @@ export const createInvitationSchema = z.object({
   tenantId: z.string().optional(),
   scopeType: z.nativeEnum(ScopeType).optional(),
   scopeId: z.string().optional(),
-  zoneLocations: z
+  locationMappings: z
     .array(
       z.object({
-        zoneNodeType: z.string(),
-        zoneNodeId: z.string(),
+        companyId: z.string().nullable().optional(),
+        tenantId: z.string().nullable().optional(),
+        zoneId: z.string().nullable().optional(),
+        tenantAreaId: z.string().nullable().optional(),
+        siteId: z.number().int().positive().nullable().optional(),
+        areaId: z.number().int().positive().nullable().optional(),
+        assetId: z.string().nullable().optional(),
+        deviceId: z.number().int().positive().nullable().optional(),
       })
     )
     .optional(),
+  zoneLocations: z.never({ message: 'zoneLocations is deprecated and rejected. Use locationMappings instead.' }).optional(),
   expirationDays: z.number().int().min(1).max(30).default(7),
   message: z.string().max(500).optional(),
 });

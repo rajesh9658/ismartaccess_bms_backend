@@ -24,6 +24,17 @@ export const featureAccessSchema = z.union([
   }).passthrough(),
 ]);
 
+export const locationMappingSchema = z.object({
+  companyId: z.string().nullable().optional(),
+  tenantId: z.string().nullable().optional(),
+  zoneId: z.string().nullable().optional(),
+  tenantAreaId: z.string().nullable().optional(),
+  siteId: z.number().int().positive().nullable().optional(),
+  areaId: z.number().int().positive().nullable().optional(),
+  assetId: z.string().nullable().optional(),
+  deviceId: z.number().int().positive().nullable().optional(),
+});
+
 // Create user schema
 export const createUserSchema = z.object({
   name: z.string().min(1).max(255),
@@ -52,7 +63,8 @@ export const createUserSchema = z.object({
   roleId: z.union([optionalSochiotInt, z.string()]).optional(),
   bmsRoleId: z.string().optional(),
   user_type: z.enum(VALID_ROLE_TYPES).default('SYSTEM').optional(),
-  zoneLocations: z.array(zoneLocationSchema).optional().default([]),
+  locationMappings: z.array(locationMappingSchema).optional(),
+  zoneLocations: z.never({ message: 'zoneLocations is deprecated and rejected. Use locationMappings instead.' }).optional(),
   
   // BMS specific
   siteId: optionalSochiotInt,

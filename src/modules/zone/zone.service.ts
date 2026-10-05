@@ -4,6 +4,7 @@ import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '.
 import { TenantService } from '../tenant/tenant.service';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 
@@ -208,5 +209,6 @@ export class ZoneService {
    */
   private async invalidateCache(zoneId: string) {
     await redis.del(redisKey('zone', zoneId));
+    await accessScopeResolver.evictAffectedUsers('zone', zoneId);
   }
 }

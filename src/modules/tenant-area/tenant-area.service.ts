@@ -5,6 +5,7 @@ import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 
 const tenantService = new TenantService();
@@ -230,5 +231,6 @@ export class TenantAreaService {
    */
   private async invalidateCache(areaId: string) {
     await redis.del(redisKey('area', areaId));
+    await accessScopeResolver.evictAffectedUsers('tenantArea', areaId);
   }
 }

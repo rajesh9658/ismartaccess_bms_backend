@@ -129,9 +129,6 @@ export class ZoneRepository {
         if (dbUser?.tenantId && !scopedTenantIds.includes(dbUser.tenantId)) {
           scopedTenantIds.push(dbUser.tenantId);
         }
-        if (dbUser?.scopeType === 'TENANT' && dbUser?.scopeId && !scopedTenantIds.includes(dbUser.scopeId)) {
-          scopedTenantIds.push(dbUser.scopeId);
-        }
       }
     }
 

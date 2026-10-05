@@ -2,14 +2,14 @@
 import { Router } from 'express';
 import { RawTelemetryController } from './raw-telemetry.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireSiteAccess, requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All raw telemetry routes require authentication and site access verification
+// All raw telemetry routes require authentication
 router.use(authenticate);
-router.use(requireSiteAccess());
 
 /**
  * POST /api/v1/sites/:siteId/raw-telemetry/resync
@@ -17,6 +17,7 @@ router.use(requireSiteAccess());
  */
 router.post(
   '/raw-telemetry/resync',
+  requireSiteAccess(),
   requirePermission('device:write'),
   catchAsync(RawTelemetryController.resyncRawTelemetry)
 );
@@ -28,9 +29,13 @@ router.post(
  */
 router.post(
   '/devices/:deviceId/raw-telemetry/resync',
+  requireDeviceAccess(),
   requirePermission('device:write'),
   catchAsync(RawTelemetryController.resyncDeviceRawTelemetry)
 );
+
+// Site-scoped raw telemetry routes require site access verification
+router.use(requireSiteAccess());
 
 /**
  * GET /api/v1/sites/:siteId/raw-telemetry

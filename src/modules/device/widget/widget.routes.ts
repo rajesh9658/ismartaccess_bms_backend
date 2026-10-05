@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { WidgetController } from './widget.controller';
 import { authenticate } from '../../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../../common/middleware/requirePermission';
+import { requirePermission } from '../../../common/middleware/requirePermission';
+import { requireDeviceAccess, requireWidgetAccess } from '../../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All widget routes require authentication and site access verification
+// All widget routes require authentication and device access verification
 router.use(authenticate);
-router.use(requireSiteAccess());
+router.use(requireDeviceAccess());
 
 /**
  * POST /api/v1/sites/:siteId/devices/:deviceId/widgets
@@ -104,6 +105,7 @@ export default router;
 
 export const standaloneWidgetRouter = Router();
 standaloneWidgetRouter.use(authenticate);
+standaloneWidgetRouter.use('/:widgetId', requireWidgetAccess());
 
 /**
  * GET /api/v1/widgets/:widgetId

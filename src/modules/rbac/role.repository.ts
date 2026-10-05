@@ -1,5 +1,5 @@
 import { prisma } from '../../config/prisma';
-import type { Prisma, Role } from '../../generated/prisma/client';
+import { Prisma, type Role } from '../../generated/prisma/client';
 import { UserStatus } from '../../generated/prisma/client';
 import { ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
 
@@ -9,7 +9,10 @@ export class RoleRepository {
    */
   async findRoles(where: Prisma.RoleWhereInput) {
     return prisma.role.findMany({
-      where,
+      where: {
+        isDeleted: false,
+        ...where,
+      },
       include: {
         rolePermissions: {
           include: { permission: true },
@@ -151,29 +154,25 @@ export class RoleRepository {
         });
 
         if (assignedUsersCount > 0) {
-          const otherAdminCount = await client.user.count({
-            where: {
-              tenantId: checkLastAdminTenantId,
-              status: UserStatus.ACTIVE,
-              deletedAt: null,
-              roleId: { not: roleId },
-              OR: [
-                { role: 'ADMIN' },
-                { role: 'SUPER_ADMIN' },
-                {
-                  assignedRole: {
-                    rolePermissions: {
-                      some: {
-                        permission: { code: 'role:manage' },
-                      },
-                    },
-                  },
-                },
-              ],
-            },
-          });
+          const otherAdminRows = await client.$queryRaw<{ id: string }[]>`
+            SELECT id FROM users
+            WHERE "tenantId" = ${checkLastAdminTenantId}
+              AND status = 'ACTIVE'
+              AND "deletedAt" IS NULL
+              AND ("roleId" IS NULL OR "roleId" != ${roleId})
+              AND (
+                role IN ('ADMIN', 'SUPER_ADMIN')
+                OR "roleId" IN (
+                  SELECT rp."roleId"
+                  FROM role_permissions rp
+                  JOIN feature_permissions p ON rp."permissionId" = p.id
+                  WHERE p.code IN ('role:manage', '*')
+                )
+              )
+            FOR UPDATE
+          `;
 
-          if (otherAdminCount === 0) {
+          if (otherAdminRows.length === 0) {
             throw new BadRequestError(
               'Cannot remove role:manage from role in use by the last active administrator in tenant',
               'LAST_ADMIN_CANNOT_BE_REMOVED'

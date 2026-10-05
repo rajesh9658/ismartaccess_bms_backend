@@ -6,6 +6,7 @@ import { AssetType } from '../../generated/prisma/client';
 import { SiteService } from '../site/site.service';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const siteService = new SiteService();
 
@@ -329,5 +330,6 @@ export class AssetService {
    */
   private async invalidateCache(assetId: string) {
     await redis.del(redisKey('asset', assetId));
+    await accessScopeResolver.evictAffectedUsers('asset', assetId);
   }
 }

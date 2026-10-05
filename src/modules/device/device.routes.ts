@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { DeviceController } from './device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess, requireSuperAdmin } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSuperAdmin } from '../../common/middleware/requirePermission';
+import { requireSiteAccess, requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
 
-// All device routes require authentication and site access verification
+// All device routes require authentication
 router.use(authenticate);
-router.use(requireSiteAccess());
 router.use(requirePermission('device:read'));
 
 // ==================== Template-based Routes ====================
@@ -20,6 +20,7 @@ router.use(requirePermission('device:read'));
  */
 router.post(
     '/from-template',
+    requireSiteAccess(),
     requirePermission('device:write'),
     catchAsync(DeviceController.createFromTemplate)
 );
@@ -30,6 +31,7 @@ router.post(
  */
 router.get(
     '/templates',
+    requireSiteAccess(),
     catchAsync(DeviceController.getTemplates)
 );
 
@@ -39,6 +41,7 @@ router.get(
  */
 router.get(
     '/templates/:templateName',
+    requireSiteAccess(),
     catchAsync(DeviceController.getDevicesByTemplate)
 );
 
@@ -50,6 +53,7 @@ router.get(
  */
 router.get(
     '/summary',
+    requireSiteAccess(),
     catchAsync(DeviceController.getSummary)
 );
 
@@ -59,6 +63,7 @@ router.get(
  */
 router.get(
     '/recent_events',
+    requireSiteAccess(),
     catchAsync(DeviceController.getRecentEvents)
 );
 
@@ -68,6 +73,7 @@ router.get(
  */
 router.post(
     '/',
+    requireSiteAccess(),
     requirePermission('device:write'),
     catchAsync(DeviceController.create)
 );
@@ -78,10 +84,12 @@ router.post(
  */
 router.get(
     '/',
+    requireSiteAccess(),
     catchAsync(DeviceController.getAll)
 );
 
 // ==================== Device-specific Routes ====================
+router.use('/:deviceId', requireDeviceAccess());
 
 /**
  * GET /api/v1/sites/:siteId/devices/:deviceId
@@ -268,6 +276,9 @@ crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
  * Batch fetch latest telemetry for up to 20 devices by bmsDeviceId
  */
 crossSiteDeviceRouter.post('/events/latest/batch', catchAsync(DeviceController.getBatchLatestEventsDirect));
+
+crossSiteDeviceRouter.use('/:deviceId', requireDeviceAccess());
+crossSiteDeviceRouter.use('/:id', requireDeviceAccess());
 
 crossSiteDeviceRouter.get('/:deviceId/events/latest', catchAsync(DeviceController.getLatestEventsDirect));
 crossSiteDeviceRouter.get('/:deviceId/latest', catchAsync(DeviceController.getLatestEventsDirect));

@@ -130,13 +130,13 @@ export async function authenticate(
       isRootUser: localUser.role === 'SUPER_ADMIN',
       tenantId: localUser.tenantId || undefined,
       companyId: localUser.companyId || undefined,
+      locationRestricted: localUser.locationRestricted,
       organizationId: localUser.sochiotUserId || 0,
       organizationName: 'BMS',
       organizationType: 'SAAS',
       preferredZoneId: null,
       preferredZoneType: null,
       timezone: 'Asia/Kolkata',
-      zoneList: (localUser.zoneLocations as any) || [],
     };
 
     // Attach to request
@@ -195,21 +195,7 @@ export async function authenticate(
  * Finds the first location ID from user's zone hierarchy
  */
 function extractSiteIdFromUser(user: BMSUser | any): number | null {
-  // 1. Check zoneLocations array (e.g., from local BMS user or request payload)
-  const zoneLocations = user.zoneLocations || user.zoneList;
-  if (Array.isArray(zoneLocations)) {
-    const siteNode = zoneLocations.find((z: any) => {
-      const type = (z.zoneNodeType || z.type || '').toUpperCase();
-      return type === 'SITE' || type === 'LOCATION';
-    });
-    if (siteNode) {
-      const idStr = siteNode.zoneNodeId || siteNode.id;
-      const num = Number(idStr);
-      if (!isNaN(num) && num > 0) {
-        return num;
-      }
-    }
-  }
+  // Find the first location from Sochiot zone hierarchy if available
 
   // 2. Find the first location from Sochiot zone hierarchy
   if (user.zoneList && Array.isArray(user.zoneList)) {

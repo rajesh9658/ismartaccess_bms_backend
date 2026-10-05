@@ -149,9 +149,6 @@ export class TenantService {
         if (dbUser.tenantId && !tenantIds.includes(dbUser.tenantId)) {
           tenantIds.push(dbUser.tenantId);
         }
-        if (dbUser.scopeType === 'TENANT' && dbUser.scopeId && !tenantIds.includes(dbUser.scopeId)) {
-          tenantIds.push(dbUser.scopeId);
-        }
       }
     }
 

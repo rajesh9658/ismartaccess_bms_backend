@@ -20,6 +20,7 @@ import { ActionSource } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { getDeviceById, getDeviceDetails, BMSUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
 import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
@@ -878,6 +879,7 @@ export class DeviceService {
         );
 
         logger.info(`Device created`, { deviceId: device.id, deviceName: device.name, userId });
+        await accessScopeResolver.evictAffectedUsers('device', device.id);
 
         return device;
     }
@@ -1016,6 +1018,7 @@ export class DeviceService {
         }
 
         logger.info(`Device updated`, { deviceId, changes: changes.join(', '), userId, siteId: resolvedSiteId });
+        await accessScopeResolver.evictAffectedUsers('device', deviceId);
 
         return resolvedSiteId ? this.findById(resolvedSiteId, deviceId) : this.repository.findById(deviceId);
     }
@@ -1040,11 +1043,11 @@ export class DeviceService {
         );
 
         // Invalidate cache
-        // Invalidate cache
         const deleteIds = (device.sochiotDeviceIds as number[]) || [];
         for (const id of deleteIds) {
             await redis.del(redisKey('dev', String(id)));
         }
+        await accessScopeResolver.evictAffectedUsers('device', deviceId);
 
         logger.info(`Device soft deleted`, { deviceId, deviceName: device.name, userId });
 

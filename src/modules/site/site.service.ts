@@ -8,6 +8,7 @@ import { CompanyService } from '../company/company.service';
 import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const tenantService = new TenantService();
 const zoneService = new ZoneService();
@@ -87,117 +88,58 @@ export class SiteService {
       }));
     }
 
-    const locationsFromMe = meResponse ? this.parseAccessibleLocations(meResponse) : [];
-    const sochiotLocationIds = locationsFromMe.map(l => l.locationId);
-
-    const tenantIds = new Set<string>();
-    const zoneIds = new Set<string>();
-    const areaIds = new Set<string>();
-    const siteIds = new Set<number>();
-    const extraSochiotLocIds = new Set<number>(sochiotLocationIds);
-
-    const processUserObj = (u: any) => {
-      if (!u) return;
-
-      if (u.tenantId) {
-        tenantIds.add(u.tenantId);
+    if (user?.id) {
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.all) {
+        const sites = await this.repository.findAccessibleSites(
+          user.tenantId ? { tenantIds: [user.tenantId] } : {},
+          true
+        );
+        return sites.map((s) => ({
+          ...sanitizeSite(s),
+          status: s.isActive ? 'ACTIVE' : 'INACTIVE',
+          ...(s.isActive === false ? { message: 'Site is inactive' } : {}),
+        }));
       }
 
-      if (u.scopeType && u.scopeId) {
-        const scopeStr = String(u.scopeType).toUpperCase();
-        switch (scopeStr) {
-          case 'TENANT':
-            tenantIds.add(u.scopeId);
-            break;
-          case 'ZONE':
-            zoneIds.add(u.scopeId);
-            break;
-          case 'AREA':
-            areaIds.add(u.scopeId);
-            break;
-          case 'SITE':
-            const sid = Number(u.scopeId);
-            if (!isNaN(sid)) {
-              siteIds.add(sid);
-              extraSochiotLocIds.add(sid);
-            }
-            break;
-        }
+      if (scope.operationalSiteIds !== null) {
+        if (scope.operationalSiteIds.length === 0) return [];
+        const sites = await this.repository.findAccessibleSites(
+          { siteIds: scope.operationalSiteIds },
+          true
+        );
+        return sites.map((s) => ({
+          ...sanitizeSite(s),
+          status: s.isActive ? 'ACTIVE' : 'INACTIVE',
+          ...(s.isActive === false ? { message: 'Site is inactive' } : {}),
+        }));
       }
 
-      const rawZoneLocations = u.zoneLocations || u.zoneList;
-      if (Array.isArray(rawZoneLocations)) {
-        for (const item of rawZoneLocations) {
-          if (!item) continue;
-          const type = (item.zoneNodeType || item.type || '').toUpperCase();
-          const nodeId = item.zoneNodeId || item.id;
-          if (!nodeId) continue;
-
-          if (type === 'TENANT' || type === 'CLIENT' || type === 'COMPANY') {
-            tenantIds.add(String(nodeId));
-          } else if (type === 'ZONE') {
-            zoneIds.add(String(nodeId));
-          } else if (type === 'AREA') {
-            areaIds.add(String(nodeId));
-          } else if (type === 'SITE' || type === 'LOCATION') {
-            const sid = Number(nodeId);
-            if (!isNaN(sid)) {
-              siteIds.add(sid);
-              extraSochiotLocIds.add(sid);
-            }
-          }
-        }
-      }
-    };
-
-    processUserObj(user);
-
-    if (user?.id || user?.email || user?.sochiotUserId) {
-      const dbUser = await prisma.user.findFirst({
-        where: {
-          deletedAt: null,
-          OR: [
-            ...(user.id ? [{ id: user.id }] : []),
-            ...(user.email ? [{ email: user.email }] : []),
-            ...(user.sochiotUserId ? [{ sochiotUserId: Number(user.sochiotUserId) }] : []),
-          ],
-        },
-      });
-      if (dbUser) {
-        processUserObj(dbUser);
+      if (user.tenantId) {
+        const sites = await this.repository.findAccessibleSites({ tenantIds: [user.tenantId] }, true);
+        return sites.map((s) => ({
+          ...sanitizeSite(s),
+          status: s.isActive ? 'ACTIVE' : 'INACTIVE',
+          ...(s.isActive === false ? { message: 'Site is inactive' } : {}),
+        }));
       }
     }
 
-    if (
-      tenantIds.size === 0 &&
-      zoneIds.size === 0 &&
-      areaIds.size === 0 &&
-      siteIds.size === 0 &&
-      extraSochiotLocIds.size === 0
-    ) {
+    const locationsFromMe = meResponse ? this.parseAccessibleLocations(meResponse) : [];
+    const sochiotLocationIds = locationsFromMe.map((l) => l.locationId);
+    if (sochiotLocationIds.length === 0) {
       return [];
     }
 
     const sites = await this.repository.findAccessibleSites(
-      {
-        tenantIds: Array.from(tenantIds),
-        zoneIds: Array.from(zoneIds),
-        areaIds: Array.from(areaIds),
-        siteIds: Array.from(siteIds),
-        sochiotLocationIds: Array.from(extraSochiotLocIds),
-      },
+      { sochiotLocationIds },
       true
     );
-
-    return sites.map((s) => {
-      const clean = sanitizeSite(s);
-      const isInactive = s.isActive === false;
-      return {
-        ...clean,
-        status: isInactive ? 'INACTIVE' : 'ACTIVE',
-        ...(isInactive ? { message: 'Site is inactive' } : {}),
-      };
-    });
+    return sites.map((s) => ({
+      ...sanitizeSite(s),
+      status: s.isActive ? 'ACTIVE' : 'INACTIVE',
+      ...(s.isActive === false ? { message: 'Site is inactive' } : {}),
+    }));
   }
 
   /**
@@ -287,91 +229,19 @@ export class SiteService {
         user.role === 'SUPER_ADMIN';
 
       if (!isSuperAdmin) {
-        const accessibleTenantIds = new Set<string>();
-        const accessibleZoneIds = new Set<string>();
-        const accessibleAreaIds = new Set<string>();
-
-        const processUserObj = (u: any) => {
-          if (!u) return;
-          if (u.tenantId) accessibleTenantIds.add(u.tenantId);
-          if (u.scopeType && u.scopeId) {
-            const scopeStr = String(u.scopeType).toUpperCase();
-            if (scopeStr === 'TENANT') accessibleTenantIds.add(u.scopeId);
-            if (scopeStr === 'ZONE') accessibleZoneIds.add(u.scopeId);
-            if (scopeStr === 'AREA') accessibleAreaIds.add(u.scopeId);
-          }
-          const rawZoneLocations = u.zoneLocations || u.zoneList;
-          if (Array.isArray(rawZoneLocations)) {
-            for (const item of rawZoneLocations) {
-              if (!item) continue;
-              const type = (item.zoneNodeType || item.type || '').toUpperCase();
-              const nodeId = item.zoneNodeId || item.id;
-              if (!nodeId) continue;
-              if (type === 'TENANT' || type === 'CLIENT' || type === 'COMPANY') accessibleTenantIds.add(String(nodeId));
-              if (type === 'ZONE') accessibleZoneIds.add(String(nodeId));
-              if (type === 'AREA') accessibleAreaIds.add(String(nodeId));
-            }
-          }
-        };
-
-        processUserObj(user);
-
-        if (user.id || user.email) {
-          const dbUser = await prisma.user.findFirst({
-            where: {
-              deletedAt: null,
-              OR: [
-                ...(user.id ? [{ id: user.id }] : []),
-                ...(user.email ? [{ email: user.email }] : []),
-              ],
-            },
-          });
-          if (dbUser) processUserObj(dbUser);
-        }
-
-        const hasAnyScope = accessibleTenantIds.size > 0 || accessibleZoneIds.size > 0 || accessibleAreaIds.size > 0;
-        if (!hasAnyScope) {
+        if (tenantId && user.tenantId && user.tenantId !== tenantId) {
           throw new ForbiddenError(
-            'You do not have permission to access or assign resources under any tenant, zone, or area',
+            `You do not have permission to access or assign resources under tenant '${tenantId}'`,
             'FORBIDDEN'
           );
         }
 
-        // Verify user has access to target tenantId
-        if (tenantId) {
-          const tenantAllowed = accessibleTenantIds.has(tenantId) ||
-            (zone && accessibleZoneIds.has(zone.id) && zone.tenantId === tenantId) ||
-            (area && accessibleAreaIds.has(area.id) && area.tenantId === tenantId);
-          if (!tenantAllowed) {
-            throw new ForbiddenError(
-              `You do not have permission to access or assign resources under tenant '${tenantId}'`,
-              'FORBIDDEN'
-            );
+        if (user.locationRestricted) {
+          if (zoneId) {
+            await accessScopeResolver.assertAccess(user, { type: 'zone', id: zoneId });
           }
-        }
-
-        // Verify user has access to target zoneId
-        if (zoneId && (accessibleZoneIds.size > 0 || accessibleTenantIds.size > 0)) {
-          const hasAccess = accessibleZoneIds.has(zoneId) || (zone && accessibleTenantIds.has(zone.tenantId));
-          if (!hasAccess) {
-            throw new ForbiddenError(
-              `You do not have permission to access or assign resources under zone '${zoneId}'`,
-              'FORBIDDEN'
-            );
-          }
-        }
-
-        // Verify user has access to target areaId
-        if (areaId && (accessibleAreaIds.size > 0 || accessibleZoneIds.size > 0 || accessibleTenantIds.size > 0)) {
-          const hasAccess =
-            accessibleAreaIds.has(areaId) ||
-            (area && accessibleZoneIds.has(area.zoneId)) ||
-            (area && accessibleTenantIds.has(area.tenantId));
-          if (!hasAccess) {
-            throw new ForbiddenError(
-              `You do not have permission to access or assign resources under area '${areaId}'`,
-              'FORBIDDEN'
-            );
+          if (areaId) {
+            await accessScopeResolver.assertAccess(user, { type: 'tenantArea', id: areaId });
           }
         }
       }
@@ -656,5 +526,6 @@ export class SiteService {
    */
   private async invalidateCache(siteId: number) {
     await redis.del(redisKey('site', String(siteId)));
+    await accessScopeResolver.evictAffectedUsers('site', siteId);
   }
 }

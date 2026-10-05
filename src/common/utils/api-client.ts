@@ -99,6 +99,7 @@ export interface BMSUser {
   preferredZoneId: number | null;
   preferredZoneType: string | null;
   timezone: string;
+  locationRestricted?: boolean;
   zoneList?: Array<{
     id: number;
     name: string;

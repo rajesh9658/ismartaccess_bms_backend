@@ -642,29 +642,29 @@ export class SiteRepository {
    */
   async findAccessibleSites(
     params: {
-      tenantIds: string[];
-      zoneIds: string[];
-      areaIds: string[];
-      siteIds: number[];
-      sochiotLocationIds: number[];
+      tenantIds?: string[];
+      zoneIds?: string[];
+      areaIds?: string[];
+      siteIds?: number[];
+      sochiotLocationIds?: number[];
     },
     includeInactive: boolean = true
   ) {
     const orConditions: Prisma.SiteWhereInput[] = [];
 
-    if (params.tenantIds.length > 0) {
+    if (params.tenantIds && params.tenantIds.length > 0) {
       orConditions.push({ tenantId: { in: params.tenantIds } });
     }
-    if (params.zoneIds.length > 0) {
+    if (params.zoneIds && params.zoneIds.length > 0) {
       orConditions.push({ zoneId: { in: params.zoneIds } });
     }
-    if (params.areaIds.length > 0) {
+    if (params.areaIds && params.areaIds.length > 0) {
       orConditions.push({ areaId: { in: params.areaIds } });
     }
-    if (params.siteIds.length > 0) {
+    if (params.siteIds && params.siteIds.length > 0) {
       orConditions.push({ id: { in: params.siteIds } });
     }
-    if (params.sochiotLocationIds.length > 0) {
+    if (params.sochiotLocationIds && params.sochiotLocationIds.length > 0) {
       orConditions.push({ sochiotLocationId: { in: params.sochiotLocationIds } });
     }
 

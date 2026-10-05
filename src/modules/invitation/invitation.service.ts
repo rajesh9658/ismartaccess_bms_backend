@@ -15,6 +15,7 @@ import {
 import { UserStatus } from '../../generated/prisma/client';
 import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
 import { tenantRepository } from '../tenant/tenant.repository';
+import { userLocationMappingService } from '../location/user-location-mapping.service';
 import logger from '../../common/utils/logger';
 
 export class InvitationService {
@@ -34,6 +35,13 @@ export class InvitationService {
    * Create an account invitation
    */
   async createInvitation(caller: BMSUser, input: CreateInvitationInput) {
+    if ((input as any).zoneLocations !== undefined) {
+      throw new BadRequestError(
+        'zoneLocations is deprecated and rejected. Use locationMappings instead.',
+        'ZONE_LOCATIONS_REJECTED'
+      );
+    }
+
     const isSuper = isSuperAdminUser(caller);
 
     if (!isSuper && !caller.tenantId && !caller.companyId) {
@@ -57,7 +65,12 @@ export class InvitationService {
     }
 
     // 1. Role escalation guard
-    await roleAssignmentGuard.validateAndResolveRoleAssignment(caller, input.role, input.roleId, effectiveTenantId);
+    const { resolvedRole, resolvedRoleId } = await roleAssignmentGuard.validateAndResolveRoleAssignment(
+      caller,
+      input.role,
+      input.roleId,
+      effectiveTenantId
+    );
 
     // 2. Check existing user
     const existing = await this.repository.findUserByEmail(input.email);
@@ -97,14 +110,22 @@ export class InvitationService {
       );
       user = result.user;
       reset = result.reset;
+    }
+
+    if ((input as any).locationMappings && (input as any).locationMappings.length > 0) {
+      await userLocationMappingService.saveUserLocationMappings(
+        user.id,
+        (input as any).locationMappings,
+        caller
+      );
     } else {
       // Create new pending user and reset record atomically
       const result = await this.repository.createPendingUserWithToken(
         {
           email: input.email,
           name: input.name || input.email.split('@')[0],
-          role: input.role,
-          roleId: input.roleId,
+          role: resolvedRole,
+          roleId: resolvedRoleId,
           tenantId: effectiveTenantId,
           scopeType: input.scopeType,
           scopeId: input.scopeId,

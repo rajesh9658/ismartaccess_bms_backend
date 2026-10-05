@@ -4,8 +4,8 @@ import jwt from 'jsonwebtoken';
 import { corsOptions } from '../config/cors';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
-import { redis, redisKey } from '../config/redis';
 import logger from '../common/utils/logger';
+import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
 
 /**
  * JWT payload structure from Spring Boot auth service
@@ -158,16 +158,26 @@ export class SocketGateway {
       const [, type, identifier] = match;
       const userId = socket.data.userId;
 
-      // Validate access
+      // Validate access via AccessScopeResolver
       let hasAccess = false;
+      const scope = await accessScopeResolver.resolve(userId);
 
-      if (type === 'site') {
+      if (scope.all) {
+        hasAccess = true;
+      } else if (type === 'site') {
         const site = await prisma.site.findFirst({
           where: { name: identifier },
           select: { id: true, name: true },
         });
         if (site) {
-          hasAccess = await this.validateUserSiteAccess(userId, site.id);
+          // Site rooms reject device-restricted users (no filtering option)
+          if (scope.deviceIds !== null) {
+            hasAccess = false;
+          } else if (scope.operationalSiteIds !== null) {
+            hasAccess = scope.operationalSiteIds.includes(site.id);
+          } else {
+            hasAccess = true;
+          }
         } else {
           socket.emit('error', { message: `Site "${identifier}" not found` });
           return;
@@ -178,18 +188,31 @@ export class SocketGateway {
           select: { siteId: true, name: true },
         });
         if (area) {
-          hasAccess = await this.validateUserSiteAccess(userId, area.siteId);
+          if (scope.deviceIds !== null) {
+            hasAccess = false;
+          } else if (scope.operationalSiteIds !== null) {
+            hasAccess = Boolean(area.siteId && scope.operationalSiteIds.includes(area.siteId));
+          } else {
+            hasAccess = true;
+          }
         } else {
           socket.emit('error', { message: `Area ${identifier} not found` });
           return;
         }
       } else if (type === 'device') {
+        const devId = parseInt(identifier);
         const device = await prisma.device.findUnique({
-          where: { id: parseInt(identifier) },
-          select: { siteId: true, name: true, sochiotDeviceIds: true },
+          where: { id: devId },
+          select: { id: true, siteId: true, name: true, sochiotDeviceIds: true },
         });
         if (device && device.siteId) {
-          hasAccess = await this.validateUserSiteAccess(userId, device.siteId);
+          if (scope.deviceIds !== null) {
+            hasAccess = scope.deviceIds.includes(device.id);
+          } else if (scope.operationalSiteIds !== null) {
+            hasAccess = scope.operationalSiteIds.includes(device.siteId);
+          } else {
+            hasAccess = true;
+          }
         } else {
           socket.emit('error', { message: `Device ${identifier} not found` });
           return;
@@ -245,40 +268,7 @@ export class SocketGateway {
     logger.debug(`Unsubscribed: ${socket.data.userId} -> ${room}`);
   }
 
-  /**
-   * Validate user has access to a site
-   */
-  private async validateUserSiteAccess(userId: string, siteId: number): Promise<boolean> {
-    const cacheKey = redisKey('user', 'sites', userId);
 
-    // Check Redis cache first
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        const siteIds = JSON.parse(cached) as number[];
-        return siteIds.includes(siteId);
-      }
-    } catch (err) {
-      logger.warn('Failed to read user sites from Redis cache:', err);
-    }
-
-    // Query user's accessible sites from database
-    const sites = await prisma.site.findMany({
-      where: { isActive: true },
-      select: { id: true },
-    });
-
-    const userSites = sites.map((s) => s.id);
-
-    // Cache in Redis for 5 minutes
-    try {
-      await redis.set(cacheKey, JSON.stringify(userSites), 'EX', 5 * 60);
-    } catch (err) {
-      logger.warn('Failed to write user sites to Redis cache:', err);
-    }
-
-    return userSites.includes(siteId);
-  }
 
   /**
    * Get snapshot for site, area, or device

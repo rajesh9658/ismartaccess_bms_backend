@@ -11,8 +11,9 @@ model Company {
   updatedAt    DateTime      @updatedAt
   deletedAt    DateTime?
 
-  tenants      Tenant[]
-  users        User[]
+  tenants              Tenant[]
+  users                User[]
+  userLocationMappings UserLocationMapping[]
 
   @@map("companies")
 }
@@ -52,8 +53,9 @@ model Tenant {
   zones             Zone[]
   tenantAreas       TenantArea[]
   sites             Site[]
-  users             User[]
-  roles             Role[]
+  users                User[]
+  roles                Role[]
+  userLocationMappings UserLocationMapping[]
 
   @@index([companyId])
   @@map("tenants")
@@ -89,8 +91,9 @@ model Zone {
   deletedAt         DateTime?
 
   // Relations
-  tenantAreas       TenantArea[]
-  sites             Site[]
+  tenantAreas          TenantArea[]
+  sites                Site[]
+  userLocationMappings UserLocationMapping[]
   // zoneUsers       ZoneUser[]
 
   @@unique([tenantId, name])
@@ -126,7 +129,8 @@ model TenantArea {
   deletedAt         DateTime?
 
   // Relations
-  sites             Site[]
+  sites                Site[]
+  userLocationMappings UserLocationMapping[]
   // areaUsers        AreaUser[]
 
   @@unique([zoneId, name])
@@ -176,7 +180,8 @@ model Site {
 
   tenant             Tenant?  @relation(fields: [tenantId], references: [id])
   zone               Zone?    @relation(fields: [zoneId], references: [id])
-  areaRef            TenantArea? @relation(fields: [areaId], references: [id])
+  areaRef              TenantArea? @relation(fields: [areaId], references: [id])
+  userLocationMappings UserLocationMapping[]
 
   @@index([sochiotLocationId])
   @@index([tenantId])
@@ -223,7 +228,8 @@ model Asset {
   deletedAt         DateTime?
 
   // Relations
-  devices           Device[]
+  devices              Device[]
+  userLocationMappings UserLocationMapping[]
   // tickets           Ticket[]
 
   @@index([siteId])
@@ -275,6 +281,7 @@ model User {
   
   // ----- STATUS -----
   status            UserStatus @default(ACTIVE)
+  locationRestricted Boolean   @default(false)
   lastLoginAt       DateTime?
   lastLoginIP       String?
   lastLoginUserAgent String?
@@ -290,13 +297,15 @@ model User {
   deletedAt         DateTime?
 
   // ----- RELATIONS -----
-  createdBy         String?
-  refreshTokens     RefreshToken[]
-  sessions          Session[] 
-  loginHistory      LoginHistory[]
-  apiKeys           ApiKey[]
-  passwordResets    PasswordReset[]
-  inAppNotifications InAppNotification[]
+  createdBy               String?
+  refreshTokens           RefreshToken[]
+  sessions                Session[] 
+  loginHistory            LoginHistory[]
+  apiKeys                 ApiKey[]
+  passwordResets          PasswordReset[]
+  inAppNotifications       InAppNotification[]
+  locationMappings        UserLocationMapping[] @relation("UserLocationMappings")
+  createdLocationMappings UserLocationMapping[] @relation("CreatedLocationMappings")
   
   @@index([companyId])
   @@index([tenantId])
@@ -420,8 +429,8 @@ model Building {
   updatedAt    DateTime @updatedAt
 
   areas   Area[]
-  devices Device[]
-  tickets Ticket[]
+  devices              Device[]
+  tickets              Ticket[]
 
   @@index([siteId])
   @@map("buildings")
@@ -445,6 +454,7 @@ model Area {
 
   devices Device[]
   tickets Ticket[]
+  userLocationMappings UserLocationMapping[]
 
   @@index([siteId])
   @@index([buildingId])
@@ -536,4 +546,44 @@ model RolePermission {
   @@index([permissionId])
   @@map("role_permissions")
 }
+
+model UserLocationMapping {
+  id           String      @id @default(cuid())
+  userId       String
+  user         User        @relation("UserLocationMappings", fields: [userId], references: [id], onDelete: Cascade)
+  createdById  String?
+  createdBy    User?       @relation("CreatedLocationMappings", fields: [createdById], references: [id], onDelete: SetNull)
+
+  companyId    String?
+  company      Company?    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  tenantId     String?
+  tenant       Tenant?     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  zoneId       String?
+  zone         Zone?       @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  tenantAreaId String?
+  tenantArea   TenantArea? @relation(fields: [tenantAreaId], references: [id], onDelete: Cascade)
+  siteId       Int?
+  site         Site?       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  areaId       Int?
+  area         Area?       @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  assetId      String?
+  asset        Asset?      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  deviceId     Int?
+  device       Device?     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  createdAt    DateTime    @default(now())
+
+  @@index([userId])
+  @@index([createdById])
+  @@index([companyId])
+  @@index([tenantId])
+  @@index([zoneId])
+  @@index([tenantAreaId])
+  @@index([siteId])
+  @@index([areaId])
+  @@index([assetId])
+  @@index([deviceId])
+  @@map("user_location_mappings")
+}
+
 
