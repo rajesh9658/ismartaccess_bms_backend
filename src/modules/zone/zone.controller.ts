@@ -1,12 +1,12 @@
 import { Response } from 'express';
 import { ZoneService } from './zone.service';
-import { createZoneSchema, updateZoneSchema } from './zone.dto';
+import { updateZoneSchema } from './zone.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
-import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
+import { ForbiddenError } from '../../common/errors/HttpErrors';
 import { isSuperAdminUser } from '../../common/utils/api-client';
 
 const zoneService = new ZoneService();
@@ -17,23 +17,8 @@ export class ZoneController {
    * Create a new zone
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    let tenantId = req.params.tenantId;
-    if (req.user && !isSuperAdminUser(req.user)) {
-      if (req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
-        throw new ForbiddenError('Access denied: You cannot create zones for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
-      }
-      if (req.body.tenantId && req.user.tenantId && req.body.tenantId !== req.user.tenantId) {
-        throw new ForbiddenError('Access denied: You cannot create zones for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
-      }
-      tenantId = req.user.tenantId || req.params.tenantId;
-    } else {
-      tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
-    }
-    if (!tenantId) {
-      throw new BadRequestError('tenantId is required to create a zone', 'TENANT_ID_REQUIRED');
-    }
-    const validated = createZoneSchema.parse(req.body);
-    const zone = await zoneService.create(tenantId, validated, req.user?.id);
+    const tenantIdParam = typeof req.params.tenantId === 'string' ? req.params.tenantId : undefined;
+    const zone = await zoneService.create(tenantIdParam, req.body, req.user);
     sendSuccess(res, zone);
   });
 

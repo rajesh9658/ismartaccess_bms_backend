@@ -1,11 +1,11 @@
 import { ZoneRepository } from './zone.repository';
-import { CreateZoneInput, UpdateZoneInput } from './zone.dto';
-import { NotFoundError, ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
+import { createZoneSchema, UpdateZoneInput } from './zone.dto';
+import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 
-import { BMSUser } from '../../common/utils/api-client';
+import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 
 const tenantService = new TenantService();
 
@@ -17,26 +17,48 @@ export class ZoneService {
   }
 
   /**
-   * Create a new zone
+   * Create a new zone with tenant boundary validation and pinning
    */
-  async create(tenantId: string, data: CreateZoneInput, userId?: string) {
+  async create(tenantIdParam: string | undefined, data: any, callerOrUserId?: BMSUser | string) {
+    const caller = typeof callerOrUserId === 'object' ? callerOrUserId : undefined;
+    const userId = typeof callerOrUserId === 'string' ? callerOrUserId : caller?.id;
+
+    let tenantId = tenantIdParam;
+    if (caller && !isSuperAdminUser(caller)) {
+      if (tenantIdParam && caller.tenantId !== tenantIdParam) {
+        throw new ForbiddenError('Access denied: You cannot create zones for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      if (data?.tenantId && caller.tenantId && data.tenantId !== caller.tenantId) {
+        throw new ForbiddenError('Access denied: You cannot create zones for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      tenantId = caller.tenantId || tenantIdParam;
+    } else {
+      tenantId = (tenantIdParam || data?.tenantId || caller?.tenantId) as string;
+    }
+
     if (!tenantId) {
       throw new BadRequestError('tenantId is required to create a zone', 'TENANT_ID_REQUIRED');
     }
+
+    const validated = createZoneSchema.parse({
+      ...data,
+      tenantId,
+    });
+
     // Validate tenant exists
     await tenantService.findById(tenantId);
 
     // Check if zone with same name exists
-    const existing = await this.repository.findByName(tenantId, data.name);
+    const existing = await this.repository.findByName(tenantId, validated.name);
 
     if (existing) {
       throw new ConflictError(
-        `Zone with name "${data.name}" already exists in this tenant`,
+        `Zone with name "${validated.name}" already exists in this tenant`,
         'DUPLICATE_ZONE_NAME'
       );
     }
 
-    const zone = await this.repository.create(tenantId, data);
+    const zone = await this.repository.create(tenantId, validated);
 
     // Invalidate cache
     await this.invalidateCache(zone.id);

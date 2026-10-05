@@ -786,6 +786,27 @@ export class UserService {
 
     return [headers.join(','), ...rows.map((r: any) => r.join(','))].join('\n');
   }
+
+  /**
+   * Get user profile with fresh database role info and resolved permissions
+   */
+  async getProfile(user: BMSUser) {
+    const userId = user.id;
+    const [resolvedPermissions, dbUser] = await Promise.all([
+      permissionResolver.resolve(userId),
+      this.repository.findProfile(userId),
+    ]);
+
+    const { permissions, ...restUser } = user;
+
+    return {
+      ...restUser,
+      role: dbUser?.role || restUser.roles?.[0],
+      roleId: dbUser?.roleId,
+      permissions: resolvedPermissions,
+      resolvedPermissions,
+    };
+  }
 }
 
 export const userService = new UserService();

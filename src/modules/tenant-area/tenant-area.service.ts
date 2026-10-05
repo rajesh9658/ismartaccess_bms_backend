@@ -1,10 +1,11 @@
 import { TenantAreaRepository } from './tenant-area.repository';
-import { CreateTenantAreaInput, UpdateTenantAreaInput } from './tenant-area.dto';
-import { NotFoundError, ConflictError, ForbiddenError } from '../../common/errors/HttpErrors';
+import { UpdateTenantAreaInput, createTenantAreaSchema } from './tenant-area.dto';
+import { NotFoundError, ConflictError, ForbiddenError, BadRequestError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
+import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 
 const tenantService = new TenantService();
 const zoneService = new ZoneService();
@@ -17,12 +18,34 @@ export class TenantAreaService {
   }
 
   /**
-   * Create a new area
+   * Create a new area with tenant boundary validation and pinning
    */
-  async create(tenantId: string, zoneId: string, data: CreateTenantAreaInput, userId?: string) {
-    // Validate tenant and zone exist
-    await tenantService.findById(tenantId);
+  async create(tenantIdParam: string | undefined, zoneIdParam: string | undefined, data: any, callerOrUserId?: BMSUser | string) {
+    const caller = typeof callerOrUserId === 'object' ? callerOrUserId : undefined;
+    const userId = typeof callerOrUserId === 'string' ? callerOrUserId : caller?.id;
+
+    let tenantId: string = tenantIdParam || '';
+    if (caller && !isSuperAdminUser(caller)) {
+      if (tenantIdParam && caller.tenantId !== tenantIdParam) {
+        throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      if (data?.tenantId && caller.tenantId && data.tenantId !== caller.tenantId) {
+        throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      tenantId = (caller.tenantId || tenantIdParam) as string;
+    } else {
+      tenantId = (tenantIdParam || data?.tenantId || caller?.tenantId) as string;
+    }
+
+    const zoneId = (zoneIdParam || data?.zoneId) as string;
+    if (!zoneId) {
+      throw new BadRequestError('zoneId is required to create an area', 'ZONE_ID_REQUIRED');
+    }
+
     const zone = await zoneService.findById(zoneId);
+    if (!tenantId) {
+      tenantId = zone.tenantId;
+    }
 
     if (zone.tenantId !== tenantId) {
       throw new ForbiddenError(
@@ -31,17 +54,26 @@ export class TenantAreaService {
       );
     }
 
+    const validated = createTenantAreaSchema.parse({
+      ...data,
+      tenantId,
+      zoneId,
+    });
+
+    // Validate tenant exists
+    await tenantService.findById(tenantId);
+
     // Check if area with same name exists in zone
-    const existing = await this.repository.findByName(zoneId, data.name);
+    const existing = await this.repository.findByName(zoneId, validated.name);
 
     if (existing) {
       throw new ConflictError(
-        `Area with name "${data.name}" already exists in this zone`,
+        `Area with name "${validated.name}" already exists in this zone`,
         'DUPLICATE_AREA_NAME'
       );
     }
 
-    const area = await this.repository.create(tenantId, zoneId, data);
+    const area = await this.repository.create(tenantId, zoneId, validated);
 
     // Invalidate cache
     await this.invalidateCache(area.id);

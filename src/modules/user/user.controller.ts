@@ -13,8 +13,6 @@ import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 import { UserStatus } from '../../generated/prisma/client';
 import { isSuperAdminUser } from '../../common/utils/api-client';
-import { prisma } from '../../config/prisma';
-import { permissionResolver } from '../rbac/permission-resolver';
 
 const userService = new UserService();
 
@@ -83,27 +81,8 @@ export class UserController {
    * Get current user profile
    */
   static getMe = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.user.id;
-    
-    const [resolvedPermissions, dbUser] = await Promise.all([
-      permissionResolver.resolve(userId),
-      prisma.user.findUnique({
-        where: { id: userId },
-        select: { role: true, roleId: true, features: true, tenantId: true },
-      }),
-    ]);
-
-    const { permissions, ...restUser } = req.user;
-
-    const responseUser = {
-      ...restUser,
-      role: dbUser?.role || restUser.roles?.[0],
-      roleId: dbUser?.roleId,
-      permissions: resolvedPermissions,
-      resolvedPermissions,
-    };
-
-    sendSuccess(res, responseUser);
+    const profile = await userService.getProfile(req.user);
+    sendSuccess(res, profile);
   });
 
   /**

@@ -1,17 +1,15 @@
 import { Response } from 'express';
 import { TenantAreaService } from './tenant-area.service';
-import { createTenantAreaSchema, updateTenantAreaSchema } from './tenant-area.dto';
+import { updateTenantAreaSchema } from './tenant-area.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
-import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
-import { ZoneService } from '../zone/zone.service';
+import { ForbiddenError } from '../../common/errors/HttpErrors';
 import { isSuperAdminUser } from '../../common/utils/api-client';
 
 const tenantAreaService = new TenantAreaService();
-const zoneService = new ZoneService();
 
 export class TenantAreaController {
   /**
@@ -19,35 +17,9 @@ export class TenantAreaController {
    * Create a new area
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    let tenantId: string = (req.params.tenantId as string) || '';
-    if (req.user && !isSuperAdminUser(req.user)) {
-      if (req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
-        throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
-      }
-      if (req.body.tenantId && req.user.tenantId && req.body.tenantId !== req.user.tenantId) {
-        throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
-      }
-      tenantId = (req.user.tenantId || req.params.tenantId) as string;
-    } else {
-      tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
-    }
-    const zoneId = (req.params.zoneId || req.body.zoneId) as string;
-
-    if (!zoneId) {
-      throw new BadRequestError('zoneId is required to create an area', 'ZONE_ID_REQUIRED');
-    }
-
-    const zone = await zoneService.findById(zoneId);
-    if (!tenantId) {
-      tenantId = zone.tenantId;
-    }
-
-    if (zone.tenantId !== tenantId) {
-      throw new ForbiddenError('Access denied: Zone does not belong to the specified tenant', 'CROSS_TENANT_ACCESS_DENIED');
-    }
-
-    const validated = createTenantAreaSchema.parse(req.body);
-    const area = await tenantAreaService.create(tenantId, zoneId, validated, req.user?.id);
+    const tenantIdParam = typeof req.params.tenantId === 'string' ? req.params.tenantId : undefined;
+    const zoneIdParam = typeof req.params.zoneId === 'string' ? req.params.zoneId : undefined;
+    const area = await tenantAreaService.create(tenantIdParam, zoneIdParam, req.body, req.user);
     sendSuccess(res, area);
   });
 
