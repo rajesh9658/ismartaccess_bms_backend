@@ -1,8 +1,9 @@
-import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import { expandPermissions } from './permissions.registry';
 import { UnauthorizedError } from '../../common/errors/HttpErrors';
 import logger from '../../common/utils/logger';
+import { userRepository } from '../user/user.repository';
+import { roleRepository } from './role.repository';
 
 export interface CachedUserPermissions {
   status: string;
@@ -48,32 +49,7 @@ export class PermissionResolver {
     }
 
     // 2. Query user with assigned role from database
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        status: true,
-        role: true,
-        roleId: true,
-        assignedRole: {
-          select: {
-            id: true,
-            name: true,
-            isDeleted: true,
-            rolePermissions: {
-              select: {
-                permission: {
-                  select: {
-                    code: true,
-                    isActive: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+    const user = await userRepository.findUserWithRoleAndPermissions(userId);
 
     if (!user) {
       throw new UnauthorizedError('User not found', 'USER_NOT_FOUND');
@@ -113,20 +89,7 @@ export class PermissionResolver {
       }
     } else {
       // 5. Fallback: resolve to matching predefined system role by user.role enum
-      const predefinedRole = await prisma.role.findFirst({
-        where: {
-          tenantId: null,
-          name: user.role,
-          isDeleted: false,
-        },
-        include: {
-          rolePermissions: {
-            include: {
-              permission: true,
-            },
-          },
-        },
-      });
+      const predefinedRole = await roleRepository.findPredefinedByName(user.role);
 
       if (predefinedRole) {
         const rawCodes = predefinedRole.rolePermissions
@@ -195,14 +158,11 @@ export class PermissionResolver {
    */
   async invalidateRole(roleId: string): Promise<void> {
     try {
-      const users = await prisma.user.findMany({
-        where: { roleId },
-        select: { id: true },
-      });
+      const userIds = await userRepository.findUserIdsByRoleId(roleId);
 
-      await Promise.all(users.map((u) => this.invalidateUser(u.id)));
+      await Promise.all(userIds.map((id) => this.invalidateUser(id)));
       logger.info(
-        `Invalidated RBAC cache for ${users.length} users with roleId ${roleId}`
+        `Invalidated RBAC cache for ${userIds.length} users with roleId ${roleId}`
       );
     } catch (err) {
       logger.warn(`Failed to invalidate RBAC cache for roleId ${roleId}:`, err);

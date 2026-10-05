@@ -1,10 +1,11 @@
-import { prisma } from '../../config/prisma';
 import { UserRole } from '../../generated/prisma/client';
 import {
   PREDEFINED_ROLES_CONFIG,
   isValidPermissionCode,
 } from './permissions.registry';
 import logger from '../../common/utils/logger';
+import { roleRepository } from './role.repository';
+import { permissionRepository } from './permission.repository';
 
 /**
  * Extract 2-segment permission codes from user.features JSON (Shapes A, B, C, D)
@@ -148,10 +149,7 @@ export async function resolveOrCreateRoleForFeatures(
 
   // If no feature overrides, fall back to predefined role
   if (featureCodes.length === 0) {
-    const predefined = await prisma.role.findFirst({
-      where: { name: userRole, tenantId: null, isDeleted: false },
-      select: { id: true },
-    });
+    const predefined = await roleRepository.findPredefinedByName(userRole);
     return {
       roleId: predefined?.id,
       role: userRole,
@@ -165,46 +163,20 @@ export async function resolveOrCreateRoleForFeatures(
   const customRoleName = `Custom - ${userName.trim() || 'User'}`;
 
   // Find or create custom role for this tenant
-  let customRole = await prisma.role.findFirst({
-    where: {
-      name: { equals: customRoleName, mode: 'insensitive' },
-      tenantId,
-      isDeleted: false,
-    },
-    include: {
-      rolePermissions: {
-        include: { permission: true },
-      },
-    },
-  });
+  let customRole: any = await roleRepository.findByNameAndTenant(customRoleName, tenantId);
 
-  const permissions = await prisma.featurePermission.findMany({
-    where: { code: { in: targetCodes } },
-    select: { id: true, code: true },
-  });
+  const permissions = await permissionRepository.findByCodes(targetCodes);
 
   if (!customRole) {
-    customRole = await prisma.$transaction(async (tx) => {
-      const created = await tx.role.create({
-        data: {
-          name: customRoleName,
-          description: `Custom feature-derived role for ${userName}`,
-          tenantId,
-          isPredefined: false,
-        },
-      });
-
-      if (permissions.length > 0) {
-        await tx.rolePermission.createMany({
-          data: permissions.map((p) => ({
-            roleId: created.id,
-            permissionId: p.id,
-          })),
-        });
-      }
-
-      return created as any;
-    });
+    customRole = await roleRepository.createWithPermissions(
+      {
+        name: customRoleName,
+        description: `Custom feature-derived role for ${userName}`,
+        tenantId,
+        isPredefined: false,
+      },
+      permissions.map((p) => p.id)
+    );
 
     logger.info('Converted user features into new custom role', {
       roleName: customRoleName,
@@ -213,23 +185,16 @@ export async function resolveOrCreateRoleForFeatures(
     });
   } else {
     // Update existing custom role permissions if needed
-    const existingCodes = customRole.rolePermissions.map((rp: any) => rp.permission.code);
+    const existingCodes = (customRole as any).rolePermissions?.map((rp: any) => rp.permission?.code) || [];
     const codesChanged =
       existingCodes.length !== targetCodes.length ||
-      !targetCodes.every((c) => existingCodes.includes(c));
+      !targetCodes.every((c: string) => existingCodes.includes(c));
 
     if (codesChanged) {
-      await prisma.$transaction(async (tx) => {
-        await tx.rolePermission.deleteMany({ where: { roleId: customRole!.id } });
-        if (permissions.length > 0) {
-          await tx.rolePermission.createMany({
-            data: permissions.map((p) => ({
-              roleId: customRole!.id,
-              permissionId: p.id,
-            })),
-          });
-        }
-      });
+      await roleRepository.replaceRolePermissions(
+        customRole.id,
+        permissions.map((p) => p.id)
+      );
       logger.info('Synchronized user features to existing custom role', {
         roleId: customRole.id,
         roleName: customRoleName,

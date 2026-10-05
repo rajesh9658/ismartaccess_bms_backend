@@ -3,7 +3,6 @@ import { CreateTenantAreaInput, UpdateTenantAreaInput } from './tenant-area.dto'
 import { NotFoundError, ConflictError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
-import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 
@@ -33,13 +32,7 @@ export class TenantAreaService {
     }
 
     // Check if area with same name exists in zone
-    const existing = await prisma.tenantArea.findFirst({
-      where: {
-        zoneId,
-        name: data.name,
-        deletedAt: null,
-      },
-    });
+    const existing = await this.repository.findByName(zoneId, data.name);
 
     if (existing) {
       throw new ConflictError(
@@ -113,13 +106,7 @@ export class TenantAreaService {
 
     // Check name uniqueness if changing
     if (data.name && data.name !== area.name) {
-      const existing = await prisma.tenantArea.findFirst({
-        where: {
-          zoneId: area.zoneId,
-          name: data.name,
-          deletedAt: null,
-        },
-      });
+      const existing = await this.repository.findByName(area.zoneId, data.name);
       if (existing && existing.id !== areaId) {
         throw new ConflictError(
           `Area with name "${data.name}" already exists in this zone`,
@@ -148,27 +135,12 @@ export class TenantAreaService {
   }
 
   /**
-   * Delete area (soft delete)
+   * Delete area (soft delete with sites)
    */
   async delete(areaId: string, userId?: string) {
     const area = await this.findById(areaId);
 
-    // Check if area has active sites
-    const sites = await prisma.site.findMany({
-      where: { areaId, isActive: true },
-    });
-
-    if (sites.length > 0) {
-      // Soft delete all sites first
-      for (const site of sites) {
-        await prisma.site.update({
-          where: { id: site.id },
-          data: { isActive: false },
-        });
-      }
-    }
-
-    const deleted = await this.repository.softDelete(areaId);
+    const deleted = await this.repository.softDeleteWithSites(areaId);
 
     // Invalidate cache
     await this.invalidateCache(areaId);
@@ -186,24 +158,13 @@ export class TenantAreaService {
    * Reactivate area (clears deletedAt, sets status to ACTIVE, and restores sites)
    */
   async reactivate(areaId: string, userId?: string) {
-    const area = await prisma.tenantArea.findUnique({
-      where: { id: areaId },
-    });
+    const area = await this.repository.findById(areaId);
 
     if (!area) {
       throw new NotFoundError(`Area ${areaId} not found`, 'AREA_NOT_FOUND');
     }
 
-    const reactivated = await prisma.tenantArea.update({
-      where: { id: areaId },
-      data: { deletedAt: null, status: 'ACTIVE' },
-    });
-
-    // Reactivate associated sites
-    await prisma.site.updateMany({
-      where: { areaId },
-      data: { isActive: true },
-    });
+    const reactivated = await this.repository.reactivateWithSites(areaId);
 
     await this.invalidateCache(areaId);
 

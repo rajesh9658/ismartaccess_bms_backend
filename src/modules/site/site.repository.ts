@@ -720,6 +720,17 @@ export class SiteRepository {
       select: { feature_permissions: true, tenantId: true },
     });
   }
+
+  /**
+   * Find active sites feature permissions by tenant (used by entitlement service)
+   */
+  async findSitesFeaturePermissionsByTenant(tenantId: string) {
+    return prisma.site.findMany({
+      where: { tenantId, isActive: true },
+      select: { feature_permissions: true },
+    });
+  }
 }
 
-export const siteRepository = new SiteRepository();
+export const siteRepository = new SiteRepository();
+

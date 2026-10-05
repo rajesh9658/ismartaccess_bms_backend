@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma';
 import type { Prisma, Role } from '../../generated/prisma/client';
-import { ConflictError } from '../../common/errors/HttpErrors';
+import { UserStatus } from '../../generated/prisma/client';
+import { ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
 
 export class RoleRepository {
   /**
@@ -95,7 +96,7 @@ export class RoleRepository {
     },
     permissionIds: string[],
     tx?: Prisma.TransactionClient
-  ): Promise<Role> {
+  ) {
     const run = async (client: Prisma.TransactionClient) => {
       const role = await client.role.create({
         data: {
@@ -116,22 +117,71 @@ export class RoleRepository {
         });
       }
 
-      return role;
+      return client.role.findUniqueOrThrow({
+        where: { id: role.id },
+        include: {
+          rolePermissions: {
+            include: { permission: true },
+          },
+        },
+      });
     };
 
     return tx ? run(tx) : prisma.$transaction(run);
   }
 
   /**
-   * Atomic update role with optional permission mappings
+   * Atomic update role with optional permission mappings and last-admin check
    */
   async updateWithPermissions(
     roleId: string,
     data: { name?: string; description?: string | null },
     permissionIds?: string[],
+    checkLastAdminTenantId?: string | null,
     tx?: Prisma.TransactionClient
   ): Promise<Role> {
     const run = async (client: Prisma.TransactionClient) => {
+      if (checkLastAdminTenantId) {
+        const assignedUsersCount = await client.user.count({
+          where: {
+            roleId,
+            status: UserStatus.ACTIVE,
+            deletedAt: null,
+          },
+        });
+
+        if (assignedUsersCount > 0) {
+          const otherAdminCount = await client.user.count({
+            where: {
+              tenantId: checkLastAdminTenantId,
+              status: UserStatus.ACTIVE,
+              deletedAt: null,
+              roleId: { not: roleId },
+              OR: [
+                { role: 'ADMIN' },
+                { role: 'SUPER_ADMIN' },
+                {
+                  assignedRole: {
+                    rolePermissions: {
+                      some: {
+                        permission: { code: 'role:manage' },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          });
+
+          if (otherAdminCount === 0) {
+            throw new BadRequestError(
+              'Cannot remove role:manage from role in use by the last active administrator in tenant',
+              'LAST_ADMIN_CANNOT_BE_REMOVED'
+            );
+          }
+        }
+      }
+
       const role = await client.role.update({
         where: { id: roleId },
         data: {

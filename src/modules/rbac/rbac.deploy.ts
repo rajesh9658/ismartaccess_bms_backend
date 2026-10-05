@@ -1,18 +1,17 @@
-import { prisma } from '../../config/prisma';
 import logger from '../../common/utils/logger';
 import { seedRbac } from './rbac.seed';
 import { permissionResolver } from './permission-resolver';
 
 /**
  * Explicit deploy-time RBAC script:
- * 1. Seeds RBAC catalog and predefined roles
+ * 1. Seeds RBAC catalog and predefined roles via repositories
  * 2. Flushes bms:auth:* and bms:rbac:* via SCAN (not KEYS)
  */
 export async function deployRbac(): Promise<void> {
   logger.info('🚀 Running explicit RBAC deployment...');
   
   // 1. Seed catalog & predefined roles
-  await seedRbac(prisma);
+  await seedRbac();
 
   // 2. Flush session & RBAC caches via SCAN
   const authFlushed = await permissionResolver.scanDelete('bms:auth:*');
@@ -24,13 +23,11 @@ export async function deployRbac(): Promise<void> {
 
 if (require.main === module) {
   deployRbac()
-    .then(async () => {
-      await prisma.$disconnect();
+    .then(() => {
       process.exit(0);
     })
-    .catch(async (err) => {
+    .catch((err) => {
       logger.error('RBAC deployment failed:', err);
-      await prisma.$disconnect();
       process.exit(1);
     });
 }

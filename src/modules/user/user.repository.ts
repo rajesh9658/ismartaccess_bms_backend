@@ -254,6 +254,18 @@ export class UserRepository {
   }
 
   /**
+   * Find user IDs assigned to a role (used for role cache invalidation)
+   */
+  async findUserIdsByRoleId(roleId: string, tx?: Prisma.TransactionClient): Promise<string[]> {
+    const client = tx || prisma;
+    const users = await client.user.findMany({
+      where: { roleId },
+      select: { id: true },
+    });
+    return users.map((u) => u.id);
+  }
+
+  /**
    * Count users assigned to role (non-deleted)
    */
   async countByRoleId(roleId: string, tx?: Prisma.TransactionClient): Promise<number> {

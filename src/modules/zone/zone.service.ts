@@ -2,7 +2,6 @@ import { ZoneRepository } from './zone.repository';
 import { CreateZoneInput, UpdateZoneInput } from './zone.dto';
 import { NotFoundError, ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
-import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 
@@ -28,13 +27,7 @@ export class ZoneService {
     await tenantService.findById(tenantId);
 
     // Check if zone with same name exists
-    const existing = await prisma.zone.findFirst({
-      where: {
-        tenantId,
-        name: data.name,
-        deletedAt: null,
-      },
-    });
+    const existing = await this.repository.findByName(tenantId, data.name);
 
     if (existing) {
       throw new ConflictError(
@@ -104,13 +97,7 @@ export class ZoneService {
 
     // Check name uniqueness if changing
     if (data.name && data.name !== zone.name) {
-      const existing = await prisma.zone.findFirst({
-        where: {
-          tenantId: zone.tenantId,
-          name: data.name,
-          deletedAt: null,
-        },
-      });
+      const existing = await this.repository.findByName(zone.tenantId, data.name);
       if (existing && existing.id !== zoneId) {
         throw new ConflictError(
           `Zone with name "${data.name}" already exists in this tenant`,
@@ -138,27 +125,12 @@ export class ZoneService {
   }
 
   /**
-   * Delete zone (soft delete)
+   * Delete zone (soft delete with areas)
    */
   async delete(zoneId: string, userId?: string) {
     const zone = await this.findById(zoneId);
 
-    // Check if zone has active areas
-    const areas = await prisma.tenantArea.findMany({
-      where: { zoneId, status: 'ACTIVE' },
-    });
-
-    if (areas.length > 0) {
-      // Soft delete all areas first
-      for (const area of areas) {
-        await prisma.tenantArea.update({
-          where: { id: area.id },
-          data: { status: 'INACTIVE' },
-        });
-      }
-    }
-
-    const deleted = await this.repository.softDelete(zoneId);
+    const deleted = await this.repository.softDeleteWithAreas(zoneId);
 
     // Invalidate cache
     await this.invalidateCache(zoneId);
@@ -175,24 +147,13 @@ export class ZoneService {
    * Reactivate zone (clears deletedAt, sets status to ACTIVE, and restores areas)
    */
   async reactivate(zoneId: string, userId?: string) {
-    const zone = await prisma.zone.findUnique({
-      where: { id: zoneId },
-    });
+    const zone = await this.repository.findById(zoneId);
 
     if (!zone) {
       throw new NotFoundError(`Zone ${zoneId} not found`, 'ZONE_NOT_FOUND');
     }
 
-    const reactivated = await prisma.zone.update({
-      where: { id: zoneId },
-      data: { deletedAt: null, status: 'ACTIVE' },
-    });
-
-    // Reactivate associated areas
-    await prisma.tenantArea.updateMany({
-      where: { zoneId },
-      data: { status: 'ACTIVE' },
-    });
+    const reactivated = await this.repository.reactivateWithAreas(zoneId);
 
     await this.invalidateCache(zoneId);
 

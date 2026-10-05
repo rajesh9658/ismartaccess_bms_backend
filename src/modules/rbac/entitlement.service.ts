@@ -1,4 +1,4 @@
-import { prisma } from '../../config/prisma';
+import { siteRepository } from '../site/site.repository';
 import { PermissionDefinition } from './permissions.registry';
 
 /**
@@ -48,10 +48,7 @@ export class EntitlementService {
       return null; // Global / all features entitled
     }
 
-    const sites = await prisma.site.findMany({
-      where: { tenantId, isActive: true },
-      select: { feature_permissions: true },
-    });
+    const sites = await siteRepository.findSitesFeaturePermissionsByTenant(tenantId);
 
     const entitled = new Set<string>(CORE_CATEGORIES);
 

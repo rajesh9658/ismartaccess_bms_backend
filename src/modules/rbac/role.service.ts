@@ -1,4 +1,3 @@
-import { prisma } from '../../config/prisma';
 import {
   NotFoundError,
   ConflictError,
@@ -6,13 +5,14 @@ import {
   ForbiddenError,
 } from '../../common/errors/HttpErrors';
 import { BMSUser, isSuperAdminUser, hasPermission } from '../../common/utils/api-client';
-import { UserStatus } from '../../generated/prisma/client';
 import {
   PERMISSION_DEFINITIONS,
   isValidPermissionCode,
 } from './permissions.registry';
 import { entitlementService } from './entitlement.service';
 import { permissionResolver } from './permission-resolver';
+import { roleRepository } from './role.repository';
+import { permissionRepository } from './permission.repository';
 import { CreateRoleInput, UpdateRoleInput, CloneRoleInput } from './role.dto';
 import logger from '../../common/utils/logger';
 
@@ -51,22 +51,7 @@ export class RoleService {
       ],
     };
 
-    const roles = await prisma.role.findMany({
-      where,
-      include: {
-        rolePermissions: {
-          include: { permission: true },
-        },
-        _count: {
-          select: {
-            users: {
-              where: { deletedAt: null },
-            },
-          },
-        },
-      },
-      orderBy: [{ isPredefined: 'desc' }, { name: 'asc' }],
-    });
+    const roles = await roleRepository.findRoles(where);
 
     return roles.map((r) => ({
       id: r.id,
@@ -85,21 +70,7 @@ export class RoleService {
    * Get role by ID with tenant boundary enforcement
    */
   async getRoleById(roleId: string, caller: BMSUser) {
-    const role = await prisma.role.findFirst({
-      where: { id: roleId, isDeleted: false },
-      include: {
-        rolePermissions: {
-          include: { permission: true },
-        },
-        _count: {
-          select: {
-            users: {
-              where: { deletedAt: null },
-            },
-          },
-        },
-      },
-    });
+    const role = await roleRepository.findById(roleId);
 
     if (!role) {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
@@ -193,13 +164,7 @@ export class RoleService {
     }
 
     // Check unique name in scope
-    const existing = await prisma.role.findFirst({
-      where: {
-        name: { equals: data.name, mode: 'insensitive' },
-        tenantId: targetTenantId,
-        isDeleted: false,
-      },
-    });
+    const existing = await roleRepository.findByNameAndTenant(data.name, targetTenantId);
 
     if (existing) {
       throw new ConflictError(
@@ -209,35 +174,18 @@ export class RoleService {
     }
 
     // Find feature permission IDs
-    const permissions = await prisma.featurePermission.findMany({
-      where: {
-        code: { in: data.permissionCodes },
+    const permissions = await permissionRepository.findByCodes(data.permissionCodes);
+
+    const newRole = await roleRepository.createWithPermissions(
+      {
+        name: data.name,
+        description: data.description,
+        tenantId: targetTenantId,
+        isPredefined: false,
+        createdById: caller.id,
       },
-      select: { id: true, code: true },
-    });
-
-    const newRole = await prisma.$transaction(async (tx) => {
-      const role = await tx.role.create({
-        data: {
-          name: data.name,
-          description: data.description,
-          tenantId: targetTenantId,
-          isPredefined: false,
-          createdById: caller.id,
-        },
-      });
-
-      if (permissions.length > 0) {
-        await tx.rolePermission.createMany({
-          data: permissions.map((p) => ({
-            roleId: role.id,
-            permissionId: p.id,
-          })),
-        });
-      }
-
-      return role;
-    });
+      permissions.map((p) => p.id)
+    );
 
     logger.info('RBAC_ROLE_MUTATION', {
       action: 'ROLE_CREATED',
@@ -257,14 +205,7 @@ export class RoleService {
   async updateRole(roleId: string, data: UpdateRoleInput, caller: BMSUser) {
     const isSuper = isSuperAdminUser(caller);
 
-    const role = await prisma.role.findFirst({
-      where: { id: roleId, isDeleted: false },
-      include: {
-        rolePermissions: {
-          include: { permission: true },
-        },
-      },
-    });
+    const role = await roleRepository.findById(roleId);
 
     if (!role) {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
@@ -285,14 +226,11 @@ export class RoleService {
 
     // Unique name check if name is changed
     if (data.name && data.name.toLowerCase() !== role.name.toLowerCase()) {
-      const existing = await prisma.role.findFirst({
-        where: {
-          name: { equals: data.name, mode: 'insensitive' },
-          tenantId: role.tenantId,
-          isDeleted: false,
-          id: { not: roleId },
-        },
-      });
+      const existing = await roleRepository.findByNameAndTenant(
+        data.name,
+        role.tenantId,
+        roleId
+      );
 
       if (existing) {
         throw new ConflictError(
@@ -303,6 +241,9 @@ export class RoleService {
     }
 
     // Permission validations and escalation checks if permissionCodes provided
+    let permissionIds: string[] | undefined;
+    let checkLastAdminTenantId: string | null = null;
+
     if (data.permissionCodes) {
       if (data.permissionCodes.includes('*')) {
         throw new BadRequestError(
@@ -348,78 +289,25 @@ export class RoleService {
         }
       }
 
+      const perms = await permissionRepository.findByCodes(data.permissionCodes);
+      permissionIds = perms.map((p) => p.id);
+
       // Last-admin guard: check if role:manage is being removed from a role currently in use
       const currentCodes = role.rolePermissions.map((rp) => rp.permission.code);
       if (currentCodes.includes('role:manage') && !data.permissionCodes.includes('role:manage')) {
-        const assignedUsersCount = await prisma.user.count({
-          where: {
-            roleId,
-            status: UserStatus.ACTIVE,
-            deletedAt: null,
-          },
-        });
-
-        if (assignedUsersCount > 0 && role.tenantId) {
-          // Count other active administrators in this tenant
-          const otherAdminCount = await prisma.user.count({
-            where: {
-              tenantId: role.tenantId,
-              status: UserStatus.ACTIVE,
-              deletedAt: null,
-              roleId: { not: roleId },
-              OR: [
-                { role: 'ADMIN' },
-                { role: 'SUPER_ADMIN' },
-                {
-                  assignedRole: {
-                    rolePermissions: {
-                      some: {
-                        permission: { code: 'role:manage' },
-                      },
-                    },
-                  },
-                },
-              ],
-            },
-          });
-
-          if (otherAdminCount === 0) {
-            throw new BadRequestError(
-              'Cannot remove role:manage from role in use by the last active administrator in tenant',
-              'LAST_ADMIN_CANNOT_BE_REMOVED'
-            );
-          }
-        }
+        checkLastAdminTenantId = role.tenantId;
       }
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.role.update({
-        where: { id: roleId },
-        data: {
-          ...(data.name && { name: data.name }),
-          ...(data.description !== undefined && { description: data.description }),
-        },
-      });
-
-      if (data.permissionCodes) {
-        const perms = await tx.featurePermission.findMany({
-          where: { code: { in: data.permissionCodes } },
-          select: { id: true },
-        });
-
-        await tx.rolePermission.deleteMany({ where: { roleId } });
-
-        if (perms.length > 0) {
-          await tx.rolePermission.createMany({
-            data: perms.map((p) => ({
-              roleId,
-              permissionId: p.id,
-            })),
-          });
-        }
-      }
-    });
+    await roleRepository.updateWithPermissions(
+      roleId,
+      {
+        ...(data.name && { name: data.name }),
+        ...(data.description !== undefined && { description: data.description }),
+      },
+      permissionIds,
+      checkLastAdminTenantId
+    );
 
     // Invalidate cached permissions for all users assigned to this role
     await permissionResolver.invalidateRole(roleId);
@@ -442,9 +330,7 @@ export class RoleService {
   async deleteRole(roleId: string, caller: BMSUser) {
     const isSuper = isSuperAdminUser(caller);
 
-    const role = await prisma.role.findFirst({
-      where: { id: roleId, isDeleted: false },
-    });
+    const role = await roleRepository.findById(roleId);
 
     if (!role) {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
@@ -461,25 +347,8 @@ export class RoleService {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
     }
 
-    // 409 Conflict check: cannot delete role assigned to non-deleted users
-    const usersCount = await prisma.user.count({
-      where: { roleId, deletedAt: null },
-    });
-
-    if (usersCount > 0) {
-      throw new ConflictError(
-        `Cannot delete role currently assigned to ${usersCount} user(s). Reassign them first.`,
-        'ROLE_IN_USE'
-      );
-    }
-
-    await prisma.role.update({
-      where: { id: roleId },
-      data: {
-        isDeleted: true,
-        deletedAt: new Date(),
-      },
-    });
+    // Atomic 409 Conflict check + soft-delete in ONE transaction via roleRepository
+    await roleRepository.deleteRoleAtomic(roleId);
 
     await permissionResolver.invalidateRole(roleId);
 
@@ -504,14 +373,7 @@ export class RoleService {
 
     const isSuper = isSuperAdminUser(caller);
 
-    const sourceRole = await prisma.role.findFirst({
-      where: { id: roleId, isDeleted: false },
-      include: {
-        rolePermissions: {
-          include: { permission: true },
-        },
-      },
-    });
+    const sourceRole = await roleRepository.findById(roleId);
 
     if (!sourceRole) {
       throw new NotFoundError(`Source role ${roleId} not found`, 'ROLE_NOT_FOUND');
@@ -552,13 +414,7 @@ export class RoleService {
     }
 
     // Check unique name in scope
-    const existing = await prisma.role.findFirst({
-      where: {
-        name: { equals: data.name, mode: 'insensitive' },
-        tenantId: targetTenantId,
-        isDeleted: false,
-      },
-    });
+    const existing = await roleRepository.findByNameAndTenant(data.name, targetTenantId);
 
     if (existing) {
       throw new ConflictError(
@@ -567,28 +423,16 @@ export class RoleService {
       );
     }
 
-    const cloned = await prisma.$transaction(async (tx) => {
-      const newRole = await tx.role.create({
-        data: {
-          name: data.name,
-          description: data.description ?? sourceRole.description,
-          tenantId: targetTenantId,
-          isPredefined: false,
-          createdById: caller.id,
-        },
-      });
-
-      if (sourceRole.rolePermissions.length > 0) {
-        await tx.rolePermission.createMany({
-          data: sourceRole.rolePermissions.map((rp) => ({
-            roleId: newRole.id,
-            permissionId: rp.permissionId,
-          })),
-        });
-      }
-
-      return newRole;
-    });
+    const cloned = await roleRepository.createWithPermissions(
+      {
+        name: data.name,
+        description: data.description ?? sourceRole.description,
+        tenantId: targetTenantId,
+        isPredefined: false,
+        createdById: caller.id,
+      },
+      sourceRole.rolePermissions.map((rp) => rp.permissionId)
+    );
 
     logger.info('RBAC_ROLE_MUTATION', {
       action: 'ROLE_CLONED',

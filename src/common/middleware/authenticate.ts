@@ -4,7 +4,7 @@ import { BMSUser } from '../utils/api-client';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../utils/logger';
 import { JwtService } from '../../modules/identity/application/jwt.service';
-import { prisma } from '../../config/prisma';
+import { userRepository } from '../../modules/user/user.repository';
 
 const jwtService = new JwtService();
 
@@ -112,7 +112,7 @@ export async function authenticate(
     }
 
     // DB Fallback
-    const localUser = await prisma.user.findUnique({ where: { id: decodedBmsJwt.sub } });
+    const localUser = await userRepository.findById(decodedBmsJwt.sub);
     if (!localUser) {
       throw new UnauthorizedError('Invalid token or user not found', 'TOKEN_INVALID');
     }
