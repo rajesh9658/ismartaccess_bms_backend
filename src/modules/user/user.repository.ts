@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { Prisma, UserRole, UserStatus, ScopeType, AccessLevel } from '../../generated/prisma/client';
+import { BadRequestError } from '../../common/errors/HttpErrors';
 
 /**
  * User repository - data access layer for simplified User model
@@ -172,6 +173,80 @@ export class UserRepository {
         ...(newEmail && { email: newEmail }),
       },
     });
+  }
+
+  /**
+   * Atomic soft-delete with last-admin guard in one transaction
+   */
+  async softDeleteWithLastAdminCheck(
+    userId: string,
+    email?: string,
+    checkLastAdminTenantId?: string | null,
+    tx?: Prisma.TransactionClient
+  ) {
+    const run = async (client: Prisma.TransactionClient) => {
+      if (checkLastAdminTenantId) {
+        const otherAdminCount = await this.countAdminsInTenant(checkLastAdminTenantId, userId, client);
+        if (otherAdminCount === 0) {
+          throw new BadRequestError(
+            'Cannot deactivate, delete, or demote the last active administrator in tenant',
+            'LAST_ADMIN_CANNOT_BE_REMOVED'
+          );
+        }
+      }
+
+      let newEmail = email;
+      if (!newEmail) {
+        const user = await client.user.findUnique({
+          where: { id: userId },
+          select: { email: true },
+        });
+        if (user) {
+          newEmail = `${user.email}_deleted_${Date.now()}`;
+        }
+      }
+
+      return client.user.update({
+        where: { id: userId },
+        data: {
+          status: UserStatus.INACTIVE,
+          deletedAt: new Date(),
+          sochiotUserId: null,
+          ...(newEmail && { email: newEmail }),
+        },
+      });
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  /**
+   * Atomic update with optional last-admin guard in one transaction
+   */
+  async updateWithLastAdminCheck(
+    userId: string,
+    data: Prisma.UserUpdateInput,
+    checkLastAdminTenantId?: string | null,
+    tx?: Prisma.TransactionClient
+  ) {
+    const run = async (client: Prisma.TransactionClient) => {
+      if (checkLastAdminTenantId) {
+        const otherAdminCount = await this.countAdminsInTenant(checkLastAdminTenantId, userId, client);
+        if (otherAdminCount === 0) {
+          throw new BadRequestError(
+            'Cannot deactivate, delete, or demote the last active administrator in tenant',
+            'LAST_ADMIN_CANNOT_BE_REMOVED'
+          );
+        }
+      }
+
+      return client.user.update({
+        where: { id: userId },
+        data,
+      });
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
   }
 
   /**

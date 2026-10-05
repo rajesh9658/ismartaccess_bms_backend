@@ -4,7 +4,6 @@ import { PasswordService } from '../identity/application/password.service';
 import { JwtService } from '../identity/application/jwt.service';
 import { NotificationService } from '../notifications/application/notification.service';
 import { permissionResolver } from '../rbac/permission-resolver';
-import { expandPermissions } from '../rbac/permissions.registry';
 import { env } from '../../config/env';
 import { isSuperAdminUser, BMSUser } from '../../common/utils/api-client';
 import {
@@ -13,8 +12,9 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/HttpErrors';
-import { UserRole, UserStatus } from '../../generated/prisma/client';
-import { prisma } from '../../config/prisma';
+import { UserStatus } from '../../generated/prisma/client';
+import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
+import { tenantRepository } from '../tenant/tenant.repository';
 import logger from '../../common/utils/logger';
 
 export class InvitationService {
@@ -28,132 +28,6 @@ export class InvitationService {
     this.passwordService = new PasswordService();
     this.jwtService = new JwtService();
     this.notificationService = new NotificationService();
-  }
-
-  /**
-   * Enforce privilege escalation barriers before sending invitation
-   */
-  private async checkRoleEscalation(
-    caller: BMSUser,
-    targetRole?: UserRole | string,
-    targetRoleId?: string,
-    targetTenantId?: string | null
-  ): Promise<void> {
-    if (isSuperAdminUser(caller)) {
-      return;
-    }
-
-    // Non-SuperAdmin cannot invite SUPER_ADMIN or ADMIN accounts
-    if (targetRole === UserRole.SUPER_ADMIN || targetRole === UserRole.ADMIN || targetRole === 'SUPER_ADMIN' || targetRole === 'ADMIN') {
-      throw new ForbiddenError(
-        'Access denied: Only Super Administrators can invite Administrator accounts',
-        'ROLE_ESCALATION_FORBIDDEN'
-      );
-    }
-
-    if (targetRoleId) {
-      const roleRecord = await prisma.role.findFirst({
-        where: { id: targetRoleId, isDeleted: false },
-        include: {
-          rolePermissions: {
-            include: { permission: true },
-          },
-        },
-      });
-
-      if (!roleRecord) {
-        throw new NotFoundError(`Role ${targetRoleId} not found`, 'ROLE_NOT_FOUND');
-      }
-
-      const roleCodes = roleRecord.rolePermissions.map((rp: any) => rp.permission.code);
-      const isPrivileged =
-        (roleRecord.isPredefined
-          ? (roleRecord.name === 'SUPER_ADMIN' || roleRecord.name === 'ADMIN')
-          : (roleRecord.name.toUpperCase() === 'ADMIN' || roleRecord.name.toUpperCase() === 'SUPER_ADMIN')) ||
-        roleCodes.includes('role:manage') ||
-        roleCodes.includes('*');
-
-      if (isPrivileged) {
-        throw new ForbiddenError(
-          'Access denied: Only Super Administrators can assign Administrator or Role-Management roles',
-          'ROLE_ESCALATION_FORBIDDEN'
-        );
-      }
-
-      // Tenant isolation: Custom role must match target user's tenant organization
-      if (roleRecord.tenantId) {
-        if (!targetTenantId || roleRecord.tenantId !== targetTenantId) {
-          throw new ForbiddenError(
-            'Access denied: Cannot assign a tenant-scoped role to a user without matching tenant organization',
-            'CROSS_TENANT_ROLE_FORBIDDEN'
-          );
-        }
-      }
-      // Note: The executor-tenant check applies only to tenant-scoped callers (not company-level users with null tenantId)
-      if (roleRecord.tenantId && caller.tenantId && roleRecord.tenantId !== caller.tenantId) {
-        throw new ForbiddenError(
-          'Access denied: Cannot assign a role belonging to another tenant organization',
-          'CROSS_TENANT_ROLE_FORBIDDEN'
-        );
-      }
-
-      // Company-level executor boundary check
-      if (caller && !isSuperAdminUser(caller) && caller.companyId && !caller.tenantId && targetTenantId) {
-        const targetTenant = await prisma.tenant.findUnique({
-          where: { id: targetTenantId },
-          select: { id: true, companyId: true },
-        });
-        if (!targetTenant || targetTenant.companyId !== caller.companyId) {
-          throw new ForbiddenError(
-            'Access denied: Target tenant does not belong to your company organization',
-            'CROSS_COMPANY_TENANT_FORBIDDEN'
-          );
-        }
-      }
-
-      // Subset check: assigner must possess every permission in the target role (expanded)
-      const callerPermissions =
-        caller.permissions && (caller.permissions as string[]).length > 0
-          ? (caller.permissions as string[])
-          : await permissionResolver.resolve(caller.id);
-      const expandedTargetCodes = expandPermissions(roleCodes);
-      const hasAllPermissions = expandedTargetCodes.every(
-        (code: string) => callerPermissions.includes(code) || callerPermissions.includes('*')
-      );
-      if (!hasAllPermissions) {
-        throw new ForbiddenError(
-          'Access denied: You cannot invite a user with permissions exceeding your own',
-          'ROLE_ESCALATION_FORBIDDEN'
-        );
-      }
-    } else if (targetRole) {
-      const predefined = await prisma.role.findFirst({
-        where: { name: targetRole, tenantId: null, isDeleted: false },
-        include: {
-          rolePermissions: {
-            include: { permission: true },
-          },
-        },
-      });
-
-      if (predefined) {
-        const callerPermissions =
-          caller.permissions && (caller.permissions as string[]).length > 0
-            ? (caller.permissions as string[])
-            : await permissionResolver.resolve(caller.id);
-        const enumRoleCodes = predefined.rolePermissions.map((rp: any) => rp.permission.code);
-        const expandedEnumCodes = expandPermissions(enumRoleCodes);
-        const hasAllPermissions = expandedEnumCodes.every(
-          (code: string) => callerPermissions.includes(code) || callerPermissions.includes('*')
-        );
-        if (!hasAllPermissions) {
-          throw new ForbiddenError(
-            'Access denied: You cannot invite a user with permissions exceeding your own',
-            'ROLE_ESCALATION_FORBIDDEN'
-          );
-        }
-      }
-    }
   }
 
   /**
@@ -173,10 +47,7 @@ export class InvitationService {
 
     // Company-level executor boundary check
     if (caller && !isSuper && caller.companyId && !caller.tenantId && effectiveTenantId) {
-      const targetTenant = await prisma.tenant.findUnique({
-        where: { id: effectiveTenantId },
-        select: { id: true, companyId: true },
-      });
+      const targetTenant = await tenantRepository.findById(effectiveTenantId);
       if (!targetTenant || targetTenant.companyId !== caller.companyId) {
         throw new ForbiddenError(
           'Access denied: Target tenant does not belong to your company organization',
@@ -186,7 +57,7 @@ export class InvitationService {
     }
 
     // 1. Role escalation guard
-    await this.checkRoleEscalation(caller, input.role, input.roleId, effectiveTenantId);
+    await roleAssignmentGuard.validateAndResolveRoleAssignment(caller, input.role, input.roleId, effectiveTenantId);
 
     // 2. Check existing user
     const existing = await this.repository.findUserByEmail(input.email);

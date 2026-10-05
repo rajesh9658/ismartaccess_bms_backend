@@ -19,12 +19,13 @@ import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
 import { PasswordService } from '../identity/application/password.service';
 import { accountLockout } from '../identity/infrastructure/account-lockout.service';
 import { NotificationService } from '../notifications/application/notification.service';
-import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
 import { permissionResolver } from '../rbac/permission-resolver';
 import { resolveOrCreateRoleForFeatures } from '../rbac/feature-role-converter';
-import { expandPermissions } from '../rbac/permissions.registry';
+import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
+import { roleRepository } from '../rbac/role.repository';
+import { tenantRepository } from '../tenant/tenant.repository';
 
 const passwordService = new PasswordService();
 const notificationService = new NotificationService();
@@ -92,10 +93,7 @@ export class UserService {
       if (executorUser.tenantId) {
         tenantId = executorUser.tenantId;
       } else if (executorUser.companyId && tenantId) {
-        const targetTenant = await prisma.tenant.findUnique({
-          where: { id: tenantId },
-          select: { id: true, companyId: true },
-        });
+        const targetTenant = await tenantRepository.findById(tenantId);
         if (!targetTenant || targetTenant.companyId !== executorUser.companyId) {
           throw new ForbiddenError(
             'Access denied: Target tenant does not belong to your company organization',
@@ -106,7 +104,7 @@ export class UserService {
     }
 
     // Privilege escalation prevention & role resolution
-    let { resolvedRole, resolvedRoleId } = await this.checkRoleEscalation(
+    let { resolvedRole, resolvedRoleId } = await roleAssignmentGuard.validateAndResolveRoleAssignment(
       executorUser,
       data.role,
       (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined),
@@ -203,14 +201,12 @@ export class UserService {
     const resetCode = passwordService.generateToken(6).toUpperCase();
     const expiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24 hours
 
-    prisma.passwordReset.create({
-      data: {
-        userId: bmsUser.id,
-        token: resetToken,
-        resetCode,
-        expiresAt,
-      },
-    }).then(() => {
+    this.repository.createPasswordReset(
+      bmsUser.id,
+      resetToken,
+      resetCode,
+      expiresAt
+    ).then(() => {
       const setupPasswordUrl = `${env.FRONTEND_URL}/reset-password?token=${resetToken}`;
       return notificationService.sendInvitation(
         bmsUser.email,
@@ -356,10 +352,7 @@ export class UserService {
     if (executor && !isSuperAdminUser(executor) && executor.companyId && !executor.tenantId) {
       const checkTenantId = data.tenantId || targetUser.tenantId;
       if (checkTenantId) {
-        const targetTenant = await prisma.tenant.findUnique({
-          where: { id: checkTenantId },
-          select: { id: true, companyId: true },
-        });
+        const targetTenant = await tenantRepository.findById(checkTenantId);
         if (!targetTenant || targetTenant.companyId !== executor.companyId) {
           throw new ForbiddenError(
             'Access denied: Target tenant does not belong to your company organization',
@@ -382,7 +375,7 @@ export class UserService {
     let resolvedRoleId = (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined);
 
     if (data.role || resolvedRoleId) {
-      const checked = await this.checkRoleEscalation(
+      const checked = await roleAssignmentGuard.validateAndResolveRoleAssignment(
         executor,
         data.role,
         resolvedRoleId,
@@ -413,20 +406,21 @@ export class UserService {
     }
 
     // Last-admin guard on deactivation or role change away from admin
+    let checkLastAdminTenantId: string | null = null;
     if (data.status && data.status !== UserStatus.ACTIVE) {
       await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+      checkLastAdminTenantId = targetUser.tenantId || null;
     }
     if (resolvedRoleId && resolvedRoleId !== targetUser.roleId) {
-      const newRole = await prisma.role.findUnique({
-        where: { id: resolvedRoleId },
-        include: { rolePermissions: { include: { permission: true } } },
-      });
-      const hasAdminPerm = newRole?.rolePermissions.some((rp) => rp.permission.code === 'role:manage');
+      const newRole = await roleRepository.findById(resolvedRoleId);
+      const hasAdminPerm = newRole?.rolePermissions.some((rp: any) => rp.permission.code === 'role:manage');
       if (newRole && !hasAdminPerm && newRole.name !== 'ADMIN' && newRole.name !== 'SUPER_ADMIN') {
         await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+        checkLastAdminTenantId = targetUser.tenantId || null;
       }
     } else if (data.role && data.role !== targetUser.role && data.role !== UserRole.ADMIN && data.role !== UserRole.SUPER_ADMIN) {
       await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+      checkLastAdminTenantId = targetUser.tenantId || null;
     }
 
     // Validate email uniqueness if email is changed
@@ -460,7 +454,7 @@ export class UserService {
       passwordHash = await passwordService.hash(data.password);
     }
 
-    const updatedUser = await this.repository.update(userId, {
+    const updatedUser = await this.repository.updateWithLastAdminCheck(userId, {
       name: data.name,
       email: data.email,
       phone: data.phone ?? undefined,
@@ -475,7 +469,7 @@ export class UserService {
       features: data.features,
       preferredView: data.preferredView,
       status: data.status,
-    });
+    }, checkLastAdminTenantId);
 
     // Invalidate user RBAC cache upon profile/role changes
     await permissionResolver.invalidateUser(userId);
@@ -576,11 +570,11 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
     }
 
-    // Last-admin guard
+    // Last-admin guard and soft delete in ONE atomic transaction
     await this.ensureNotLastAdmin(userId, targetUser.tenantId);
 
     const updatedEmail = `${targetUser.email}_deleted_${Date.now()}`;
-    const deleted = await this.repository.softDelete(userId, updatedEmail);
+    const deleted = await this.repository.softDeleteWithLastAdminCheck(userId, updatedEmail, targetUser.tenantId);
 
     // Invalidate user RBAC cache upon deletion
     await permissionResolver.invalidateUser(userId);
@@ -644,162 +638,12 @@ export class UserService {
   }
 
   /**
-   * Helper to check role escalation and resolve role/roleId in lockstep
-   */
-  private async checkRoleEscalation(
-    executor?: BMSUser,
-    targetRole?: UserRole | string,
-    targetRoleId?: string,
-    targetTenantId?: string | null
-  ): Promise<{ resolvedRole: UserRole; resolvedRoleId?: string }> {
-    let resolvedRole = (targetRole as UserRole) || UserRole.VIEWER;
-    let resolvedRoleId = targetRoleId;
-
-    if (targetRoleId) {
-      const roleRecord = await prisma.role.findFirst({
-        where: { id: targetRoleId, isDeleted: false },
-        include: {
-          rolePermissions: {
-            include: { permission: true },
-          },
-        },
-      });
-
-      if (!roleRecord) {
-        throw new NotFoundError(`Role ${targetRoleId} not found`, 'ROLE_NOT_FOUND');
-      }
-
-      const roleCodes = roleRecord.rolePermissions.map((rp: any) => rp.permission.code);
-      const isPrivileged =
-        (roleRecord.isPredefined
-          ? (roleRecord.name === 'SUPER_ADMIN' || roleRecord.name === 'ADMIN')
-          : (roleRecord.name.toUpperCase() === 'ADMIN' || roleRecord.name.toUpperCase() === 'SUPER_ADMIN')) ||
-        roleCodes.includes('role:manage') ||
-        roleCodes.includes('*');
-
-      if (isPrivileged && executor && !isSuperAdminUser(executor)) {
-        throw new ForbiddenError(
-          'Access denied: Only Super Administrators can assign Administrator or Role-Management roles',
-          'ROLE_ESCALATION_FORBIDDEN'
-        );
-      }
-
-      // Tenant Scope Check: Custom role must match target user's tenant organization
-      // If the role is tenant-scoped, target tenant must exist and equal it (null/undefined target tenant rejects)
-      if (roleRecord.tenantId) {
-        if (!targetTenantId || roleRecord.tenantId !== targetTenantId) {
-          throw new ForbiddenError(
-            'Access denied: Cannot assign a tenant-scoped role to a user without matching tenant organization',
-            'CROSS_TENANT_ROLE_FORBIDDEN'
-          );
-        }
-      }
-      // Note: The executor-tenant check applies only to tenant-scoped callers (not company-level users with null tenantId)
-      if (roleRecord.tenantId && executor?.tenantId && roleRecord.tenantId !== executor.tenantId) {
-        throw new ForbiddenError(
-          'Access denied: Cannot assign a role belonging to another tenant organization',
-          'CROSS_TENANT_ROLE_FORBIDDEN'
-        );
-      }
-
-      // Company-level executor boundary check
-      if (executor && !isSuperAdminUser(executor) && executor.companyId && !executor.tenantId && targetTenantId) {
-        const targetTenant = await prisma.tenant.findUnique({
-          where: { id: targetTenantId },
-          select: { id: true, companyId: true },
-        });
-        if (!targetTenant || targetTenant.companyId !== executor.companyId) {
-          throw new ForbiddenError(
-            'Access denied: Target tenant does not belong to your company organization',
-            'CROSS_COMPANY_TENANT_FORBIDDEN'
-          );
-        }
-      }
-
-      // Subset Check: Non-superadmin assigner must possess every permission in the target role (expanded)
-      if (executor && !isSuperAdminUser(executor)) {
-        const executorPermissions =
-          executor.permissions && (executor.permissions as string[]).length > 0
-            ? (executor.permissions as string[])
-            : await permissionResolver.resolve(executor.id);
-        const expandedTargetCodes = expandPermissions(roleCodes);
-        const hasAllPermissions = expandedTargetCodes.every(
-          (code: string) => executorPermissions.includes(code) || executorPermissions.includes('*')
-        );
-        if (!hasAllPermissions) {
-          throw new ForbiddenError(
-            'Access denied: You cannot assign a role with permissions exceeding your own',
-            'ROLE_ESCALATION_FORBIDDEN'
-          );
-        }
-      }
-
-      if (roleRecord.isPredefined && Object.values(UserRole).includes(roleRecord.name as UserRole)) {
-        resolvedRole = roleRecord.name as UserRole;
-      } else {
-        resolvedRole = UserRole.VIEWER;
-      }
-      resolvedRoleId = roleRecord.id;
-    } else if (targetRole) {
-      if ((targetRole === 'SUPER_ADMIN' || targetRole === 'ADMIN') && executor && !isSuperAdminUser(executor)) {
-        throw new ForbiddenError(
-          'Access denied: Only Super Administrators can assign Administrator accounts',
-          'ROLE_ESCALATION_FORBIDDEN'
-        );
-      }
-      resolvedRole = targetRole as UserRole;
-      const predefined = await prisma.role.findFirst({
-        where: { name: targetRole, tenantId: null, isDeleted: false },
-        include: {
-          rolePermissions: {
-            include: { permission: true },
-          },
-        },
-      });
-      if (predefined) {
-        resolvedRoleId = predefined.id;
-        // Subset Check for enum roles: Non-superadmin assigner must possess every permission in the enum role
-        if (executor && !isSuperAdminUser(executor)) {
-          const executorPermissions =
-            executor.permissions && (executor.permissions as string[]).length > 0
-              ? (executor.permissions as string[])
-              : await permissionResolver.resolve(executor.id);
-          const enumRoleCodes = predefined.rolePermissions.map((rp: any) => rp.permission.code);
-          const expandedEnumCodes = expandPermissions(enumRoleCodes);
-          const hasAllPermissions = expandedEnumCodes.every(
-            (code: string) => executorPermissions.includes(code) || executorPermissions.includes('*')
-          );
-          if (!hasAllPermissions) {
-            throw new ForbiddenError(
-              'Access denied: You cannot assign a role with permissions exceeding your own',
-              'ROLE_ESCALATION_FORBIDDEN'
-            );
-          }
-        }
-      }
-    }
-
-    return { resolvedRole, resolvedRoleId };
-  }
-
-  /**
    * Guard: prevent removing, deactivating, or demoting the last administrator in a tenant
    */
   private async ensureNotLastAdmin(userId: string, tenantId: string | null | undefined): Promise<void> {
     if (!tenantId) return;
 
-    const targetUser = await prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        assignedRole: {
-          include: {
-            rolePermissions: {
-              include: { permission: true },
-            },
-          },
-        },
-      },
-    });
+    const targetUser = await this.repository.findUserWithRoleAndPermissions(userId);
 
     if (!targetUser || targetUser.status !== UserStatus.ACTIVE || targetUser.deletedAt !== null) {
       return;
@@ -808,31 +652,11 @@ export class UserService {
     const hasAdmin =
       targetUser.role === 'ADMIN' ||
       targetUser.role === 'SUPER_ADMIN' ||
-      targetUser.assignedRole?.rolePermissions.some((rp) => rp.permission.code === 'role:manage');
+      targetUser.assignedRole?.rolePermissions?.some((rp: any) => rp.permission?.code === 'role:manage');
 
     if (!hasAdmin) return;
 
-    const otherAdminCount = await prisma.user.count({
-      where: {
-        tenantId,
-        id: { not: userId },
-        status: UserStatus.ACTIVE,
-        deletedAt: null,
-        OR: [
-          { role: 'ADMIN' },
-          { role: 'SUPER_ADMIN' },
-          {
-            assignedRole: {
-              rolePermissions: {
-                some: {
-                  permission: { code: 'role:manage' },
-                },
-              },
-            },
-          },
-        ],
-      },
-    });
+    const otherAdminCount = await this.repository.countAdminsInTenant(tenantId, userId);
 
     if (otherAdminCount === 0) {
       throw new BadRequestError(
