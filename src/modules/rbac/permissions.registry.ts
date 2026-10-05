@@ -44,8 +44,22 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     code: 'device:write',
     name: 'Manage Devices',
     category: 'device',
-    description: 'Create, edit, calibrate, delete devices, control actuators, and manage widgets',
+    description: 'Create, edit, calibrate devices, configure thresholds/settings/rules, and resync telemetry',
     implies: ['device:read'],
+  },
+  {
+    code: 'device:control',
+    name: 'Send Device Commands',
+    category: 'device',
+    description: 'Send actuator commands, toggle relays, reboot, and dispatch control signals to devices',
+    implies: ['device:read'],
+  },
+  {
+    code: 'device:delete',
+    name: 'Delete Devices',
+    category: 'device',
+    description: 'Soft delete or permanently remove devices from the system',
+    implies: ['device:write'],
   },
   {
     code: 'profile:manage',
@@ -431,9 +445,68 @@ export function expandPermissions(codes: string[]): string[] {
   return Array.from(expanded);
 }
 
+const BASE_OPERATIONAL_READS = [
+  'site:read',
+  'device:read',
+  'energy:read',
+  'dg:read',
+  'aqi:read',
+  'asset:read',
+  'alarm:read',
+  'dashboard:read',
+  'ticket:read',
+  'report:read',
+  'hvac:read',
+  'water:read',
+  'motor:read',
+  'ltpanel:read',
+  'transformer:read',
+  'fire:read',
+  'dpr:read',
+  'service:read',
+  'maintenance:read',
+];
+
+const MANAGER_PERMISSIONS = [
+  ...BASE_OPERATIONAL_READS,
+  'device:write',
+  'device:control',
+  'ticket:write',
+  'ticket:manage',
+  'report:generate',
+  'alarm:ack',
+  'dg:write',
+  'asset:write',
+  'dashboard:write',
+];
+
+const OPERATOR_PERMISSIONS = [
+  ...BASE_OPERATIONAL_READS,
+  'device:control',
+  'ticket:write',
+  'alarm:ack',
+];
+
+const VIEWER_PERMISSIONS = [
+  ...BASE_OPERATIONAL_READS,
+];
+
+const INSTALLER_PERMISSIONS = [
+  'site:read',
+  'asset:read',
+  'asset:write',
+  'device:read',
+  'device:write',
+  'device:control',
+  'ticket:read',
+  'ticket:write',
+  'alarm:read',
+  'dashboard:read',
+];
+
 /**
  * Predefined Roles Baseline Definition (All 15 UserRole enum values)
- * Baseline from AuthService.getUserPermissions + strictly necessary guard parity additions
+ * Deliberately defined with non-breaking reads (minimum site:read) and explicit functional tiers
  */
 export const PREDEFINED_ROLES_CONFIG: Record<
   UserRole,
@@ -452,97 +525,124 @@ export const PREDEFINED_ROLES_CONFIG: Record<
     name: 'ADMIN',
     description: 'Tenant Administrator with full access to tenant resources and custom role management',
     permissions: [
-      // Legacy baseline
       'user:read',
       'user:write',
-      'device:read',
-      'device:write',
-      'report:read',
-      'ticket:read',
-      'ticket:write',
-      // Guard parity additions
       'role:manage',
+      'site:read',
       'site:manage',
       'zone:manage',
       'area:manage',
       'profile:manage',
-      'report:manage',
+      'device:read',
+      'device:write',
+      'device:control',
+      'device:delete',
+      'ticket:read',
+      'ticket:write',
       'ticket:manage',
+      'report:read',
+      'report:generate',
+      'report:manage',
+      'alarm:read',
+      'alarm:write',
+      'alarm:ack',
+      'dashboard:read',
+      'dashboard:write',
+      'dg:read',
+      'dg:write',
       'dg:manage',
+      'energy:read',
+      'energy:write',
       'energy:manage',
+      'aqi:read',
+      'aqi:write',
+      'asset:read',
+      'asset:write',
+      'hvac:read',
+      'hvac:write',
+      'water:read',
+      'water:write',
+      'motor:read',
+      'motor:write',
+      'ltpanel:read',
+      'ltpanel:write',
+      'transformer:read',
+      'transformer:write',
+      'fire:read',
+      'fire:write',
+      'dpr:read',
+      'dpr:write',
+      'service:read',
+      'service:write',
+      'maintenance:read',
+      'maintenance:write',
     ],
   },
   MANAGER: {
     name: 'MANAGER',
     description: 'Operations Manager with cross-site operational access',
-    permissions: [
-      'device:read',
-      'device:write',
-      'report:read',
-      'ticket:read',
-      'ticket:write',
-    ],
+    permissions: MANAGER_PERMISSIONS,
   },
   OPERATOR: {
     name: 'OPERATOR',
     description: 'Building Operator with telemetry reading, ticket reporting, and alarm monitoring',
-    permissions: ['device:read', 'report:read', 'ticket:read'],
+    permissions: OPERATOR_PERMISSIONS,
   },
   VIEWER: {
     name: 'VIEWER',
     description: 'Read-only observer for telemetry and reports',
-    permissions: ['device:read', 'report:read'],
+    permissions: VIEWER_PERMISSIONS,
   },
 
-  // 10 Scoped Roles (Legacy Default Branch Quirk Preserved: exactly 'device:read')
+  // 10 Scoped Roles (Functionally mapped to Manager / Operator / Viewer tiers, restricted spatially in Part B)
   ZONE_MANAGER: {
     name: 'ZONE_MANAGER',
     description: 'Zone-scoped operations manager',
-    permissions: ['device:read'],
+    permissions: MANAGER_PERMISSIONS,
   },
   ZONE_OPERATOR: {
     name: 'ZONE_OPERATOR',
     description: 'Zone-scoped building operator',
-    permissions: ['device:read'],
+    permissions: OPERATOR_PERMISSIONS,
   },
   ZONE_VIEWER: {
     name: 'ZONE_VIEWER',
     description: 'Zone-scoped observer',
-    permissions: ['device:read'],
+    permissions: VIEWER_PERMISSIONS,
   },
   AREA_MANAGER: {
     name: 'AREA_MANAGER',
     description: 'Area-scoped operations manager',
-    permissions: ['device:read'],
+    permissions: MANAGER_PERMISSIONS,
   },
   AREA_OPERATOR: {
     name: 'AREA_OPERATOR',
     description: 'Area-scoped building operator',
-    permissions: ['device:read'],
+    permissions: OPERATOR_PERMISSIONS,
   },
   AREA_VIEWER: {
     name: 'AREA_VIEWER',
     description: 'Area-scoped observer',
-    permissions: ['device:read'],
+    permissions: VIEWER_PERMISSIONS,
   },
   SITE_INCHARGE: {
     name: 'SITE_INCHARGE',
     description: 'Site supervisor in charge',
-    permissions: ['device:read'],
+    permissions: MANAGER_PERMISSIONS,
   },
   SITE_OPERATOR: {
     name: 'SITE_OPERATOR',
     description: 'Site-level equipment operator',
-    permissions: ['device:read'],
+    permissions: OPERATOR_PERMISSIONS,
   },
   SITE_VIEWER: {
     name: 'SITE_VIEWER',
     description: 'Site-level read-only observer',
-    permissions: ['device:read'],
+    permissions: VIEWER_PERMISSIONS,
   },
   INSTALLER: {
     name: 'INSTALLER',
     description: 'Field device installer and technician',
-    permissions: ['device:read'],
+    permissions: INSTALLER_PERMISSIONS,
   },
 };

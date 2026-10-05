@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { TenantController } from './tenant.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
+import { requirePermission, requireSuperAdmin } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();
@@ -26,6 +26,7 @@ router.post(
  */
 router.get(
   '/',
+  requirePermission('site:read'),
   catchAsync(TenantController.getAll)
 );
 
@@ -35,6 +36,7 @@ router.get(
  */
 router.get(
   '/:tenantId',
+  requirePermission('site:read'),
   catchAsync(TenantController.getOne)
 );
 
@@ -84,6 +86,7 @@ router.patch(
  */
 router.get(
   '/:tenantId/dashboard',
+  requirePermission('dashboard:read'),
   catchAsync(TenantController.getDashboard)
 );
 

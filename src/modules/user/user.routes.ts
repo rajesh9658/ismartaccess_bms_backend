@@ -98,17 +98,6 @@ router.delete(
   catchAsync(UserController.delete)
 );
 
-
-/**
- * PATCH /api/v1/users/:userId/permissions
- * Update user's feature permissions
- */
-router.patch(
-  '/:userId/permissions',
-  requirePermission('user:write'),
-  catchAsync(UserController.updatePermissions)
-);
-
 /**
  * POST /api/v1/users/:userId/change-password
  * Admin change user password

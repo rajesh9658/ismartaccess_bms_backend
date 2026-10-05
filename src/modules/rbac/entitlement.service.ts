@@ -66,7 +66,8 @@ export class EntitlementService {
       if (fp && Array.isArray(fp.selectedFeatures) && fp.selectedFeatures.length > 0) {
         hasAnySiteFeature = true;
         for (const feature of fp.selectedFeatures) {
-          const category = SITE_FEATURE_TO_CATEGORY[feature];
+          const key = String(feature).toUpperCase().replace(/[-\s]/g, '_');
+          const category = SITE_FEATURE_TO_CATEGORY[feature] || SITE_FEATURE_TO_CATEGORY[key];
           if (category) {
             entitled.add(category);
           }

@@ -24,6 +24,7 @@ import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
 import { permissionResolver } from '../rbac/permission-resolver';
 import { resolveOrCreateRoleForFeatures } from '../rbac/feature-role-converter';
+import { expandPermissions } from '../rbac/permissions.registry';
 
 const passwordService = new PasswordService();
 const notificationService = new NotificationService();
@@ -74,13 +75,6 @@ export class UserService {
     const executorUser = typeof rawExecutor === 'object' ? rawExecutor : undefined;
     const createdByUserId = typeof rawExecutor === 'string' ? rawExecutor : executorUser?.id;
 
-    // Privilege escalation prevention & role resolution
-    let { resolvedRole, resolvedRoleId } = await this.checkRoleEscalation(
-      executorUser,
-      data.role,
-      (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined)
-    );
-
     // Parallelize initial check (site lookup) and email uniqueness check
     const [site, existing] = await Promise.all([
       siteId ? siteService.findById(siteId) : Promise.resolve(null),
@@ -97,6 +91,14 @@ export class UserService {
     if (executorUser && !isSuperAdminUser(executorUser) && executorUser.tenantId) {
       tenantId = executorUser.tenantId;
     }
+
+    // Privilege escalation prevention & role resolution
+    let { resolvedRole, resolvedRoleId } = await this.checkRoleEscalation(
+      executorUser,
+      data.role,
+      (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined),
+      tenantId
+    );
 
     // Option (b): If features provided and no explicit roleId given, convert to custom role
     if (
@@ -321,6 +323,14 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
     }
 
+    const effectiveTenantId = data.tenantId || targetUser.tenantId || null;
+    if (data.tenantId && executor && !isSuperAdminUser(executor) && data.tenantId !== executor.tenantId) {
+      throw new ForbiddenError(
+        'Access denied: Only Super Administrators can reassign user tenant organization',
+        'CROSS_TENANT_REASSIGNMENT_FORBIDDEN'
+      );
+    }
+
     // Privilege escalation prevention & role resolution
     let resolvedRole = data.role;
     let resolvedRoleId = (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined);
@@ -329,7 +339,8 @@ export class UserService {
       const checked = await this.checkRoleEscalation(
         executor,
         data.role,
-        resolvedRoleId
+        resolvedRoleId,
+        effectiveTenantId
       );
       resolvedRole = checked.resolvedRole;
       resolvedRoleId = checked.resolvedRoleId;
@@ -638,7 +649,8 @@ export class UserService {
   private async checkRoleEscalation(
     executor?: BMSUser,
     targetRole?: UserRole | string,
-    targetRoleId?: string
+    targetRoleId?: string,
+    targetTenantId?: string | null
   ): Promise<{ resolvedRole: UserRole; resolvedRoleId?: string }> {
     let resolvedRole = (targetRole as UserRole) || UserRole.VIEWER;
     let resolvedRoleId = targetRoleId;
@@ -671,7 +683,13 @@ export class UserService {
         );
       }
 
-      // Tenant Scope Check: Cannot assign custom roles belonging to another tenant
+      // Tenant Scope Check: Custom role must match target user's tenant organization
+      if (roleRecord.tenantId && targetTenantId && roleRecord.tenantId !== targetTenantId) {
+        throw new ForbiddenError(
+          'Access denied: Cannot assign a role belonging to another tenant organization',
+          'CROSS_TENANT_ROLE_FORBIDDEN'
+        );
+      }
       if (roleRecord.tenantId && executor?.tenantId && roleRecord.tenantId !== executor.tenantId) {
         throw new ForbiddenError(
           'Access denied: Cannot assign a role belonging to another tenant organization',
@@ -679,10 +697,11 @@ export class UserService {
         );
       }
 
-      // Subset Check: Non-superadmin assigner must possess every permission in the target role
+      // Subset Check: Non-superadmin assigner must possess every permission in the target role (expanded)
       if (executor && !isSuperAdminUser(executor)) {
         const executorPermissions = await permissionResolver.resolve(executor.id);
-        const hasAllPermissions = roleCodes.every(
+        const expandedTargetCodes = expandPermissions(roleCodes);
+        const hasAllPermissions = expandedTargetCodes.every(
           (code: string) => executorPermissions.includes(code) || executorPermissions.includes('*')
         );
         if (!hasAllPermissions) {
@@ -783,6 +802,8 @@ export class UserService {
    * Validate scope exists
    */
   private async validateScope(scopeType: ScopeType, scopeId: string): Promise<void> {
+    // TODO(Part B): scopeType/scopeId on user create/update are not yet validated against caller's tenant hierarchy.
+    // In Part A, we only verify entity existence. In Part B, verify node belongs to caller's tenant.
     switch (scopeType) {
       case ScopeType.TENANT:
         await tenantService.findById(scopeId);

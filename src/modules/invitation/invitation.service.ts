@@ -4,6 +4,7 @@ import { PasswordService } from '../identity/application/password.service';
 import { JwtService } from '../identity/application/jwt.service';
 import { NotificationService } from '../notifications/application/notification.service';
 import { permissionResolver } from '../rbac/permission-resolver';
+import { expandPermissions } from '../rbac/permissions.registry';
 import { env } from '../../config/env';
 import { isSuperAdminUser, BMSUser } from '../../common/utils/api-client';
 import {
@@ -35,7 +36,8 @@ export class InvitationService {
   private async checkRoleEscalation(
     caller: BMSUser,
     targetRole?: UserRole | string,
-    targetRoleId?: string
+    targetRoleId?: string,
+    targetTenantId?: string | null
   ): Promise<void> {
     if (isSuperAdminUser(caller)) {
       return;
@@ -78,6 +80,12 @@ export class InvitationService {
       }
 
       // Tenant isolation: cannot assign role from another organization
+      if (roleRecord.tenantId && targetTenantId && roleRecord.tenantId !== targetTenantId) {
+        throw new ForbiddenError(
+          'Access denied: Cannot assign a role belonging to another tenant organization',
+          'CROSS_TENANT_ROLE_FORBIDDEN'
+        );
+      }
       if (roleRecord.tenantId && caller.tenantId && roleRecord.tenantId !== caller.tenantId) {
         throw new ForbiddenError(
           'Access denied: Cannot assign a role belonging to another tenant organization',
@@ -85,9 +93,10 @@ export class InvitationService {
         );
       }
 
-      // Subset check: assigner must possess every permission in the target role
+      // Subset check: assigner must possess every permission in the target role (expanded)
       const callerPermissions = await permissionResolver.resolve(caller.id);
-      const hasAllPermissions = roleCodes.every(
+      const expandedTargetCodes = expandPermissions(roleCodes);
+      const hasAllPermissions = expandedTargetCodes.every(
         (code: string) => callerPermissions.includes(code) || callerPermissions.includes('*')
       );
       if (!hasAllPermissions) {
@@ -114,7 +123,7 @@ export class InvitationService {
       : caller.tenantId;
 
     // 1. Role escalation guard
-    await this.checkRoleEscalation(caller, input.role, input.roleId);
+    await this.checkRoleEscalation(caller, input.role, input.roleId, effectiveTenantId);
 
     // 2. Check existing user
     const existing = await this.repository.findUserByEmail(input.email);
@@ -139,7 +148,8 @@ export class InvitationService {
     // 3. Generate secure token & hash
     const rawToken = this.passwordService.generateToken(32);
     const tokenHash = this.passwordService.hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + input.expirationDays * 24 * 60 * 60 * 1000);
+    const expirationDays = input.expirationDays || 7;
+    const expiresAt = new Date(Date.now() + expirationDays * 24 * 60 * 60 * 1000);
 
     let user: any;
     let reset: any;

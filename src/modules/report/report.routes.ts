@@ -11,10 +11,10 @@ router.use(authenticate);
 router.use(requireSiteAccess());
 
 // Report CRUD
-router.post('/', requirePermission('report:manage'), catchAsync(ReportController.create));
-router.get('/', catchAsync(ReportController.getAll));
-router.get('/:reportId', catchAsync(ReportController.getOne));
-router.get('/:reportId/download', catchAsync(ReportController.download));
+router.post('/', requirePermission('report:generate'), catchAsync(ReportController.create));
+router.get('/', requirePermission('report:read'), catchAsync(ReportController.getAll));
+router.get('/:reportId', requirePermission('report:read'), catchAsync(ReportController.getOne));
+router.get('/:reportId/download', requirePermission('report:read'), catchAsync(ReportController.download));
 router.delete('/:reportId', requirePermission('report:manage'), catchAsync(ReportController.delete));
 
 export default router;

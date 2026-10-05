@@ -18,7 +18,6 @@ export const registerSchema = z.object({
   email: z.string().email('Invalid email format'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
   phone: z.string().optional().nullable(),
-  tenantId: z.string().optional(),
 });
 
 // Refresh Token Request

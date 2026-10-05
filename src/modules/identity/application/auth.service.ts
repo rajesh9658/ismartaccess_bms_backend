@@ -310,14 +310,14 @@ export class AuthService {
     const passwordHash = await passwordService.hash(input.password);
 
     const user = await userRepository.create({
-      tenantId: input.tenantId || tenantId,
+      tenantId: tenantId ?? undefined,
       name: input.name,
       email: input.email,
       phone: input.phone ?? undefined,
       passwordHash,
       role: 'VIEWER',
       scopeType: ScopeType.TENANT,
-      scopeId: input.tenantId || tenantId,
+      scopeId: tenantId ?? undefined,
       status: UserStatus.ACTIVE,
     });
 

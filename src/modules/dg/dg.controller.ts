@@ -4,6 +4,7 @@ import { startDgSessionSchema, stopDgSessionSchema, dgAnalyticsQuerySchema } fro
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
+import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
 const dgService = new DgService();
 
@@ -85,13 +86,13 @@ export class DgController {
    * GET /api/v1/dg/analytics
    * Cross-site DG analytics (super admin only)
    */
-  static getCrossSiteAnalytics = catchAsync(async (req: Request, res: Response) => {
+  static getCrossSiteAnalytics = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { from, to, deviceId } = dgAnalyticsQuerySchema.parse(req.query);
     
     const fromDate = from ? new Date(from) : undefined;
     const toDate = to ? new Date(to) : undefined;
     
-    const analytics = await dgService.getCrossSiteAnalytics(fromDate, toDate, deviceId);
+    const analytics = await dgService.getCrossSiteAnalytics(fromDate, toDate, deviceId, req.user);
     sendSuccess(res, analytics);
   });
 }

@@ -6,7 +6,8 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
-import { BadRequestError } from '../../common/errors/HttpErrors';
+import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
+import { isSuperAdminUser } from '../../common/utils/api-client';
 
 const zoneService = new ZoneService();
 
@@ -16,6 +17,9 @@ export class ZoneController {
    * Create a new zone
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user && !isSuperAdminUser(req.user) && req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
+      throw new ForbiddenError('Access denied: You cannot create zones for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+    }
     const tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
     if (!tenantId) {
       throw new BadRequestError('tenantId is required to create a zone', 'TENANT_ID_REQUIRED');
@@ -30,6 +34,9 @@ export class ZoneController {
    * Get zones
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user && !isSuperAdminUser(req.user) && req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
+      throw new ForbiddenError('Access denied: You cannot view zones for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+    }
     const tenantId = (req.params.tenantId || req.query.tenantId) as string | undefined;
     const { page, pageSize } = parsePagination(req.query);
     const { status, search } = req.query;

@@ -6,6 +6,7 @@ import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { ActionSource } from '../../generated/prisma/client';
 import { prisma } from '../../config/prisma';
 import logger from '../../common/utils/logger';
+import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 
 const deviceService = new DeviceService();
 const siteService = new SiteService();
@@ -236,8 +237,14 @@ export class DgService {
     };
   }
 
-  async getCrossSiteAnalytics(from?: Date, to?: Date, deviceId?: number) {
-    const sessions = await this.repository.getCrossSiteAnalytics(from, to, deviceId);
+  async getCrossSiteAnalytics(from?: Date, to?: Date, deviceId?: number, user?: BMSUser) {
+    let sessions = await this.repository.getCrossSiteAnalytics(from, to, deviceId);
+    
+    if (user && !isSuperAdminUser(user)) {
+      const accessibleSites = await siteService.getAccessibleSites(user);
+      const allowedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
+      sessions = sessions.filter((s: any) => allowedSiteIds.has(s.siteId));
+    }
     
     // Group by site
     const bySite = new Map<number, {

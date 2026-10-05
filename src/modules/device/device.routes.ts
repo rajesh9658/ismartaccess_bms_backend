@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { DeviceController } from './device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
-import { requirePermission, requireSiteAccess } from '../../common/middleware/requirePermission';
+import { requirePermission, requireSiteAccess, requireSuperAdmin } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
@@ -9,6 +9,7 @@ const router = Router({ mergeParams: true });
 // All device routes require authentication and site access verification
 router.use(authenticate);
 router.use(requireSiteAccess());
+router.use(requirePermission('device:read'));
 
 // ==================== Template-based Routes ====================
 // These must come before parameterized routes like /:deviceId
@@ -112,7 +113,7 @@ router.put(
  */
 router.delete(
     '/:deviceId',
-    requirePermission('device:write'),
+    requirePermission('device:delete'),
     catchAsync(DeviceController.delete)
 );
 
@@ -259,6 +260,7 @@ export default router;
 // ============================================================
 export const crossSiteDeviceRouter = Router();
 crossSiteDeviceRouter.use(authenticate);
+crossSiteDeviceRouter.use(requirePermission('device:read'));
 crossSiteDeviceRouter.get('/', catchAsync(DeviceController.getAllCrossSite));
 
 /**
@@ -293,6 +295,6 @@ export const globalResyncRouter = Router();
 globalResyncRouter.post(
     '/resync-event-stats',
     authenticate,
-    requirePermission('device:write'),
+    requireSuperAdmin(),
     catchAsync(DeviceController.resyncEventStats)
 );

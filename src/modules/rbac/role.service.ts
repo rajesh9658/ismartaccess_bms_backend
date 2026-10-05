@@ -22,7 +22,7 @@ export class RoleService {
    */
   async getPermissions(caller: BMSUser, tenantIdQuery?: string) {
     const effectiveTenantId = isSuperAdminUser(caller)
-      ? tenantIdQuery || caller.tenantId || null
+      ? tenantIdQuery || null
       : caller.tenantId || null;
 
     const entitledCategories = await entitlementService.getEntitledCategories(effectiveTenantId);

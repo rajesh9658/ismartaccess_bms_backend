@@ -6,8 +6,9 @@ import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 
-import { BadRequestError } from '../../common/errors/HttpErrors';
+import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { ZoneService } from '../zone/zone.service';
+import { isSuperAdminUser } from '../../common/utils/api-client';
 
 const tenantAreaService = new TenantAreaService();
 const zoneService = new ZoneService();
@@ -18,6 +19,9 @@ export class TenantAreaController {
    * Create a new area
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user && !isSuperAdminUser(req.user) && req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
+      throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+    }
     const zoneId = (req.params.zoneId || req.body.zoneId) as string;
     let tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
 
@@ -40,6 +44,9 @@ export class TenantAreaController {
    * Get areas
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user && !isSuperAdminUser(req.user) && req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
+      throw new ForbiddenError('Access denied: You cannot view areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+    }
     const zoneId = (req.params.zoneId || req.query.zoneId) as string | undefined;
     const tenantId = (req.params.tenantId || req.query.tenantId) as string | undefined;
     const { page, pageSize } = parsePagination(req.query);
@@ -61,6 +68,9 @@ export class TenantAreaController {
    */
   static getAllByTenant = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = req.params.tenantId as string;
+    if (req.user && !isSuperAdminUser(req.user) && req.user.tenantId !== tenantId) {
+      throw new ForbiddenError('Access denied: You cannot view areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+    }
     const { page, pageSize } = parsePagination(req.query);
     const { status, search } = req.query;
     
