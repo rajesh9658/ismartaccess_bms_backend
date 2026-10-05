@@ -43,15 +43,6 @@ router.get(
 );
 
 /**
- * GET /api/v1/sites/:siteId/raw-telemetry/:id
- * Get raw telemetry by ID
- */
-router.get(
-  '/raw-telemetry/:id',
-  catchAsync(RawTelemetryController.getRawTelemetryById)
-);
-
-/**
  * GET /api/v1/sites/:siteId/raw-telemetry/modules
  * Get all modules with their IDs
  * Query params: deviceId (optional)
@@ -68,6 +59,15 @@ router.get(
 router.get(
   '/raw-telemetry/status',
   catchAsync(RawTelemetryController.getStatus)
+);
+
+/**
+ * GET /api/v1/sites/:siteId/raw-telemetry/:id
+ * Get raw telemetry by ID
+ */
+router.get(
+  '/raw-telemetry/:id',
+  catchAsync(RawTelemetryController.getRawTelemetryById)
 );
 
 export default router;
