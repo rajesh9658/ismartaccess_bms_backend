@@ -279,4 +279,66 @@ export class TenantAreaRepository {
 
     return { data, total };
   }
+
+  /**
+   * Find tenant area by name within zone
+   */
+  async findByName(zoneId: string, name: string) {
+    return prisma.tenantArea.findFirst({
+      where: {
+        zoneId,
+        name,
+        deletedAt: null,
+      },
+    });
+  }
+
+  /**
+   * Find child sites for area
+   */
+  async findChildSites(areaId: string) {
+    return prisma.site.findMany({
+      where: { areaId, deletedAt: null },
+    });
+  }
+
+  /**
+   * Soft delete area and cascade to child sites atomically
+   */
+  async softDeleteWithSites(areaId: string) {
+    return prisma.$transaction(async (tx) => {
+      const area = await tx.tenantArea.update({
+        where: { id: areaId },
+        data: { deletedAt: new Date(), status: 'INACTIVE' },
+      });
+
+      await tx.site.updateMany({
+        where: { areaId, deletedAt: null },
+        data: { deletedAt: new Date(), isActive: false },
+      });
+
+      return area;
+    });
+  }
+
+  /**
+   * Reactivate area and cascade to child sites atomically
+   */
+  async reactivateWithSites(areaId: string) {
+    return prisma.$transaction(async (tx) => {
+      const area = await tx.tenantArea.update({
+        where: { id: areaId },
+        data: { deletedAt: null, status: 'ACTIVE' },
+      });
+
+      await tx.site.updateMany({
+        where: { areaId },
+        data: { deletedAt: null, isActive: true },
+      });
+
+      return area;
+    });
+  }
 }
+
+export const tenantAreaRepository = new TenantAreaRepository();

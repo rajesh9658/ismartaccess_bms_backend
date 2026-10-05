@@ -222,4 +222,133 @@ export class UserRepository {
       },
     });
   }
+
+  /**
+   * Find user with assigned role and permission mappings
+   */
+  async findUserWithRoleAndPermissions(userId: string, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+    return client.user.findUnique({
+      where: { id: userId },
+      include: {
+        assignedRole: {
+          include: {
+            rolePermissions: {
+              include: { permission: true },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find user profile for /me endpoint
+   */
+  async findProfile(userId: string, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+    return client.user.findUnique({
+      where: { id: userId },
+      select: { role: true, roleId: true, features: true, tenantId: true },
+    });
+  }
+
+  /**
+   * Count users assigned to role (non-deleted)
+   */
+  async countByRoleId(roleId: string, tx?: Prisma.TransactionClient): Promise<number> {
+    const client = tx || prisma;
+    return client.user.count({
+      where: { roleId, deletedAt: null },
+    });
+  }
+
+  /**
+   * Count active users assigned to role
+   */
+  async countActiveByRoleId(roleId: string, tx?: Prisma.TransactionClient): Promise<number> {
+    const client = tx || prisma;
+    return client.user.count({
+      where: { roleId, status: UserStatus.ACTIVE, deletedAt: null },
+    });
+  }
+
+  /**
+   * Count other active administrators in tenant excluding specified roleId
+   */
+  async countOtherAdminsInTenant(tenantId: string, excludeRoleId: string, tx?: Prisma.TransactionClient): Promise<number> {
+    const client = tx || prisma;
+    return client.user.count({
+      where: {
+        tenantId,
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
+        roleId: { not: excludeRoleId },
+        OR: [
+          { role: UserRole.ADMIN },
+          { role: UserRole.SUPER_ADMIN },
+          {
+            assignedRole: {
+              rolePermissions: {
+                some: {
+                  permission: { code: 'role:manage' },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  /**
+   * Count active administrators in tenant
+   */
+  async countAdminsInTenant(tenantId: string, excludeUserId?: string, tx?: Prisma.TransactionClient): Promise<number> {
+    const client = tx || prisma;
+    return client.user.count({
+      where: {
+        tenantId,
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
+        ...(excludeUserId ? { id: { not: excludeUserId } } : {}),
+        OR: [
+          { role: UserRole.ADMIN },
+          { role: UserRole.SUPER_ADMIN },
+          {
+            assignedRole: {
+              rolePermissions: {
+                some: {
+                  permission: { code: 'role:manage' },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+  }
+
+  /**
+   * Create password reset token for user
+   */
+  async createPasswordReset(
+    userId: string,
+    token: string,
+    resetCode: string,
+    expiresAt: Date,
+    tx?: Prisma.TransactionClient
+  ) {
+    const client = tx || prisma;
+    return client.passwordReset.create({
+      data: {
+        userId,
+        token,
+        resetCode,
+        expiresAt,
+      },
+    });
+  }
 }
+
+export const userRepository = new UserRepository();

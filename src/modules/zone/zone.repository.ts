@@ -288,4 +288,67 @@ export class ZoneRepository {
 
     return { tenantAreas, sites, devices };
   }
+
+  /**
+   * Find zone by name within tenant
+   */
+  async findByName(tenantId: string, name: string) {
+    return prisma.zone.findFirst({
+      where: {
+        tenantId,
+        name,
+        deletedAt: null,
+      },
+    });
+  }
+
+  /**
+   * Find child areas of zone
+   */
+  async findChildAreas(zoneId: string) {
+    return prisma.tenantArea.findMany({
+      where: { zoneId, deletedAt: null },
+    });
+  }
+
+  /**
+   * Soft delete zone and cascade to child areas atomically
+   */
+  async softDeleteWithAreas(zoneId: string) {
+    return prisma.$transaction(async (tx) => {
+      const zone = await tx.zone.update({
+        where: { id: zoneId },
+        data: { deletedAt: new Date(), status: 'INACTIVE' },
+      });
+
+      await tx.tenantArea.updateMany({
+        where: { zoneId, deletedAt: null },
+        data: { deletedAt: new Date(), status: 'INACTIVE' },
+      });
+
+      return zone;
+    });
+  }
+
+  /**
+   * Reactivate zone and cascade to child areas atomically
+   */
+  async reactivateWithAreas(zoneId: string) {
+    return prisma.$transaction(async (tx) => {
+      const zone = await tx.zone.update({
+        where: { id: zoneId },
+        data: { deletedAt: null, status: 'ACTIVE' },
+      });
+
+      await tx.tenantArea.updateMany({
+        where: { zoneId },
+        data: { deletedAt: null, status: 'ACTIVE' },
+      });
+
+      return zone;
+    });
+  }
 }
+
+export const zoneRepository = new ZoneRepository();
+

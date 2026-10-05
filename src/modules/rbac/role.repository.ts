@@ -1,0 +1,266 @@
+import { prisma } from '../../config/prisma';
+import type { Prisma, Role } from '../../generated/prisma/client';
+import { ConflictError } from '../../common/errors/HttpErrors';
+
+export class RoleRepository {
+  /**
+   * Find roles with permissions and user count
+   */
+  async findRoles(where: Prisma.RoleWhereInput) {
+    return prisma.role.findMany({
+      where,
+      include: {
+        rolePermissions: {
+          include: { permission: true },
+        },
+        _count: {
+          select: {
+            users: {
+              where: { deletedAt: null },
+            },
+          },
+        },
+      },
+      orderBy: [{ isPredefined: 'desc' }, { name: 'asc' }],
+    });
+  }
+
+  /**
+   * Find role by ID with permissions and user count
+   */
+  async findById(roleId: string, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+    return client.role.findFirst({
+      where: { id: roleId, isDeleted: false },
+      include: {
+        rolePermissions: {
+          include: { permission: true },
+        },
+        _count: {
+          select: {
+            users: {
+              where: { deletedAt: null },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find role by name and tenant
+   */
+  async findByNameAndTenant(name: string, tenantId: string | null, excludeId?: string, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+    return client.role.findFirst({
+      where: {
+        name: { equals: name, mode: 'insensitive' },
+        tenantId,
+        isDeleted: false,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+      },
+      include: {
+        rolePermissions: {
+          include: { permission: true },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find predefined role by exact name
+   */
+  async findPredefinedByName(name: string, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+    return client.role.findFirst({
+      where: { name, tenantId: null, isDeleted: false },
+      include: {
+        rolePermissions: {
+          include: { permission: true },
+        },
+      },
+    });
+  }
+
+  /**
+   * Atomic create role with permission mappings
+   */
+  async createWithPermissions(
+    data: {
+      name: string;
+      description?: string | null;
+      tenantId: string | null;
+      isPredefined: boolean;
+      createdById?: string | null;
+    },
+    permissionIds: string[],
+    tx?: Prisma.TransactionClient
+  ): Promise<Role> {
+    const run = async (client: Prisma.TransactionClient) => {
+      const role = await client.role.create({
+        data: {
+          name: data.name,
+          description: data.description,
+          tenantId: data.tenantId,
+          isPredefined: data.isPredefined,
+          createdById: data.createdById,
+        },
+      });
+
+      if (permissionIds.length > 0) {
+        await client.rolePermission.createMany({
+          data: permissionIds.map((pId) => ({
+            roleId: role.id,
+            permissionId: pId,
+          })),
+        });
+      }
+
+      return role;
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  /**
+   * Atomic update role with optional permission mappings
+   */
+  async updateWithPermissions(
+    roleId: string,
+    data: { name?: string; description?: string | null },
+    permissionIds?: string[],
+    tx?: Prisma.TransactionClient
+  ): Promise<Role> {
+    const run = async (client: Prisma.TransactionClient) => {
+      const role = await client.role.update({
+        where: { id: roleId },
+        data: {
+          ...(data.name && { name: data.name }),
+          ...(data.description !== undefined && { description: data.description }),
+        },
+      });
+
+      if (permissionIds !== undefined) {
+        await client.rolePermission.deleteMany({ where: { roleId } });
+        if (permissionIds.length > 0) {
+          await client.rolePermission.createMany({
+            data: permissionIds.map((pId) => ({
+              roleId,
+              permissionId: pId,
+            })),
+          });
+        }
+      }
+
+      return role;
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  /**
+   * Replace role permissions atomically
+   */
+  async replaceRolePermissions(roleId: string, permissionIds: string[], tx?: Prisma.TransactionClient): Promise<void> {
+    const run = async (client: Prisma.TransactionClient) => {
+      await client.rolePermission.deleteMany({ where: { roleId } });
+      if (permissionIds.length > 0) {
+        await client.rolePermission.createMany({
+          data: permissionIds.map((pId) => ({
+            roleId,
+            permissionId: pId,
+          })),
+        });
+      }
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  /**
+   * Atomic role delete with in-use count check in one transaction
+   */
+  async deleteRoleAtomic(roleId: string, tx?: Prisma.TransactionClient): Promise<void> {
+    const run = async (client: Prisma.TransactionClient) => {
+      const usersCount = await client.user.count({
+        where: { roleId, deletedAt: null },
+      });
+
+      if (usersCount > 0) {
+        throw new ConflictError(
+          `Cannot delete role currently assigned to ${usersCount} user(s). Reassign them first.`,
+          'ROLE_IN_USE'
+        );
+      }
+
+      await client.role.update({
+        where: { id: roleId },
+        data: {
+          isDeleted: true,
+          deletedAt: new Date(),
+        },
+      });
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  /**
+   * Upsert predefined role (used by rbac.seed)
+   */
+  async upsertPredefinedRole(name: string, description?: string, tx?: Prisma.TransactionClient): Promise<Role> {
+    const client = tx || prisma;
+    let role = await client.role.findFirst({
+      where: {
+        tenantId: null,
+        name,
+        isDeleted: false,
+      },
+    });
+
+    if (!role) {
+      role = await client.role.create({
+        data: {
+          tenantId: null,
+          name,
+          description,
+          isPredefined: true,
+          isDeleted: false,
+        },
+      });
+    } else {
+      role = await client.role.update({
+        where: { id: role.id },
+        data: {
+          description,
+          isPredefined: true,
+          isDeleted: false,
+        },
+      });
+    }
+
+    return role;
+  }
+
+  /**
+   * Upsert role permission mapping (used by rbac.seed)
+   */
+  async upsertRolePermission(roleId: string, permissionId: string, tx?: Prisma.TransactionClient): Promise<void> {
+    const client = tx || prisma;
+    await client.rolePermission.upsert({
+      where: {
+        roleId_permissionId: {
+          roleId,
+          permissionId,
+        },
+      },
+      create: {
+        roleId,
+        permissionId,
+      },
+      update: {},
+    });
+  }
+}
+
+export const roleRepository = new RoleRepository();

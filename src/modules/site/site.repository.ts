@@ -710,4 +710,16 @@ export class SiteRepository {
       },
     });
   }
+
+  /**
+   * Find feature permissions and tenant for site (used by entitlement service)
+   */
+  async findFeaturePermissionsAndTenant(siteId: number) {
+    return prisma.site.findUnique({
+      where: { id: siteId },
+      select: { feature_permissions: true, tenantId: true },
+    });
+  }
 }
+
+export const siteRepository = new SiteRepository();

@@ -274,4 +274,15 @@ export class TenantRepository {
       },
     });
   }
+
+  /**
+   * Find tenant by email
+   */
+  async findByEmail(email: string) {
+    return prisma.tenant.findFirst({
+      where: { email, deletedAt: null },
+    });
+  }
 }
+
+export const tenantRepository = new TenantRepository();
