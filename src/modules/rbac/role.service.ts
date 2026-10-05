@@ -141,9 +141,15 @@ export class RoleService {
       targetTenantId = caller.tenantId;
     }
 
-    // Validate permission codes against catalog
+    // Validate permission codes against catalog & reject wildcard '*'
+    if (data.permissionCodes.includes('*')) {
+      throw new BadRequestError(
+        "Wildcard '*' permission cannot be assigned to custom roles",
+        'INVALID_PERMISSION_CODE'
+      );
+    }
     for (const code of data.permissionCodes) {
-      if (!isValidPermissionCode(code) && code !== '*') {
+      if (!isValidPermissionCode(code)) {
         throw new BadRequestError(
           `Invalid permission code '${code}'`,
           'INVALID_PERMISSION_CODE'
@@ -167,7 +173,10 @@ export class RoleService {
 
     // Subset check: non-superadmin caller must possess every permission they are granting
     if (!isSuper) {
-      const callerPerms = await permissionResolver.resolve(caller.id);
+      const callerPerms =
+        caller.permissions && caller.permissions.length > 0
+          ? caller.permissions
+          : await permissionResolver.resolve(caller.id);
       const simulatedCaller: BMSUser = {
         ...caller,
         permissions: callerPerms,
@@ -295,8 +304,14 @@ export class RoleService {
 
     // Permission validations and escalation checks if permissionCodes provided
     if (data.permissionCodes) {
+      if (data.permissionCodes.includes('*')) {
+        throw new BadRequestError(
+          "Wildcard '*' permission cannot be assigned to custom roles",
+          'INVALID_PERMISSION_CODE'
+        );
+      }
       for (const code of data.permissionCodes) {
-        if (!isValidPermissionCode(code) && code !== '*') {
+        if (!isValidPermissionCode(code)) {
           throw new BadRequestError(
             `Invalid permission code '${code}'`,
             'INVALID_PERMISSION_CODE'
@@ -317,7 +332,10 @@ export class RoleService {
 
       // Subset check: caller cannot grant what they do not possess
       if (!isSuper) {
-        const callerPerms = await permissionResolver.resolve(caller.id);
+        const callerPerms =
+          caller.permissions && caller.permissions.length > 0
+            ? caller.permissions
+            : await permissionResolver.resolve(caller.id);
         const simulatedCaller: BMSUser = { ...caller, permissions: callerPerms };
 
         for (const code of data.permissionCodes) {

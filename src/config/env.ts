@@ -1,7 +1,19 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
 
+// Load base .env first
 dotenv.config();
+
+// Automatically load dedicated test environment overrides when running tests
+const isTestEnv =
+  process.env.NODE_ENV === 'test' ||
+  process.argv.some((arg) => arg.includes('test') || arg.includes('__tests__'));
+
+if (isTestEnv && fs.existsSync(path.resolve(process.cwd(), '.env.test'))) {
+  dotenv.config({ path: path.resolve(process.cwd(), '.env.test'), override: true });
+}
 
 /**
  * Environment variables schema with validation
@@ -28,6 +40,7 @@ const envSchema = z.object({
   // Redis
   REDIS_HOST: z.string().default('localhost'),
   REDIS_PORT: z.string().default('6379').transform(Number),
+  REDIS_DB: z.string().optional().default('0').transform(Number),
 
   // RabbitMQ
   RABBITMQ_URL: z.string().min(1, 'RABBITMQ_URL is required'),

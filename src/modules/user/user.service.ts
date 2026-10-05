@@ -88,8 +88,21 @@ export class UserService {
     }
 
     let tenantId = data.tenantId || site?.tenantId || undefined;
-    if (executorUser && !isSuperAdminUser(executorUser) && executorUser.tenantId) {
-      tenantId = executorUser.tenantId;
+    if (executorUser && !isSuperAdminUser(executorUser)) {
+      if (executorUser.tenantId) {
+        tenantId = executorUser.tenantId;
+      } else if (executorUser.companyId && tenantId) {
+        const targetTenant = await prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { id: true, companyId: true },
+        });
+        if (!targetTenant || targetTenant.companyId !== executorUser.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Target tenant does not belong to your company organization',
+            'CROSS_COMPANY_TENANT_FORBIDDEN'
+          );
+        }
+      }
     }
 
     // Privilege escalation prevention & role resolution
@@ -318,9 +331,42 @@ export class UserService {
       throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
     }
 
+    // Self-edit escalation prevention: non-SuperAdmin cannot alter their own role, roleId, features, or status
+    if (executor && String(executor.id) === String(userId) && !isSuperAdminUser(executor)) {
+      if (data.role || data.roleId || (data as any).bmsRoleId || data.features) {
+        throw new ForbiddenError(
+          'Access denied: You cannot modify your own role or permissions',
+          'SELF_ESCALATION_FORBIDDEN'
+        );
+      }
+      if (data.status && data.status !== targetUser.status) {
+        throw new ForbiddenError(
+          'Access denied: You cannot modify your own account status',
+          'SELF_ESCALATION_FORBIDDEN'
+        );
+      }
+    }
+
     // Check access permissions
     if (executor) {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'update');
+    }
+
+    // Company-level executor boundary check
+    if (executor && !isSuperAdminUser(executor) && executor.companyId && !executor.tenantId) {
+      const checkTenantId = data.tenantId || targetUser.tenantId;
+      if (checkTenantId) {
+        const targetTenant = await prisma.tenant.findUnique({
+          where: { id: checkTenantId },
+          select: { id: true, companyId: true },
+        });
+        if (!targetTenant || targetTenant.companyId !== executor.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Target tenant does not belong to your company organization',
+            'CROSS_COMPANY_TENANT_FORBIDDEN'
+          );
+        }
+      }
     }
 
     const effectiveTenantId = data.tenantId || targetUser.tenantId || null;
@@ -379,6 +425,8 @@ export class UserService {
       if (newRole && !hasAdminPerm && newRole.name !== 'ADMIN' && newRole.name !== 'SUPER_ADMIN') {
         await this.ensureNotLastAdmin(userId, targetUser.tenantId);
       }
+    } else if (data.role && data.role !== targetUser.role && data.role !== UserRole.ADMIN && data.role !== UserRole.SUPER_ADMIN) {
+      await this.ensureNotLastAdmin(userId, targetUser.tenantId);
     }
 
     // Validate email uniqueness if email is changed
@@ -652,6 +700,20 @@ export class UserService {
           'Access denied: Cannot assign a role belonging to another tenant organization',
           'CROSS_TENANT_ROLE_FORBIDDEN'
         );
+      }
+
+      // Company-level executor boundary check
+      if (executor && !isSuperAdminUser(executor) && executor.companyId && !executor.tenantId && targetTenantId) {
+        const targetTenant = await prisma.tenant.findUnique({
+          where: { id: targetTenantId },
+          select: { id: true, companyId: true },
+        });
+        if (!targetTenant || targetTenant.companyId !== executor.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Target tenant does not belong to your company organization',
+            'CROSS_COMPANY_TENANT_FORBIDDEN'
+          );
+        }
       }
 
       // Subset Check: Non-superadmin assigner must possess every permission in the target role (expanded)

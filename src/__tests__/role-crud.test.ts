@@ -1,8 +1,11 @@
 import assert from 'assert';
 import { roleService } from '../modules/rbac/role.service';
+import { userService } from '../modules/user/user.service';
 import { entitlementService } from '../modules/rbac/entitlement.service';
 import { PERMISSION_DEFINITIONS } from '../modules/rbac/permissions.registry';
 import { BMSUser } from '../common/utils/api-client';
+import { prisma } from '../config/prisma';
+import { UserRole, UserStatus } from '../generated/prisma';
 
 async function runRoleCrudSelfChecks() {
   console.log('🧪 Starting Role CRUD & Entitlement Self-Checks...\n');
@@ -86,10 +89,10 @@ async function runRoleCrudSelfChecks() {
       name: 'Sneaky Wildcard',
       permissionCodes: ['*'],
     }, regularAdminCaller);
-    assert.fail('Non-superadmin should not be allowed to create role with wildcard');
+    assert.fail('Custom role with wildcard * should be rejected');
   } catch (err: any) {
-    assert.strictEqual(err.code, 'ROLE_ESCALATION_FORBIDDEN');
-    console.log('✅ Passed: Non-SuperAdmin blocked from granting wildcard * (ROLE_ESCALATION_FORBIDDEN)');
+    assert.strictEqual(err.code, 'INVALID_PERMISSION_CODE');
+    console.log('✅ Passed: Custom role creation with wildcard * strictly rejected (INVALID_PERMISSION_CODE)');
   }
 
   // --- Test 4: Clone role validation ---
@@ -101,7 +104,188 @@ async function runRoleCrudSelfChecks() {
     console.log('✅ Passed: Clone role requires explicit non-empty name');
   }
 
-  console.log('\n🎉 All Role CRUD & Entitlement self-checks passed successfully!');
+  // --- Database Integration Tests 5 through 8 ---
+  const TEST_TENANT_1 = `t-role-crud-1-${Date.now()}`;
+  const TEST_TENANT_2 = `t-role-crud-2-${Date.now()}`;
+
+  try {
+    // Setup test tenants
+    await prisma.tenant.createMany({
+      data: [
+        { id: TEST_TENANT_1, name: 'Tenant 1', email: `t1_${Date.now()}@test.com` },
+        { id: TEST_TENANT_2, name: 'Tenant 2', email: `t2_${Date.now()}@test.com` },
+      ],
+    });
+
+    const tenant1Caller: BMSUser = {
+      ...regularAdminCaller,
+      id: `admin-t1-${Date.now()}`,
+      tenantId: TEST_TENANT_1,
+      permissions: ['user:read', 'user:write', 'site:read', 'device:read'],
+    };
+
+    const tenant2Caller: BMSUser = {
+      ...regularAdminCaller,
+      id: `admin-t2-${Date.now()}`,
+      tenantId: TEST_TENANT_2,
+      permissions: ['user:read', 'user:write', 'site:read', 'device:read'],
+    };
+
+    // --- Test 5: Cross-tenant role read/edit returns 404 ---
+    console.log('\n--- Test 5: Cross-tenant role read/edit returns 404 ---');
+    const roleInT1 = await roleService.createRole(
+      {
+        name: 'T1 Custom Operator',
+        permissionCodes: ['device:read', 'site:read'],
+        tenantId: TEST_TENANT_1,
+      },
+      tenant1Caller
+    );
+
+    // Read cross-tenant role -> 404 ROLE_NOT_FOUND
+    try {
+      await roleService.getRoleById(roleInT1.id, tenant2Caller);
+      assert.fail('Cross-tenant role read should throw 404');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'ROLE_NOT_FOUND');
+      console.log('✅ Passed: Cross-tenant role read returns 404 (ROLE_NOT_FOUND)');
+    }
+
+    // Update cross-tenant role -> 404 ROLE_NOT_FOUND
+    try {
+      await roleService.updateRole(roleInT1.id, { name: 'Hacked Name' }, tenant2Caller);
+      assert.fail('Cross-tenant role edit should throw 404');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'ROLE_NOT_FOUND');
+      console.log('✅ Passed: Cross-tenant role edit returns 404 (ROLE_NOT_FOUND)');
+    }
+
+    // Delete cross-tenant role -> 404 ROLE_NOT_FOUND
+    try {
+      await roleService.deleteRole(roleInT1.id, tenant2Caller);
+      assert.fail('Cross-tenant role delete should throw 404');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'ROLE_NOT_FOUND');
+      console.log('✅ Passed: Cross-tenant role delete returns 404 (ROLE_NOT_FOUND)');
+    }
+
+    // --- Test 6: Delete role with users returns 409 ---
+    console.log('\n--- Test 6: Delete role with users returns 409 ---');
+    const assignedUser = await prisma.user.create({
+      data: {
+        id: `u-assigned-${Date.now()}`,
+        name: 'Assigned User',
+        email: `assigned_${Date.now()}@test.com`,
+        role: UserRole.VIEWER,
+        roleId: roleInT1.id,
+        tenantId: TEST_TENANT_1,
+        status: UserStatus.ACTIVE,
+      },
+    });
+
+    try {
+      await roleService.deleteRole(roleInT1.id, tenant1Caller);
+      assert.fail('Deleting role in use should throw 409 Conflict');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'ROLE_IN_USE');
+      console.log('✅ Passed: Delete role with active users returns 409 (ROLE_IN_USE)');
+    }
+
+    // After unassigning/deleting user, deletion succeeds
+    await prisma.user.delete({ where: { id: assignedUser.id } });
+    const deleteRes = await roleService.deleteRole(roleInT1.id, tenant1Caller);
+    assert.strictEqual(deleteRes.message, 'Role deleted successfully');
+    console.log('✅ Passed: Delete role succeeds after users are removed');
+
+    // --- Test 7: Last-admin guard on role edit ---
+    console.log('\n--- Test 7: Last-admin guard on role edit ---');
+    // Create custom admin role with role:manage
+    const customAdminRole = await roleService.createRole(
+      {
+        name: 'Custom Admin Role',
+        permissionCodes: ['role:manage', 'user:write', 'user:read'],
+        tenantId: TEST_TENANT_1,
+      },
+      superAdminCaller
+    );
+
+    // Create solo admin user assigned to this custom role
+    const soloCustomAdmin = await prisma.user.create({
+      data: {
+        id: `solo-custom-admin-${Date.now()}`,
+        name: 'Solo Custom Admin',
+        email: `solocustom_${Date.now()}@test.com`,
+        role: UserRole.ADMIN,
+        roleId: customAdminRole.id,
+        tenantId: TEST_TENANT_1,
+        status: UserStatus.ACTIVE,
+      },
+    });
+
+    try {
+      // Attempt to strip role:manage from customAdminRole
+      await roleService.updateRole(
+        customAdminRole.id,
+        { permissionCodes: ['user:read'] },
+        superAdminCaller
+      );
+      assert.fail('Stripping role:manage from last admin role should fail');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'LAST_ADMIN_CANNOT_BE_REMOVED');
+      console.log('✅ Passed: Stripping role:manage from role in use by last admin rejected (LAST_ADMIN_CANNOT_BE_REMOVED)');
+    }
+
+    // Clean up solo admin user
+    await prisma.user.delete({ where: { id: soloCustomAdmin.id } });
+
+    // --- Test 8: Role/roleId sync in UserService ---
+    console.log('\n--- Test 8: Role/roleId sync in UserService ---');
+    const syncUser = await userService.createUser(
+      undefined,
+      {
+        name: 'Sync Test User',
+        email: `synctest_${Date.now()}@test.com`,
+        role: UserRole.OPERATOR,
+        tenantId: TEST_TENANT_1,
+      } as any,
+      superAdminCaller
+    );
+
+    // Verify roleId was resolved and populated with the OPERATOR predefined role ID
+    assert.strictEqual(syncUser.role, UserRole.OPERATOR);
+    assert(syncUser.roleId !== null && syncUser.roleId !== undefined, 'roleId must be populated for predefined role');
+    const roleRecord = await prisma.role.findUnique({ where: { id: syncUser.roleId! } });
+    assert.strictEqual(roleRecord?.name, 'OPERATOR', 'roleId points to predefined OPERATOR role');
+
+    // Update with custom roleId -> syncs role and roleId
+    const updatedSyncUser = await userService.updateUser(
+      syncUser.id,
+      { roleId: customAdminRole.id },
+      'dummy-token',
+      superAdminCaller
+    );
+    assert.strictEqual(updatedSyncUser.roleId, customAdminRole.id);
+    console.log('✅ Passed: UserService synchronizes role and roleId bi-directionally');
+
+    // Clean up sync user
+    await prisma.user.delete({ where: { id: syncUser.id } });
+  } finally {
+    // Teardown test fixtures
+    await prisma.user.deleteMany({
+      where: { tenantId: { in: [TEST_TENANT_1, TEST_TENANT_2] } },
+    });
+    await prisma.rolePermission.deleteMany({
+      where: { role: { tenantId: { in: [TEST_TENANT_1, TEST_TENANT_2] } } },
+    });
+    await prisma.role.deleteMany({
+      where: { tenantId: { in: [TEST_TENANT_1, TEST_TENANT_2] } },
+    });
+    await prisma.tenant.deleteMany({
+      where: { id: { in: [TEST_TENANT_1, TEST_TENANT_2] } },
+    });
+  }
+
+  console.log('\n🎉 All Role CRUD, Entitlement & Guard self-checks passed successfully!');
 }
 
 if (require.main === module) {
@@ -112,3 +296,4 @@ if (require.main === module) {
       process.exit(1);
     });
 }
+

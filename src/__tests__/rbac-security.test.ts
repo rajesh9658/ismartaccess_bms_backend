@@ -5,7 +5,7 @@ import { userService } from '../modules/user/user.service';
 import { entitlementService } from '../modules/rbac/entitlement.service';
 import { BMSUser } from '../common/utils/api-client';
 import { UserRole, UserStatus } from '../generated/prisma/client';
-import { PERMISSION_DEFINITIONS } from '../modules/rbac/permissions.registry';
+import { PERMISSION_DEFINITIONS, expandPermissions } from '../modules/rbac/permissions.registry';
 
 async function runRbacSecurityTests() {
   console.log('========================================================================');
@@ -276,10 +276,10 @@ async function runRbacSecurityTests() {
         },
         tenantAdminA
       );
-      assert.fail('Granting wildcard * should be forbidden for non-superadmin');
+      assert.fail('Granting wildcard * should be rejected with INVALID_PERMISSION_CODE');
     } catch (err: any) {
-      assert.strictEqual(err.code, 'ROLE_ESCALATION_FORBIDDEN');
-      console.log('✅ Passed: Non-SuperAdmin blocked from granting wildcard * (ROLE_ESCALATION_FORBIDDEN)');
+      assert.strictEqual(err.code, 'INVALID_PERMISSION_CODE');
+      console.log('✅ Passed: Non-SuperAdmin blocked from granting wildcard * (INVALID_PERMISSION_CODE)');
     }
 
     // Tenant Admin cannot grant permissions outside their own permission set
@@ -416,6 +416,175 @@ async function runRbacSecurityTests() {
     assert(!filteredPerms.some((p) => p.category === 'water'), 'Water category excluded');
     assert(!filteredPerms.some((p) => p.category === 'transformer'), 'Transformer category excluded');
     console.log('✅ Passed: Entitlement layer strictly enforces site/tenant module boundaries');
+
+    // ========================================================================
+    // Section 8: Wildcard '*' Rejection for All Actors (Including SuperAdmin)
+    // ========================================================================
+    console.log("\n--- Section 8: Wildcard '*' Rejection on Custom Roles ---");
+    try {
+      await roleService.createRole(
+        {
+          name: 'SuperAdmin Wildcard Custom Role',
+          permissionCodes: ['*'],
+          tenantId: TENANT_A_ID,
+        },
+        superAdminCaller
+      );
+      assert.fail('Custom role cannot contain wildcard * even if created by SuperAdmin');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'INVALID_PERMISSION_CODE');
+      console.log("✅ Passed: Custom role creation with '*' rejected for SuperAdmin (INVALID_PERMISSION_CODE)");
+    }
+
+    // ========================================================================
+    // Section 9: expandPermissions Wildcard Guarantees
+    // ========================================================================
+    console.log('\n--- Section 9: expandPermissions Wildcard Guarantees ---');
+    const expandedStandard = expandPermissions(['user:write', 'device:read']);
+    assert(!expandedStandard.includes('*'), "expandPermissions must never return '*' for standard permissions");
+    assert(expandedStandard.includes('user:read'), 'user:write implies user:read');
+    assert(expandedStandard.includes('device:read'), 'device:read included');
+    const expandedWildcard = expandPermissions(['*']);
+    assert.deepStrictEqual(expandedWildcard, ['*'], "expandPermissions(['*']) returns ['*']");
+    console.log("✅ Passed: expandPermissions never generates '*' for non-wildcard inputs");
+
+    // ========================================================================
+    // Section 10: Self-Edit Escalation Guard
+    // ========================================================================
+    console.log('\n--- Section 10: Self-Edit Escalation Guard ---');
+    try {
+      await userService.updateUser(
+        tenantAdminA.id,
+        { role: UserRole.SUPER_ADMIN },
+        'dummy-token',
+        tenantAdminA
+      );
+      assert.fail('Self-role escalation should be rejected');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'SELF_ESCALATION_FORBIDDEN');
+      console.log('✅ Passed: Self-edit role escalation strictly rejected (SELF_ESCALATION_FORBIDDEN)');
+    }
+
+    try {
+      await userService.updateUser(
+        tenantAdminA.id,
+        { status: UserStatus.INACTIVE },
+        'dummy-token',
+        tenantAdminA
+      );
+      assert.fail('Self-status modification should be rejected');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'SELF_ESCALATION_FORBIDDEN');
+      console.log('✅ Passed: Self-status modification strictly rejected (SELF_ESCALATION_FORBIDDEN)');
+    }
+
+    // ========================================================================
+    // Section 11: Company-Level Executor Scoping
+    // ========================================================================
+    console.log('\n--- Section 11: Company-Level Executor Scoping ---');
+    const compA = await prisma.company.create({ data: { name: `Comp-A-${Date.now()}` } });
+    const compB = await prisma.company.create({ data: { name: `Comp-B-${Date.now()}` } });
+    const tenantInCompA = await prisma.tenant.create({
+      data: { name: `Tenant-Comp-A-${Date.now()}`, companyId: compA.id, email: `ta_${Date.now()}@test.com` },
+    });
+    const tenantInCompB = await prisma.tenant.create({
+      data: { name: `Tenant-Comp-B-${Date.now()}`, companyId: compB.id, email: `tb_${Date.now()}@test.com` },
+    });
+
+    const companyAdminUser = await prisma.user.create({
+      data: {
+        name: 'Company Admin A',
+        email: `compadmin_a_${Date.now()}@test.com`,
+        passwordHash: 'dummy',
+        role: UserRole.ADMIN,
+        companyId: compA.id,
+        status: UserStatus.ACTIVE,
+      },
+    });
+
+    const companyAdminCaller: BMSUser = {
+      id: companyAdminUser.id,
+      name: companyAdminUser.name,
+      email: companyAdminUser.email,
+      roles: ['ADMIN'],
+      permissions: [],
+      companyId: compA.id,
+      tenantId: undefined, // company-level user
+      isRootUser: false,
+      organizationId: 88,
+      organizationName: 'Comp A Org',
+      organizationType: 'COMPANY',
+      preferredZoneId: null,
+      preferredZoneType: null,
+      timezone: 'Asia/Kolkata',
+    };
+
+    // 11a: Same-company tenant creation allowed
+    const userInCompA = await userService.createUser(
+      undefined,
+      {
+        name: 'Comp A User',
+        email: `compa_user_${Date.now()}@test.com`,
+        tenantId: tenantInCompA.id,
+        role: UserRole.VIEWER,
+      } as any,
+      companyAdminCaller
+    );
+    assert.strictEqual(userInCompA.tenantId, tenantInCompA.id);
+    console.log('✅ Passed: Company-level executor permitted to manage tenant in same company');
+
+    // 11b: Other-company tenant creation rejected
+    try {
+      await userService.createUser(
+        undefined,
+        {
+          name: 'Comp B User',
+          email: `compb_user_${Date.now()}@test.com`,
+          tenantId: tenantInCompB.id,
+          role: UserRole.VIEWER,
+        } as any,
+        companyAdminCaller
+      );
+      assert.fail('Targeting other-company tenant should be rejected');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'CROSS_COMPANY_TENANT_FORBIDDEN');
+      console.log('✅ Passed: Company-level executor rejected when targeting other-company tenant (CROSS_COMPANY_TENANT_FORBIDDEN)');
+    }
+
+    // Clean up company test fixtures
+    await prisma.user.deleteMany({ where: { email: { in: [userInCompA.email, companyAdminUser.email] } } });
+    await prisma.tenant.deleteMany({ where: { id: { in: [tenantInCompA.id, tenantInCompB.id] } } });
+    await prisma.company.deleteMany({ where: { id: { in: [compA.id, compB.id] } } });
+
+    // ========================================================================
+    // Section 12: Last Admin Protected on Role Change
+    // ========================================================================
+    console.log('\n--- Section 12: Last Admin Protected on Role Change ---');
+    const soloRoleAdmin = await prisma.user.create({
+      data: {
+        id: `solo-role-admin-${Date.now()}`,
+        name: 'Solo Role Admin',
+        email: `soloroleadmin-${Date.now()}@tenant-c.com`,
+        role: UserRole.ADMIN,
+        tenantId: TENANT_C_ID,
+        status: UserStatus.ACTIVE,
+      },
+    });
+
+    try {
+      await userService.updateUser(
+        soloRoleAdmin.id,
+        { role: UserRole.VIEWER },
+        'dummy-token',
+        superAdminCaller
+      );
+      assert.fail('Demoting last admin via role change should be rejected');
+    } catch (err: any) {
+      assert.strictEqual(err.code, 'LAST_ADMIN_CANNOT_BE_REMOVED');
+      console.log('✅ Passed: Demoting last admin via role change rejected (LAST_ADMIN_CANNOT_BE_REMOVED)');
+    }
+
+    await prisma.user.delete({ where: { id: soloRoleAdmin.id } });
 
     console.log('\n========================================================================');
     console.log('🎉 ALL RBAC SECURITY & MULTI-TENANT ISOLATION TESTS PASSED!');

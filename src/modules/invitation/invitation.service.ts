@@ -97,6 +97,20 @@ export class InvitationService {
         );
       }
 
+      // Company-level executor boundary check
+      if (caller && !isSuperAdminUser(caller) && caller.companyId && !caller.tenantId && targetTenantId) {
+        const targetTenant = await prisma.tenant.findUnique({
+          where: { id: targetTenantId },
+          select: { id: true, companyId: true },
+        });
+        if (!targetTenant || targetTenant.companyId !== caller.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Target tenant does not belong to your company organization',
+            'CROSS_COMPANY_TENANT_FORBIDDEN'
+          );
+        }
+      }
+
       // Subset check: assigner must possess every permission in the target role (expanded)
       const callerPermissions =
         caller.permissions && (caller.permissions as string[]).length > 0
@@ -148,13 +162,28 @@ export class InvitationService {
   async createInvitation(caller: BMSUser, input: CreateInvitationInput) {
     const isSuper = isSuperAdminUser(caller);
 
-    if (!isSuper && !caller.tenantId) {
-      throw new ForbiddenError('Caller must belong to a tenant organization', 'FORBIDDEN');
+    if (!isSuper && !caller.tenantId && !caller.companyId) {
+      throw new ForbiddenError('Caller must belong to a tenant or company organization', 'FORBIDDEN');
     }
 
-    const effectiveTenantId = isSuper
-      ? input.tenantId || caller.tenantId
-      : caller.tenantId;
+    let effectiveTenantId = caller.tenantId;
+    if (isSuper || (caller.companyId && !caller.tenantId)) {
+      effectiveTenantId = input.tenantId || caller.tenantId;
+    }
+
+    // Company-level executor boundary check
+    if (caller && !isSuper && caller.companyId && !caller.tenantId && effectiveTenantId) {
+      const targetTenant = await prisma.tenant.findUnique({
+        where: { id: effectiveTenantId },
+        select: { id: true, companyId: true },
+      });
+      if (!targetTenant || targetTenant.companyId !== caller.companyId) {
+        throw new ForbiddenError(
+          'Access denied: Target tenant does not belong to your company organization',
+          'CROSS_COMPANY_TENANT_FORBIDDEN'
+        );
+      }
+    }
 
     // 1. Role escalation guard
     await this.checkRoleEscalation(caller, input.role, input.roleId, effectiveTenantId);

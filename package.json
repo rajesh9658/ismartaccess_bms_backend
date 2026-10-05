@@ -13,6 +13,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
     "rbac:seed": "tsx src/modules/rbac/rbac.seed.ts",
+    "rbac:deploy": "tsx src/modules/rbac/rbac.deploy.ts",
     "rbac:flush": "tsx scripts/rbac/flush-cache.ts",
     "rbac:verify-matrix": "tsx scripts/rbac/verify-matrix.ts",
     "rbac:backfill": "tsx scripts/rbac/backfill.ts",
