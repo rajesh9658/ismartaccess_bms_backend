@@ -1,6 +1,6 @@
 import { TenantAreaRepository } from './tenant-area.repository';
 import { CreateTenantAreaInput, UpdateTenantAreaInput } from './tenant-area.dto';
-import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
+import { NotFoundError, ConflictError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { prisma } from '../../config/prisma';
@@ -23,7 +23,14 @@ export class TenantAreaService {
   async create(tenantId: string, zoneId: string, data: CreateTenantAreaInput, userId?: string) {
     // Validate tenant and zone exist
     await tenantService.findById(tenantId);
-    await zoneService.findById(zoneId);
+    const zone = await zoneService.findById(zoneId);
+
+    if (zone.tenantId !== tenantId) {
+      throw new ForbiddenError(
+        'Access denied: Zone does not belong to the specified tenant',
+        'CROSS_TENANT_ACCESS_DENIED'
+      );
+    }
 
     // Check if area with same name exists in zone
     const existing = await prisma.tenantArea.findFirst({

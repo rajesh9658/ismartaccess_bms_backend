@@ -44,7 +44,7 @@ export class InvitationService {
     }
 
     // Non-SuperAdmin cannot invite SUPER_ADMIN or ADMIN accounts
-    if (targetRole === UserRole.SUPER_ADMIN || targetRole === UserRole.ADMIN) {
+    if (targetRole === UserRole.SUPER_ADMIN || targetRole === UserRole.ADMIN || targetRole === 'SUPER_ADMIN' || targetRole === 'ADMIN') {
       throw new ForbiddenError(
         'Access denied: Only Super Administrators can invite Administrator accounts',
         'ROLE_ESCALATION_FORBIDDEN'
@@ -67,8 +67,9 @@ export class InvitationService {
 
       const roleCodes = roleRecord.rolePermissions.map((rp: any) => rp.permission.code);
       const isPrivileged =
-        roleRecord.name === 'SUPER_ADMIN' ||
-        roleRecord.name === 'ADMIN' ||
+        (roleRecord.isPredefined
+          ? (roleRecord.name === 'SUPER_ADMIN' || roleRecord.name === 'ADMIN')
+          : (roleRecord.name.toUpperCase() === 'ADMIN' || roleRecord.name.toUpperCase() === 'SUPER_ADMIN')) ||
         roleCodes.includes('role:manage') ||
         roleCodes.includes('*');
 
@@ -79,13 +80,16 @@ export class InvitationService {
         );
       }
 
-      // Tenant isolation: cannot assign role from another organization
-      if (roleRecord.tenantId && targetTenantId && roleRecord.tenantId !== targetTenantId) {
-        throw new ForbiddenError(
-          'Access denied: Cannot assign a role belonging to another tenant organization',
-          'CROSS_TENANT_ROLE_FORBIDDEN'
-        );
+      // Tenant isolation: Custom role must match target user's tenant organization
+      if (roleRecord.tenantId) {
+        if (!targetTenantId || roleRecord.tenantId !== targetTenantId) {
+          throw new ForbiddenError(
+            'Access denied: Cannot assign a tenant-scoped role to a user without matching tenant organization',
+            'CROSS_TENANT_ROLE_FORBIDDEN'
+          );
+        }
       }
+      // Note: The executor-tenant check applies only to tenant-scoped callers (not company-level users with null tenantId)
       if (roleRecord.tenantId && caller.tenantId && roleRecord.tenantId !== caller.tenantId) {
         throw new ForbiddenError(
           'Access denied: Cannot assign a role belonging to another tenant organization',
@@ -94,7 +98,10 @@ export class InvitationService {
       }
 
       // Subset check: assigner must possess every permission in the target role (expanded)
-      const callerPermissions = await permissionResolver.resolve(caller.id);
+      const callerPermissions =
+        caller.permissions && (caller.permissions as string[]).length > 0
+          ? (caller.permissions as string[])
+          : await permissionResolver.resolve(caller.id);
       const expandedTargetCodes = expandPermissions(roleCodes);
       const hasAllPermissions = expandedTargetCodes.every(
         (code: string) => callerPermissions.includes(code) || callerPermissions.includes('*')
@@ -104,6 +111,33 @@ export class InvitationService {
           'Access denied: You cannot invite a user with permissions exceeding your own',
           'ROLE_ESCALATION_FORBIDDEN'
         );
+      }
+    } else if (targetRole) {
+      const predefined = await prisma.role.findFirst({
+        where: { name: targetRole, tenantId: null, isDeleted: false },
+        include: {
+          rolePermissions: {
+            include: { permission: true },
+          },
+        },
+      });
+
+      if (predefined) {
+        const callerPermissions =
+          caller.permissions && (caller.permissions as string[]).length > 0
+            ? (caller.permissions as string[])
+            : await permissionResolver.resolve(caller.id);
+        const enumRoleCodes = predefined.rolePermissions.map((rp: any) => rp.permission.code);
+        const expandedEnumCodes = expandPermissions(enumRoleCodes);
+        const hasAllPermissions = expandedEnumCodes.every(
+          (code: string) => callerPermissions.includes(code) || callerPermissions.includes('*')
+        );
+        if (!hasAllPermissions) {
+          throw new ForbiddenError(
+            'Access denied: You cannot invite a user with permissions exceeding your own',
+            'ROLE_ESCALATION_FORBIDDEN'
+          );
+        }
       }
     }
   }

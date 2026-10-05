@@ -37,7 +37,7 @@ async function runInvitationAndLocationTests() {
     name: 'Admin Tenant A',
     email: 'admin_a@tenanta.com',
     roles: ['ADMIN'],
-    permissions: ['user:read', 'user:write', 'site:read'],
+    permissions: [],
     tenantId: tenantA,
     isRootUser: false,
     organizationId: 10,
@@ -53,7 +53,7 @@ async function runInvitationAndLocationTests() {
     name: 'Admin Tenant B',
     email: 'admin_b@tenantb.com',
     roles: ['ADMIN'],
-    permissions: ['user:read', 'user:write', 'site:read'],
+    permissions: [],
     tenantId: tenantB,
     isRootUser: false,
     organizationId: 20,
@@ -81,6 +81,34 @@ async function runInvitationAndLocationTests() {
   };
 
   const testEmails: string[] = [];
+
+  // Ensure test users exist in DB for live RBAC permission resolution
+  await prisma.user.upsert({
+    where: { id: tenantAdminA.id },
+    update: { tenantId: tenantA, role: UserRole.ADMIN, status: UserStatus.ACTIVE },
+    create: {
+      id: tenantAdminA.id,
+      email: tenantAdminA.email,
+      name: tenantAdminA.name,
+      passwordHash: 'dummyhash',
+      role: UserRole.ADMIN,
+      tenantId: tenantA,
+      status: UserStatus.ACTIVE,
+    },
+  });
+  await prisma.user.upsert({
+    where: { id: tenantAdminB.id },
+    update: { tenantId: tenantB, role: UserRole.ADMIN, status: UserStatus.ACTIVE },
+    create: {
+      id: tenantAdminB.id,
+      email: tenantAdminB.email,
+      name: tenantAdminB.name,
+      passwordHash: 'dummyhash',
+      role: UserRole.ADMIN,
+      tenantId: tenantB,
+      status: UserStatus.ACTIVE,
+    },
+  });
 
   try {
     // =========================================================================
@@ -289,6 +317,9 @@ async function runInvitationAndLocationTests() {
         where: { email: { in: testEmails } },
       });
     }
+    await prisma.user.deleteMany({
+      where: { id: { in: [tenantAdminA.id, tenantAdminB.id] } },
+    });
   }
 }
 

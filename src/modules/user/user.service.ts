@@ -545,54 +545,6 @@ export class UserService {
     return deleted;
   }
 
-  /**
-   * Update user's feature permissions
-   */
-  async updateFeaturePermissions(
-    userId: string,
-    permissions: Record<string, boolean>,
-    executor?: BMSUser,
-    executorSiteId?: number
-  ) {
-    const targetUser = await this.repository.findById(userId);
-    if (!targetUser) {
-      throw new NotFoundError(`User ${userId} not found`, 'USER_NOT_FOUND');
-    }
-
-    if (executor) {
-      this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'change permissions on');
-    }
-
-    // Updating feature permissions demotes admin privileges, so guard last-admin
-    await this.ensureNotLastAdmin(userId, targetUser.tenantId);
-
-    // Option (b): Convert feature permissions to custom role & sync roleId
-    const converted = await resolveOrCreateRoleForFeatures(
-      targetUser.name,
-      targetUser.role,
-      targetUser.tenantId || null,
-      permissions
-    );
-
-    const updatedUser = await this.repository.update(userId, {
-      features: permissions,
-      ...(converted.roleId && { roleId: converted.roleId }),
-      role: converted.role,
-    });
-
-    // Invalidate user RBAC cache upon feature permission changes
-    await permissionResolver.invalidateUser(userId);
-
-    logger.info('User feature permissions updated', {
-      userId,
-      updatedBy: executor?.id,
-      permissions,
-      roleId: converted.roleId,
-      role: converted.role,
-    });
-
-    return updatedUser;
-  }
 
   /**
    * Check user management access
@@ -671,8 +623,9 @@ export class UserService {
 
       const roleCodes = roleRecord.rolePermissions.map((rp: any) => rp.permission.code);
       const isPrivileged =
-        roleRecord.name === 'SUPER_ADMIN' ||
-        roleRecord.name === 'ADMIN' ||
+        (roleRecord.isPredefined
+          ? (roleRecord.name === 'SUPER_ADMIN' || roleRecord.name === 'ADMIN')
+          : (roleRecord.name.toUpperCase() === 'ADMIN' || roleRecord.name.toUpperCase() === 'SUPER_ADMIN')) ||
         roleCodes.includes('role:manage') ||
         roleCodes.includes('*');
 
@@ -684,12 +637,16 @@ export class UserService {
       }
 
       // Tenant Scope Check: Custom role must match target user's tenant organization
-      if (roleRecord.tenantId && targetTenantId && roleRecord.tenantId !== targetTenantId) {
-        throw new ForbiddenError(
-          'Access denied: Cannot assign a role belonging to another tenant organization',
-          'CROSS_TENANT_ROLE_FORBIDDEN'
-        );
+      // If the role is tenant-scoped, target tenant must exist and equal it (null/undefined target tenant rejects)
+      if (roleRecord.tenantId) {
+        if (!targetTenantId || roleRecord.tenantId !== targetTenantId) {
+          throw new ForbiddenError(
+            'Access denied: Cannot assign a tenant-scoped role to a user without matching tenant organization',
+            'CROSS_TENANT_ROLE_FORBIDDEN'
+          );
+        }
       }
+      // Note: The executor-tenant check applies only to tenant-scoped callers (not company-level users with null tenantId)
       if (roleRecord.tenantId && executor?.tenantId && roleRecord.tenantId !== executor.tenantId) {
         throw new ForbiddenError(
           'Access denied: Cannot assign a role belonging to another tenant organization',
@@ -699,7 +656,10 @@ export class UserService {
 
       // Subset Check: Non-superadmin assigner must possess every permission in the target role (expanded)
       if (executor && !isSuperAdminUser(executor)) {
-        const executorPermissions = await permissionResolver.resolve(executor.id);
+        const executorPermissions =
+          executor.permissions && (executor.permissions as string[]).length > 0
+            ? (executor.permissions as string[])
+            : await permissionResolver.resolve(executor.id);
         const expandedTargetCodes = expandPermissions(roleCodes);
         const hasAllPermissions = expandedTargetCodes.every(
           (code: string) => executorPermissions.includes(code) || executorPermissions.includes('*')
@@ -712,7 +672,7 @@ export class UserService {
         }
       }
 
-      if (Object.values(UserRole).includes(roleRecord.name as UserRole)) {
+      if (roleRecord.isPredefined && Object.values(UserRole).includes(roleRecord.name as UserRole)) {
         resolvedRole = roleRecord.name as UserRole;
       } else {
         resolvedRole = UserRole.VIEWER;
@@ -728,10 +688,32 @@ export class UserService {
       resolvedRole = targetRole as UserRole;
       const predefined = await prisma.role.findFirst({
         where: { name: targetRole, tenantId: null, isDeleted: false },
-        select: { id: true },
+        include: {
+          rolePermissions: {
+            include: { permission: true },
+          },
+        },
       });
       if (predefined) {
         resolvedRoleId = predefined.id;
+        // Subset Check for enum roles: Non-superadmin assigner must possess every permission in the enum role
+        if (executor && !isSuperAdminUser(executor)) {
+          const executorPermissions =
+            executor.permissions && (executor.permissions as string[]).length > 0
+              ? (executor.permissions as string[])
+              : await permissionResolver.resolve(executor.id);
+          const enumRoleCodes = predefined.rolePermissions.map((rp: any) => rp.permission.code);
+          const expandedEnumCodes = expandPermissions(enumRoleCodes);
+          const hasAllPermissions = expandedEnumCodes.every(
+            (code: string) => executorPermissions.includes(code) || executorPermissions.includes('*')
+          );
+          if (!hasAllPermissions) {
+            throw new ForbiddenError(
+              'Access denied: You cannot assign a role with permissions exceeding your own',
+              'ROLE_ESCALATION_FORBIDDEN'
+            );
+          }
+        }
       }
     }
 

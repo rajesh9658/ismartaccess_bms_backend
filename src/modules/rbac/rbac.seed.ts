@@ -6,6 +6,7 @@ import {
   expandPermissions,
 } from './permissions.registry';
 import logger from '../../common/utils/logger';
+import { permissionResolver } from './permission-resolver';
 
 export async function seedRbac(prisma = defaultPrisma) {
   logger.info('🌱 Starting RBAC Catalog & Predefined Roles Seed...');
@@ -105,6 +106,11 @@ export async function seedRbac(prisma = defaultPrisma) {
 
     logger.debug(`Synced permissions for role ${config.name} (${expandedCodes.length} codes)`);
   }
+
+  // Flush bms:auth:* and bms:rbac:* via SCAN after seeding at deploy
+  const authFlushed = await permissionResolver.scanDelete('bms:auth:*');
+  const rbacFlushed = await permissionResolver.scanDelete('bms:rbac:*');
+  logger.info(`🧹 Flushed caches via SCAN: ${authFlushed} auth keys, ${rbacFlushed} rbac keys`);
 
   logger.info('🎉 RBAC Catalog & Predefined Roles Seed completed successfully!');
 }

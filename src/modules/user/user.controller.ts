@@ -160,23 +160,6 @@ export class UserController {
     sendSuccess(res, { message: 'User deleted successfully' });
   });
 
-  /**
-   * PATCH /api/v1/users/:userId/permissions
-   * Update user's feature permissions
-   */
-  static updatePermissions = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.params.userId as string;
-    const { permissions } = req.body;
-
-    const user = await userService.updateFeaturePermissions(
-      userId,
-      permissions,
-      req.user,
-      req.siteId
-    );
-
-    sendSuccess(res, user);
-  });
 
   /**
    * POST /api/v1/users/:userId/change-password

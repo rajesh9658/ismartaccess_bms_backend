@@ -7,7 +7,7 @@
     "dev": "nodemon --exec tsx src/index.ts",
     "build": "tsc && node -e \"require('fs').cpSync('src/generated/prisma', 'dist/generated/prisma', {recursive: true, force: true})\"",
     "start": "node dist/index.js",
-    "test": "tsx src/__tests__/auth-security.test.ts && tsx src/__tests__/requireSiteAccess.test.ts && tsx src/__tests__/role-crud.test.ts && tsx src/__tests__/user-assignment.test.ts && tsx src/__tests__/rbac-security.test.ts && tsx src/__tests__/invitation-and-location.test.ts && tsx src/__tests__/company-location-tree.test.ts",
+    "test": "tsx src/__tests__/auth-security.test.ts && tsx src/__tests__/requireSiteAccess.test.ts && tsx src/__tests__/role-crud.test.ts && tsx src/__tests__/user-assignment.test.ts && tsx src/__tests__/rbac-security.test.ts && tsx src/__tests__/invitation-and-location.test.ts && tsx src/__tests__/company-location-tree.test.ts && tsx src/__tests__/part-a1-rbac-guard.test.ts && tsx src/__tests__/role-route-matrix.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",

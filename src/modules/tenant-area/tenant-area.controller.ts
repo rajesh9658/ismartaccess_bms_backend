@@ -19,19 +19,31 @@ export class TenantAreaController {
    * Create a new area
    */
   static create = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    if (req.user && !isSuperAdminUser(req.user) && req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
-      throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+    let tenantId: string = (req.params.tenantId as string) || '';
+    if (req.user && !isSuperAdminUser(req.user)) {
+      if (req.params.tenantId && req.user.tenantId !== req.params.tenantId) {
+        throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      if (req.body.tenantId && req.user.tenantId && req.body.tenantId !== req.user.tenantId) {
+        throw new ForbiddenError('Access denied: You cannot create areas for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      tenantId = (req.user.tenantId || req.params.tenantId) as string;
+    } else {
+      tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
     }
     const zoneId = (req.params.zoneId || req.body.zoneId) as string;
-    let tenantId = (req.params.tenantId || req.body.tenantId || req.user?.tenantId) as string;
 
     if (!zoneId) {
       throw new BadRequestError('zoneId is required to create an area', 'ZONE_ID_REQUIRED');
     }
 
+    const zone = await zoneService.findById(zoneId);
     if (!tenantId) {
-      const zone = await zoneService.findById(zoneId);
       tenantId = zone.tenantId;
+    }
+
+    if (zone.tenantId !== tenantId) {
+      throw new ForbiddenError('Access denied: Zone does not belong to the specified tenant', 'CROSS_TENANT_ACCESS_DENIED');
     }
 
     const validated = createTenantAreaSchema.parse(req.body);
