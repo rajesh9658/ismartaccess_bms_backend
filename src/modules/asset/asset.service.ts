@@ -125,13 +125,14 @@ export class AssetService {
     page: number,
     pageSize: number,
     filters?: AssetQueryParams,
-    permittedSiteIds?: number[]
+    permittedSiteIds?: number[],
+    permittedAssetIds?: string[]
   ) {
     if (siteId) {
       await siteService.findById(siteId);
     }
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(siteId, skip, pageSize, filters, permittedSiteIds);
+    return this.repository.findAll(siteId, skip, pageSize, filters, permittedSiteIds, permittedAssetIds);
   }
 
   /**

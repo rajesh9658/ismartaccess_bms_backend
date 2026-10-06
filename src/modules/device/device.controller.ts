@@ -95,20 +95,31 @@ export class DeviceController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
-    
-    // Check if user has access to this site using req.user (authenticated & cached by middleware)
-    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
-    
-    if (!accessibleSites.find((s: any) => s.id === siteId)) {
-      const { page, pageSize } = parsePagination(req.query);
+    const { page, pageSize } = parsePagination(req.query);
+    const filters = deviceQuerySchema.parse(req.query);
+
+    let permittedDeviceIds: number[] | undefined;
+
+    if (req.user && !isSuperAdminUser(req.user)) {
+      const scope = await accessScopeResolver.resolve(req.user.id);
+      if (scope.operationalSiteIds !== null && !scope.operationalSiteIds.includes(siteId)) {
+        if (scope.deviceIds !== null && scope.navSiteIds.includes(siteId)) {
+          permittedDeviceIds = scope.deviceIds;
+        } else {
+          sendSuccess(res, [], buildMeta(0, page, pageSize));
+          return;
+        }
+      } else if (scope.deviceIds !== null) {
+        permittedDeviceIds = scope.deviceIds;
+      }
+    }
+
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
       sendSuccess(res, [], buildMeta(0, page, pageSize));
       return;
     }
 
-    const { page, pageSize } = parsePagination(req.query);
-    const filters = deviceQuerySchema.parse(req.query);
-    
-    const { data, total } = await deviceService.findAll(siteId, page, pageSize, filters);
+    const { data, total } = await deviceService.findAll(siteId, page, pageSize, filters, permittedDeviceIds);
     const meta = buildMeta(total, page, pageSize);
     const serializedData = data.map(serializeDeviceListItem);
     

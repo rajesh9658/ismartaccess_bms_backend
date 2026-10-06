@@ -13,6 +13,8 @@
  * Fails with non-zero exit code if any route parameter is missing its guard.
  */
 
+import fs from 'fs';
+import path from 'path';
 import { extractAllRoutes, ExtractedRoute } from '../../src/modules/rbac/matrix-generator';
 
 export interface RouteGuardViolation {
@@ -82,6 +84,24 @@ export function checkRouteGuards(routes: ExtractedRoute[]): RouteGuardViolation[
           requiredGuard: 'requireAlarmAccess',
         });
       }
+    } else if (r.path.includes(':zoneId')) {
+      if (!guards.includes('zone')) {
+        violations.push({
+          method: r.method,
+          path: r.path,
+          parameter: ':zoneId',
+          requiredGuard: 'requireZoneAccess',
+        });
+      }
+    } else if (r.path.includes(':areaId')) {
+      if (!guards.includes('area')) {
+        violations.push({
+          method: r.method,
+          path: r.path,
+          parameter: ':areaId',
+          requiredGuard: 'requireAreaAccess',
+        });
+      }
     } else if (r.path.includes(':siteId')) {
       const hasAnyScopeGuard =
         guards.includes('site') ||
@@ -90,7 +110,9 @@ export function checkRouteGuards(routes: ExtractedRoute[]): RouteGuardViolation[
         guards.includes('ticket') ||
         guards.includes('report') ||
         guards.includes('widget') ||
-        guards.includes('alarm');
+        guards.includes('alarm') ||
+        guards.includes('zone') ||
+        guards.includes('area');
 
       if (!hasAnyScopeGuard) {
         violations.push({
@@ -104,6 +126,33 @@ export function checkRouteGuards(routes: ExtractedRoute[]): RouteGuardViolation[
   }
 
   return violations;
+}
+
+export function checkPartBRequiredFile(): string[] {
+  const filePath = path.resolve(__dirname, '../../docs/PART_B_REQUIRED.md');
+  if (!fs.existsSync(filePath)) return [];
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const lines = content.split('\n');
+  const unscopedRoutes: string[] = [];
+  let inUnscopedSection = false;
+
+  for (const line of lines) {
+    if (line.includes('## Unscoped') || line.includes('### Unscoped')) {
+      inUnscopedSection = true;
+      continue;
+    }
+    if (inUnscopedSection && line.startsWith('## ') && !line.includes('Unscoped')) {
+      inUnscopedSection = false;
+    }
+    if (inUnscopedSection) {
+      const match = line.match(/^-\s*`?(GET|POST|PUT|PATCH|DELETE)\s+([^`\s]+)`?/i);
+      if (match) {
+        unscopedRoutes.push(`${match[1].toUpperCase()} ${match[2]}`);
+      }
+    }
+  }
+
+  return unscopedRoutes;
 }
 
 export function runSelfTest(): boolean {
@@ -140,11 +189,30 @@ async function main() {
 
   console.log(`📊 Scanned ${routes.length} total route endpoints.`);
 
+  let hasError = false;
+
   if (violations.length > 0) {
     console.error(`❌ FAILED: Found ${violations.length} route(s) missing required scope guards:`);
     for (const v of violations) {
       console.error(`  - [${v.method}] ${v.path} has ${v.parameter} but is missing ${v.requiredGuard}`);
     }
+    hasError = true;
+  }
+
+  // Check PART_B_REQUIRED.md for any remaining unscoped routes
+  console.log('🔍 Checking docs/PART_B_REQUIRED.md for unscoped routes...');
+  const unscopedRoutes = checkPartBRequiredFile();
+  if (unscopedRoutes.length > 0) {
+    console.error(`❌ FAILED: Found ${unscopedRoutes.length} route(s) still listed in docs/PART_B_REQUIRED.md as unscoped:`);
+    for (const route of unscopedRoutes) {
+      console.error(`  - ${route}`);
+    }
+    hasError = true;
+  } else {
+    console.log('✅ PASSED: 0 unscoped routes listed in docs/PART_B_REQUIRED.md.');
+  }
+
+  if (hasError) {
     process.exit(1);
   }
 

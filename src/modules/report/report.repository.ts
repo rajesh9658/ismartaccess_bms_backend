@@ -32,8 +32,13 @@ export class ReportRepository {
       status?: any;
       from?: Date;
       to?: Date;
-    }
+    },
+    permittedDeviceIds?: number[]
   ) {
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
     const where: Prisma.ReportWhereInput = {
       siteId,
       ...(filters?.reportType && { reportType: filters.reportType }),
@@ -41,6 +46,22 @@ export class ReportRepository {
       ...(filters?.from && { createdAt: { gte: filters.from } }),
       ...(filters?.to && { createdAt: { lte: filters.to } }),
     };
+
+    const deviceInclude: any = {
+      include: {
+        device: {
+          select: { id: true, name: true, category: true },
+        },
+      },
+    };
+
+    if (permittedDeviceIds !== undefined) {
+      where.AND = [
+        { devices: { some: { deviceId: { in: permittedDeviceIds } } } },
+        { devices: { none: { deviceId: { notIn: permittedDeviceIds } } } },
+      ];
+      deviceInclude.where = { deviceId: { in: permittedDeviceIds } };
+    }
     
     const [data, total] = await Promise.all([
       prisma.report.findMany({
@@ -49,13 +70,7 @@ export class ReportRepository {
         take,
         orderBy: { createdAt: 'desc' },
         include: {
-          devices: {
-            include: {
-              device: {
-                select: { id: true, name: true, category: true },
-              },
-            },
-          },
+          devices: deviceInclude,
         },
       }),
       prisma.report.count({ where }),

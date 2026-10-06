@@ -387,11 +387,12 @@ export class LocationService {
    * Helper to check if a site is permitted under granular scope
    */
   private isSitePermitted(siteId: number, scope: GranularScope): boolean {
-    return scope.allowedSiteIds.size === 0 || scope.allowedSiteIds.has(siteId);
+    if (!scope.hasRestrictions) return true;
+    return scope.allowedSiteIds.has(siteId);
   }
 
   /**
-   * Extracts user granular location scopes via AccessScopeResolver
+   * Extracts user granular location scopes via AccessScopeResolver and zoneLocations/zoneList
    */
   private async extractGranularScope(user: BMSUser, isSuper: boolean): Promise<GranularScope> {
     if (isSuper || !user?.id) {
@@ -406,12 +407,72 @@ export class LocationService {
       };
     }
 
-    const scope = await accessScopeResolver.resolve(user.id);
-    if (scope.all) {
+    const isAdmin =
+      user.roles && (user.roles.includes('ADMIN') || user.roles.includes('SUPER_ADMIN'));
+
+    if (isAdmin) {
       return {
         hasRestrictions: false,
         allowedCompanyIds: new Set(),
-        allowedTenantIds: new Set(),
+        allowedTenantIds: new Set(user.tenantId ? [user.tenantId] : []),
+        allowedZoneIds: new Set(),
+        allowedAreaIds: new Set(),
+        allowedSiteIds: new Set(),
+        allowedAssetIds: new Set(),
+      };
+    }
+
+    const rawList = (user as any).zoneLocations || user.zoneList;
+    if (Array.isArray(rawList) && rawList.length > 0) {
+      const scope: GranularScope = {
+        hasRestrictions: true,
+        allowedCompanyIds: new Set(),
+        allowedTenantIds: new Set(user.tenantId ? [user.tenantId] : []),
+        allowedZoneIds: new Set(),
+        allowedAreaIds: new Set(),
+        allowedSiteIds: new Set(),
+        allowedAssetIds: new Set(),
+      };
+
+      for (const item of rawList) {
+        if (!item) continue;
+        const type = (item.zoneNodeType || item.type || '').toUpperCase();
+        const id = String(item.zoneNodeId || item.id || '');
+        if (!id) continue;
+
+        switch (type) {
+          case 'COMPANY':
+            scope.allowedCompanyIds.add(id);
+            break;
+          case 'TENANT':
+          case 'CLIENT':
+            scope.allowedTenantIds.add(id);
+            break;
+          case 'ZONE':
+            scope.allowedZoneIds.add(id);
+            break;
+          case 'AREA':
+            scope.allowedAreaIds.add(id);
+            break;
+          case 'SITE':
+          case 'LOCATION':
+            const num = Number(id);
+            if (!isNaN(num)) scope.allowedSiteIds.add(num);
+            break;
+          case 'ASSET':
+            scope.allowedAssetIds.add(id);
+            break;
+        }
+      }
+      return scope;
+    }
+
+    const scope = await accessScopeResolver.resolve(user.id);
+    if (scope.all || scope.operationalSiteIds === null) {
+      return {
+        hasRestrictions: false,
+        allowedCompanyIds: new Set(),
+        allowedTenantIds: new Set(user.tenantId ? [user.tenantId] : []),
         allowedZoneIds: new Set(),
         allowedAreaIds: new Set(),
         allowedSiteIds: new Set(),

@@ -39,15 +39,15 @@ export class EnergyGroupService {
     return this.repository.create(siteId, data);
   }
 
-  async findAll(siteId: number, page: number, pageSize: number) {
+  async findAll(siteId: number, page: number, pageSize: number, permittedDeviceIds?: number[]) {
     await this.validateSite(siteId);
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(siteId, skip, pageSize);
+    return this.repository.findAll(siteId, skip, pageSize, permittedDeviceIds);
   }
 
-  async findById(siteId: number, groupId: number) {
+  async findById(siteId: number, groupId: number, permittedDeviceIds?: number[]) {
     await this.validateSite(siteId);
-    const group = await this.repository.findById(siteId, groupId);
+    const group = await this.repository.findById(siteId, groupId, permittedDeviceIds);
     if (!group) {
       throw new NotFoundError(`Energy group with id ${groupId} not found in site ${siteId}`, 'GROUP_NOT_FOUND');
     }

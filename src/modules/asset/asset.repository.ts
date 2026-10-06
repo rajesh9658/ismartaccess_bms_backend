@@ -172,8 +172,13 @@ export class AssetRepository {
     skip: number,
     take: number,
     filters?: AssetQueryParams,
-    permittedSiteIds?: number[]
+    permittedSiteIds?: number[],
+    permittedAssetIds?: string[]
   ) {
+    if (permittedAssetIds !== undefined && permittedAssetIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
     const parentId = filters?.parentId !== undefined ? filters.parentId : filters?.parentAssetId;
 
     let siteFilter: Prisma.IntFilter | number | undefined = undefined;
@@ -185,6 +190,7 @@ export class AssetRepository {
 
     const where: Prisma.AssetWhereInput = {
       ...(siteFilter !== undefined ? { siteId: siteFilter } : {}),
+      ...(permittedAssetIds !== undefined ? { id: { in: permittedAssetIds } } : {}),
       deletedAt: null,
       ...(filters?.assetType && { assetType: filters.assetType }),
       ...(filters?.status && { status: filters.status }),

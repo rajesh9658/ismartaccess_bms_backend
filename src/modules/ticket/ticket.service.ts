@@ -56,11 +56,12 @@ export class TicketService {
     page: number,
     pageSize: number,
     filters: any,
-    userRoles?: string[]
+    userRoles?: string[],
+    permittedDeviceIds?: number[]
   ) {
     await siteService.findById(siteId);
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(siteId, skip, pageSize, filters, userRoles);
+    return this.repository.findAll(siteId, skip, pageSize, filters, userRoles, permittedDeviceIds);
   }
 
   async getTicketById(siteId: number, ticketId: number, userRoles?: string[]) {

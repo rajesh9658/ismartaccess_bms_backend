@@ -83,8 +83,13 @@ export class SiteRepository {
     zoneId?: string;
     areaId?: string;
     search?: string;
-  }) {
+  }, permittedSiteIds?: number[]) {
+    if (permittedSiteIds !== undefined && permittedSiteIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
     const where: Prisma.SiteWhereInput = {
+      ...(permittedSiteIds !== undefined && { id: { in: permittedSiteIds } }),
       ...(filters?.isActive !== undefined && { isActive: filters.isActive }),
       ...(filters?.tenantId && { tenantId: filters.tenantId }),
       ...(filters?.zoneId && { zoneId: filters.zoneId }),
@@ -103,8 +108,8 @@ export class SiteRepository {
     const [data, total] = await Promise.all([
       prisma.site.findMany({
         where,
-        skip,
-        take,
+        ...(skip !== undefined ? { skip } : {}),
+        ...(take !== undefined ? { take } : {}),
         orderBy: { createdAt: 'desc' },
         include: {
           tenant: {

@@ -21,7 +21,7 @@ import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
 import { redis, redisKey } from '../../config/redis';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
-import { getDeviceById, getDeviceDetails, BMSUser } from '../../common/utils/api-client';
+import { getDeviceById, getDeviceDetails, BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
 import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
 import dayjs from 'dayjs';
@@ -884,10 +884,10 @@ export class DeviceService {
         return device;
     }
 
-    async findAll(siteId: number, page: number, pageSize: number, filters?: any) {
+    async findAll(siteId: number, page: number, pageSize: number, filters?: any, permittedDeviceIds?: number[]) {
         await this.validateSite(siteId);
         const skip = (page - 1) * pageSize;
-        return this.repository.findAll(siteId, skip, pageSize, filters);
+        return this.repository.findAll(siteId, skip, pageSize, filters, permittedDeviceIds);
     }
 
     async findById(siteId: number, deviceId: number) {
@@ -1465,22 +1465,31 @@ export class DeviceService {
         const skip = (page - 1) * pageSize;
         
         let permittedSiteIds: number[] | undefined = undefined;
+        let permittedDeviceIds: number[] | undefined = undefined;
         
         if (user) {
-            const isSuperAdmin =
-                user.isRootUser ||
-                user.permissions?.includes('PERM_SUPER_ADMIN') ||
-                user.roles?.includes('SUPER_ADMIN') ||
-                (user as any).role === 'SUPER_ADMIN';
+            const isSuperAdmin = isSuperAdminUser(user);
 
             if (!isSuperAdmin) {
-                // Fetch accessible sites for user based on role, tenant, zone, area, site, and zoneLocations
-                const accessibleSites = await siteService.getAccessibleSites(null, user);
-                permittedSiteIds = accessibleSites.map((s: any) => s.id);
+                const scope = await accessScopeResolver.resolve(user.id);
+                if (scope.deviceIds !== null) {
+                    permittedDeviceIds = scope.deviceIds;
+                    if (permittedDeviceIds.length === 0) {
+                        return { data: [], total: 0 };
+                    }
+                } else if (scope.operationalSiteIds !== null) {
+                    permittedSiteIds = scope.operationalSiteIds;
+                    if (permittedSiteIds.length === 0) {
+                        return { data: [], total: 0 };
+                    }
+                } else if (user.tenantId) {
+                    const accessibleSites = await siteService.getAccessibleSites(null, user);
+                    permittedSiteIds = accessibleSites.map((s: any) => s.id);
+                }
             }
         }
         
-        return this.repository.findAllCrossSite(skip, pageSize, filters, permittedSiteIds);
+        return this.repository.findAllCrossSite(skip, pageSize, filters, permittedSiteIds, permittedDeviceIds);
     }
 
     async findByIdCrossSite(idOrBmsId: string | number, user?: BMSUser) {
@@ -1489,19 +1498,10 @@ export class DeviceService {
             throw new NotFoundError(`Device ${idOrBmsId} not found`, 'DEVICE_NOT_FOUND');
         }
 
-        if (user && device.siteId) {
-            const isSuperAdmin =
-                user.isRootUser ||
-                user.permissions?.includes('PERM_SUPER_ADMIN') ||
-                user.roles?.includes('SUPER_ADMIN') ||
-                (user as any).role === 'SUPER_ADMIN';
-
+        if (user) {
+            const isSuperAdmin = isSuperAdminUser(user);
             if (!isSuperAdmin) {
-                const accessibleSites = await siteService.getAccessibleSites(null, user);
-                const permittedSiteIds = accessibleSites.map((s: any) => s.id);
-                if (!permittedSiteIds.includes(device.siteId)) {
-                    throw new ForbiddenError('You do not have access to this device', 'SITE_ACCESS_DENIED');
-                }
+                await accessScopeResolver.assertAccess(user, { type: 'device', id: device.id });
             }
         }
 
@@ -1635,21 +1635,9 @@ export class DeviceService {
             throw new NotFoundError(`Device with identifier ${deviceIdOrSochiotId} not found`, 'DEVICE_NOT_FOUND');
         }
 
-        // Multi-tenant permission check: Ensure non-superadmin user has access to device's site
-        if (user && device.siteId) {
-            const isSuperAdmin =
-                user.isRootUser ||
-                user.permissions?.includes('PERM_SUPER_ADMIN') ||
-                user.roles?.includes('SUPER_ADMIN') ||
-                (user as any).role === 'SUPER_ADMIN';
-
-            if (!isSuperAdmin) {
-                const accessibleSites = await siteService.getAccessibleSites(null, user);
-                const permittedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
-                if (!permittedSiteIds.has(device.siteId)) {
-                    throw new ForbiddenError('You do not have access to this device or its site', 'FORBIDDEN_SITE_ACCESS');
-                }
-            }
+        // Multi-tenant & scope check: Ensure user has access to device
+        if (user && device.id) {
+            await accessScopeResolver.assertAccess(user, { type: 'device', id: device.id });
         }
 
         // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)

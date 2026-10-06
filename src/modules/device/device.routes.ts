@@ -84,7 +84,7 @@ router.post(
  */
 router.get(
     '/',
-    requireSiteAccess(),
+    requireSiteAccess({ allowNavSite: true }),
     catchAsync(DeviceController.getAll)
 );
 

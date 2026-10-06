@@ -9,6 +9,7 @@ import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
+import { isSuperAdminUser, BMSUser } from '../../common/utils/api-client';
 
 const tenantService = new TenantService();
 const zoneService = new ZoneService();
@@ -339,9 +340,27 @@ export class SiteService {
   /**
    * Get all sites with pagination
    */
-  async findAll(page: number, pageSize: number, filters?: SiteQueryParams) {
-    const skip = (page - 1) * pageSize;
-    const { data, total } = await this.repository.findAll(skip, pageSize, filters);
+  async findAll(page: number = 1, pageSize: number = 20, filters?: SiteQueryParams, user?: BMSUser) {
+    const p = page > 0 ? page : 1;
+    const ps = pageSize > 0 ? pageSize : 20;
+    const skip = (p - 1) * ps;
+    let permittedSiteIds: number[] | undefined;
+    let tenantIdFilter: string | undefined = filters?.tenantId;
+
+    if (user && !isSuperAdminUser(user)) {
+      if (user.tenantId) {
+        tenantIdFilter = user.tenantId;
+      }
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.operationalSiteIds !== null) {
+        permittedSiteIds = scope.operationalSiteIds;
+      }
+    }
+
+    const { data, total } = await this.repository.findAll(skip, pageSize, {
+      ...filters,
+      tenantId: tenantIdFilter,
+    }, permittedSiteIds);
     return { data: data.map(sanitizeSite), total };
   }
 
@@ -477,8 +496,19 @@ export class SiteService {
   /**
    * Get sites by tenant
    */
-  async findByTenant(tenantId: string) {
+  async findByTenant(tenantId: string, user?: BMSUser) {
     await tenantService.findById(tenantId);
+    if (user && !isSuperAdminUser(user)) {
+      if (user.tenantId && user.tenantId !== tenantId) {
+        throw new ForbiddenError('Access denied: You cannot view sites for another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.operationalSiteIds !== null) {
+        if (scope.operationalSiteIds.length === 0) return [];
+        const sites = await this.repository.findAccessibleSites({ siteIds: scope.operationalSiteIds, tenantIds: [tenantId] }, true);
+        return sites.map(sanitizeSite);
+      }
+    }
     const sites = await this.repository.findByTenant(tenantId);
     return sites.map(sanitizeSite);
   }
@@ -486,8 +516,26 @@ export class SiteService {
   /**
    * Get sites by zone
    */
-  async findByZone(zoneId: string) {
-    await zoneService.findById(zoneId);
+  async findByZone(zoneId: string, user?: BMSUser) {
+    const zone = await zoneService.findById(zoneId);
+    if (user && !isSuperAdminUser(user)) {
+      if (user.tenantId && zone.tenantId !== user.tenantId) {
+        throw new ForbiddenError('Access denied: Zone belongs to another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.operationalSiteIds !== null) {
+        if (scope.operationalSiteIds.length === 0) return [];
+        const sites = await prisma.site.findMany({
+          where: { zoneId, id: { in: scope.operationalSiteIds }, isActive: true },
+          include: {
+            tenant: { select: { id: true, name: true } },
+            zone: { select: { id: true, name: true } },
+            areaRef: { select: { id: true, name: true } },
+          },
+        });
+        return sites.map(sanitizeSite);
+      }
+    }
     const sites = await this.repository.findByZone(zoneId);
     return sites.map(sanitizeSite);
   }
@@ -495,8 +543,26 @@ export class SiteService {
   /**
    * Get sites by area
    */
-  async findByArea(areaId: string) {
-    await areaService.findById(areaId);
+  async findByArea(areaId: string, user?: BMSUser) {
+    const area = await areaService.findById(areaId);
+    if (user && !isSuperAdminUser(user)) {
+      if (user.tenantId && area.tenantId !== user.tenantId) {
+        throw new ForbiddenError('Access denied: Area belongs to another tenant', 'CROSS_TENANT_ACCESS_DENIED');
+      }
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.operationalSiteIds !== null) {
+        if (scope.operationalSiteIds.length === 0) return [];
+        const sites = await prisma.site.findMany({
+          where: { areaId, id: { in: scope.operationalSiteIds }, isActive: true },
+          include: {
+            tenant: { select: { id: true, name: true } },
+            zone: { select: { id: true, name: true } },
+            areaRef: { select: { id: true, name: true } },
+          },
+        });
+        return sites.map(sanitizeSite);
+      }
+    }
     const sites = await this.repository.findByArea(areaId);
     return sites.map(sanitizeSite);
   }

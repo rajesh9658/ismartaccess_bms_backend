@@ -43,19 +43,36 @@ export class TicketRepository {
       from?: Date;
       to?: Date;
     },
-    userRoles?: string[]
+    userRoles?: string[],
+    permittedDeviceIds?: number[]
   ) {
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
     const where: Prisma.TicketWhereInput = {
       siteId,
       ...(filters?.status && { status: filters.status }),
       ...(filters?.priority && { priority: filters.priority }),
       ...(filters?.areaId && { areaId: filters.areaId }),
-      ...(filters?.deviceId && { deviceId: filters.deviceId }),
       ...(filters?.buildingId && { buildingId: filters.buildingId }),
       ...(filters?.assignedToUserId && { assignedToUserId: filters.assignedToUserId }),
       ...(filters?.from && { createdAt: { gte: filters.from } }),
       ...(filters?.to && { createdAt: { lte: filters.to } }),
     };
+
+    if (permittedDeviceIds !== undefined) {
+      if (filters?.deviceId !== undefined) {
+        if (!permittedDeviceIds.includes(filters.deviceId)) {
+          return { data: [], total: 0 };
+        }
+        where.deviceId = filters.deviceId;
+      } else {
+        where.deviceId = { in: permittedDeviceIds };
+      }
+    } else if (filters?.deviceId) {
+      where.deviceId = filters.deviceId;
+    }
     
     const [data, total] = await Promise.all([
       prisma.ticket.findMany({

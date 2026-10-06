@@ -3,6 +3,8 @@ import { CreateZoneInput, UpdateZoneInput } from './zone.dto';
 import { Prisma, ZoneStatus } from '../../generated/prisma/client';
 import { BMSUser } from '../../common/utils/api-client';
 
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
+
 export class ZoneRepository {
   /**
    * Create a new zone
@@ -118,16 +120,18 @@ export class ZoneRepository {
       user?.roles?.includes('SUPER_ADMIN');
 
     let scopedTenantIds: string[] | undefined;
-    if (!isSuperAdmin && user && !tenantId) {
-      scopedTenantIds = [];
-      if (user.tenantId) scopedTenantIds.push(user.tenantId);
-      if (user.id) {
-        const dbUser = await prisma.user.findUnique({
-          where: { id: user.id },
-          select: { tenantId: true, scopeType: true, scopeId: true },
-        });
-        if (dbUser?.tenantId && !scopedTenantIds.includes(dbUser.tenantId)) {
-          scopedTenantIds.push(dbUser.tenantId);
+    let allowedSiteIds: number[] | undefined;
+
+    if (!isSuperAdmin && user) {
+      if (tenantId && user.tenantId && tenantId !== user.tenantId) {
+        return { data: [], total: 0 };
+      }
+      scopedTenantIds = user.tenantId ? [user.tenantId] : undefined;
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.operationalSiteIds !== null) {
+        allowedSiteIds = Array.from(new Set([...(scope.operationalSiteIds || []), ...(scope.navSiteIds || [])]));
+        if (allowedSiteIds.length === 0) {
+          return { data: [], total: 0 };
         }
       }
     }
@@ -136,6 +140,7 @@ export class ZoneRepository {
       deletedAt: null,
       ...(tenantId && { tenantId }),
       ...(scopedTenantIds && scopedTenantIds.length > 0 && { tenantId: { in: scopedTenantIds } }),
+      ...(allowedSiteIds && { sites: { some: { id: { in: allowedSiteIds }, isActive: true } } }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.search && {
         OR: [

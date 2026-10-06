@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { TelemetryController } from './telemetry.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
-import { requireSiteAccess, requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
+import { requireSiteAccess, requireDeviceAccess, requireAreaAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
@@ -19,7 +19,7 @@ router.get(
 
 router.get(
   '/telemetry/area/:areaId/summary',
-  requireSiteAccess(),
+  requireAreaAccess(),
   catchAsync(TelemetryController.getAreaSummary)
 );
 

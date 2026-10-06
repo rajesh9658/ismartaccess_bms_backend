@@ -35,7 +35,7 @@ router.post(
 );
 
 // Site-scoped raw telemetry routes require site access verification
-router.use(requireSiteAccess());
+router.use('/raw-telemetry', requireSiteAccess());
 
 /**
  * GET /api/v1/sites/:siteId/raw-telemetry

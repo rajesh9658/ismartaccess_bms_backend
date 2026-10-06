@@ -6,6 +6,7 @@ import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import logger from '../common/utils/logger';
 import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
+import { userLocationMappingRepository } from '../modules/location/user-location-mapping.repository';
 
 /**
  * JWT payload structure from Spring Boot auth service
@@ -78,9 +79,13 @@ export class SocketGateway {
           role.startsWith('ROLE_') ? role.substring(5) : role
         );
 
+        const userContext = await userLocationMappingRepository.getUserLocationContext(payload.sub);
+
         socket.data.userId = payload.sub;
         socket.data.userEmail = payload.username;
         socket.data.roles = roles;
+        socket.data.tenantId = userContext?.tenantId ?? null;
+        socket.data.user = userContext;
         
         // Initialize room tracking for this socket
         this.socketRooms.set(socket.id, new Set());
@@ -160,16 +165,29 @@ export class SocketGateway {
 
       // Validate access via AccessScopeResolver
       let hasAccess = false;
-      const scope = await accessScopeResolver.resolve(userId);
+      const isSuperAdmin = socket.data.roles?.includes('SUPER_ADMIN');
 
-      if (scope.all) {
+      if (isSuperAdmin) {
         hasAccess = true;
-      } else if (type === 'site') {
-        const site = await prisma.site.findFirst({
-          where: { name: identifier },
-          select: { id: true, name: true },
-        });
-        if (site) {
+      } else {
+        const scope = await accessScopeResolver.resolve(userId);
+
+        if (type === 'site') {
+          const isNumeric = !isNaN(Number(identifier));
+          const site = await prisma.site.findFirst({
+            where: isNumeric ? { id: Number(identifier) } : { name: identifier },
+            select: { id: true, name: true, tenantId: true },
+          });
+          if (!site) {
+            socket.emit('error', { message: `Site "${identifier}" not found` });
+            return;
+          }
+          // Cross-tenant denied
+          if (socket.data.tenantId && site.tenantId !== socket.data.tenantId) {
+            socket.emit('error', { message: 'Access denied: Cross-tenant access forbidden' });
+            logger.warn(`Cross-tenant access denied: ${userId} -> ${room}`);
+            return;
+          }
           // Site rooms reject device-restricted users (no filtering option)
           if (scope.deviceIds !== null) {
             hasAccess = false;
@@ -178,16 +196,27 @@ export class SocketGateway {
           } else {
             hasAccess = true;
           }
-        } else {
-          socket.emit('error', { message: `Site "${identifier}" not found` });
-          return;
-        }
-      } else if (type === 'area') {
-        const area = await prisma.area.findUnique({
-          where: { id: parseInt(identifier) },
-          select: { siteId: true, name: true },
-        });
-        if (area) {
+        } else if (type === 'area') {
+          const areaId = parseInt(identifier);
+          if (isNaN(areaId)) {
+            socket.emit('error', { message: `Invalid area ID ${identifier}` });
+            return;
+          }
+          const area = await prisma.area.findUnique({
+            where: { id: areaId },
+            select: { siteId: true, name: true, site: { select: { tenantId: true } } },
+          });
+          if (!area) {
+            socket.emit('error', { message: `Area ${identifier} not found` });
+            return;
+          }
+          // Cross-tenant denied
+          if (socket.data.tenantId && area.site?.tenantId !== socket.data.tenantId) {
+            socket.emit('error', { message: 'Access denied: Cross-tenant access forbidden' });
+            logger.warn(`Cross-tenant access denied: ${userId} -> ${room}`);
+            return;
+          }
+          // Area rooms reject device-restricted users
           if (scope.deviceIds !== null) {
             hasAccess = false;
           } else if (scope.operationalSiteIds !== null) {
@@ -195,27 +224,26 @@ export class SocketGateway {
           } else {
             hasAccess = true;
           }
-        } else {
-          socket.emit('error', { message: `Area ${identifier} not found` });
-          return;
-        }
-      } else if (type === 'device') {
-        const devId = parseInt(identifier);
-        const device = await prisma.device.findUnique({
-          where: { id: devId },
-          select: { id: true, siteId: true, name: true, sochiotDeviceIds: true },
-        });
-        if (device && device.siteId) {
-          if (scope.deviceIds !== null) {
-            hasAccess = scope.deviceIds.includes(device.id);
-          } else if (scope.operationalSiteIds !== null) {
-            hasAccess = scope.operationalSiteIds.includes(device.siteId);
-          } else {
-            hasAccess = true;
+        } else if (type === 'device') {
+          const devId = parseInt(identifier);
+          if (isNaN(devId)) {
+            socket.emit('error', { message: `Invalid device ID ${identifier}` });
+            return;
           }
-        } else {
-          socket.emit('error', { message: `Device ${identifier} not found` });
-          return;
+          try {
+            const userObj = {
+              id: userId,
+              tenantId: socket.data.tenantId,
+              role: 'USER',
+              roles: socket.data.roles || [],
+              locationRestricted: socket.data.user?.locationRestricted ?? true,
+            };
+            await accessScopeResolver.assertAccess(userObj as any, { type: 'device', id: devId });
+            hasAccess = true;
+          } catch (err: any) {
+            hasAccess = false;
+            logger.warn(`Device room access rejected by resolver: ${userId} -> ${room}: ${err?.message}`);
+          }
         }
       }
 

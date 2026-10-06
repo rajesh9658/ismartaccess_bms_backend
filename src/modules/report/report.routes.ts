@@ -12,7 +12,7 @@ router.use(authenticate);
 
 // Site-level report CRUD
 router.post('/', requireSiteAccess(), requirePermission('report:generate'), catchAsync(ReportController.create));
-router.get('/', requireSiteAccess(), requirePermission('report:read'), catchAsync(ReportController.getAll));
+router.get('/', requireSiteAccess({ allowNavSite: true }), requirePermission('report:read'), catchAsync(ReportController.getAll));
 
 // Report-scoped routes
 router.use('/:reportId', requireReportAccess());

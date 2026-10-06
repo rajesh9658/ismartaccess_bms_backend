@@ -12,7 +12,7 @@ router.use(authenticate);
 
 // Site-level ticket CRUD
 router.post('/', requireSiteAccess(), requirePermission('ticket:write'), catchAsync(TicketController.create));
-router.get('/', requireSiteAccess(), requirePermission('ticket:read'), catchAsync(TicketController.getAll));
+router.get('/', requireSiteAccess({ allowNavSite: true }), requirePermission('ticket:read'), catchAsync(TicketController.getAll));
 
 // Ticket-scoped routes
 router.use('/:ticketId', requireTicketAccess());

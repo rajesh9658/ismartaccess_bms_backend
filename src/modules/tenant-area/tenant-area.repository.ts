@@ -1,6 +1,8 @@
 import { prisma } from '../../config/prisma';
 import { CreateTenantAreaInput, UpdateTenantAreaInput } from './tenant-area.dto';
 import { Prisma, AreaStatus } from '../../generated/prisma/client';
+import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 export class TenantAreaRepository {
   /**
@@ -105,12 +107,34 @@ export class TenantAreaRepository {
       status?: AreaStatus;
       search?: string;
       tenantId?: string;
-    }
+    },
+    user?: BMSUser
   ) {
+    const isSuperAdmin = !user || isSuperAdminUser(user);
+
+    let scopedTenantIds: string[] | undefined;
+    let allowedSiteIds: number[] | undefined;
+
+    if (!isSuperAdmin && user) {
+      if (filters?.tenantId && user.tenantId && filters.tenantId !== user.tenantId) {
+        return { data: [], total: 0 };
+      }
+      scopedTenantIds = user.tenantId ? [user.tenantId] : undefined;
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.operationalSiteIds !== null) {
+        allowedSiteIds = Array.from(new Set([...(scope.operationalSiteIds || []), ...(scope.navSiteIds || [])]));
+        if (allowedSiteIds.length === 0) {
+          return { data: [], total: 0 };
+        }
+      }
+    }
+
     const where: Prisma.TenantAreaWhereInput = {
       deletedAt: null,
       ...(zoneId && { zoneId }),
       ...(filters?.tenantId && { tenantId: filters.tenantId }),
+      ...(scopedTenantIds && scopedTenantIds.length > 0 && { tenantId: { in: scopedTenantIds } }),
+      ...(allowedSiteIds && { sites: { some: { id: { in: allowedSiteIds }, isActive: true } } }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.search && {
         OR: [

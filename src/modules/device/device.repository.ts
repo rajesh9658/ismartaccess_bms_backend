@@ -569,10 +569,16 @@ export class DeviceRepository {
       search?: string;
       templateName?: string;
       include?: string;
-    }
+    },
+    permittedDeviceIds?: number[]
   ) {
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
     const where: Prisma.DeviceWhereInput = {
       siteId,
+      ...(permittedDeviceIds !== undefined && { id: { in: permittedDeviceIds } }),
       ...(filters?.category && { category: filters.category }),
       ...(filters?.areaId && { areaId: filters.areaId }),
       ...(filters?.buildingId && { buildingId: filters.buildingId }),
@@ -623,8 +629,13 @@ export class DeviceRepository {
       siteId?: number;
       include?: string;
     },
-    permittedSiteIds?: number[]
+    permittedSiteIds?: number[],
+    permittedDeviceIds?: number[]
   ) {
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
     let siteCondition: any = undefined;
 
     if (permittedSiteIds !== undefined) {
@@ -643,6 +654,7 @@ export class DeviceRepository {
 
     const where: Prisma.DeviceWhereInput = {
       ...(siteCondition !== undefined && { siteId: siteCondition }),
+      ...(permittedDeviceIds !== undefined && { id: { in: permittedDeviceIds } }),
       ...(filters?.category && { category: filters.category }),
       ...(filters?.areaId && { areaId: filters.areaId }),
       ...(filters?.buildingId && { buildingId: filters.buildingId }),

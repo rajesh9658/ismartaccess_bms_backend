@@ -27,7 +27,7 @@ router.post(
  */
 router.get(
   '/',
-  requireSiteAccess(),
+  requireSiteAccess({ allowNavSite: true }),
   catchAsync(AssetController.getAll)
 );
 
@@ -37,7 +37,7 @@ router.get(
  */
 router.get(
   '/hierarchy',
-  requireSiteAccess(),
+  requireSiteAccess({ allowNavSite: true }),
   catchAsync(AssetController.getHierarchy)
 );
 
@@ -47,7 +47,7 @@ router.get(
  */
 router.get(
   '/stats',
-  requireSiteAccess(),
+  requireSiteAccess({ allowNavSite: true }),
   catchAsync(AssetController.getStats)
 );
 
@@ -57,7 +57,7 @@ router.get(
  */
 router.get(
   '/types/:assetType',
-  requireSiteAccess(),
+  requireSiteAccess({ allowNavSite: true }),
   catchAsync(AssetController.getByType)
 );
 

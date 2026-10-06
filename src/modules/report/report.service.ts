@@ -284,11 +284,12 @@ export class ReportService {
       status?: any;
       from?: Date;
       to?: Date;
-    }
+    },
+    permittedDeviceIds?: number[]
   ) {
     await siteService.findById(siteId);
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(siteId, skip, pageSize, filters);
+    return this.repository.findAll(siteId, skip, pageSize, filters, permittedDeviceIds);
   }
   
   async getReportById(siteId: number, reportId: number) {

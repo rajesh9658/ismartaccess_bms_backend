@@ -20,7 +20,7 @@ import { userLocationMappingRepository } from '../../modules/location/user-locat
  *   - Restricted user → siteId must be in operationalSiteIds; else 403.
  *   - Restricted user with empty operationalSiteIds → 403 always.
  */
-export function requireSiteAccess() {
+export function requireSiteAccess(options?: { allowNavSite?: boolean }) {
   const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     const user = (req as AuthenticatedRequest).user;
     if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
@@ -43,21 +43,81 @@ export function requireSiteAccess() {
         return next();
       }
 
-      if (!scope.operationalSiteIds.includes(siteId)) {
-        logger.warn('BOLA blocked: site not in operationalSiteIds', {
-          userId: user.id,
-          siteId,
-        });
-        return next(new ForbiddenError(`Access denied to site ${siteId}`, 'FORBIDDEN_SITE_ACCESS'));
+      if (scope.operationalSiteIds.includes(siteId)) {
+        (req as AuthenticatedRequest).siteId = siteId;
+        return next();
       }
 
-      (req as AuthenticatedRequest).siteId = siteId;
-      return next();
+      if (options?.allowNavSite && (scope.deviceIds !== null || scope.assetIds !== null)) {
+        if (scope.navSiteIds.includes(siteId)) {
+          (req as AuthenticatedRequest).siteId = siteId;
+          return next();
+        }
+      }
+
+      logger.warn('BOLA blocked: site not in operationalSiteIds', {
+        userId: user.id,
+        siteId,
+        url: req.originalUrl,
+        options,
+        navSiteIds: scope.navSiteIds,
+        deviceIds: scope.deviceIds,
+        operationalSiteIds: scope.operationalSiteIds,
+      });
+      return next(new ForbiddenError(`Access denied to site ${siteId}`, 'FORBIDDEN_SITE_ACCESS'));
     } catch (err) {
       return next(err);
     }
   };
   (guard as any).scopeGuard = 'site';
+  return guard;
+}
+
+/**
+ * requireZoneAccess() — scope-aware zone guard
+ */
+export function requireZoneAccess() {
+  const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    const user = (req as AuthenticatedRequest).user;
+    if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
+    if (isSuperAdminUser(user)) return next();
+
+    const rawZoneId = req.params.zoneId ?? (req.query.zoneId as string) ?? req.body?.zoneId;
+    if (!rawZoneId) return next();
+    const zoneId = String(rawZoneId);
+
+    try {
+      await accessScopeResolver.assertAccess(user, { type: 'zone', id: zoneId });
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+  (guard as any).scopeGuard = 'zone';
+  return guard;
+}
+
+/**
+ * requireAreaAccess() — scope-aware tenant area guard
+ */
+export function requireAreaAccess() {
+  const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    const user = (req as AuthenticatedRequest).user;
+    if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
+    if (isSuperAdminUser(user)) return next();
+
+    const rawAreaId = req.params.areaId ?? (req.query.areaId as string) ?? req.body?.areaId;
+    if (!rawAreaId) return next();
+    const areaId = String(rawAreaId);
+
+    try {
+      await accessScopeResolver.assertAccess(user, { type: 'tenantArea', id: areaId });
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+  (guard as any).scopeGuard = 'area';
   return guard;
 }
 
@@ -374,5 +434,27 @@ export function requireAssetAccess() {
     }
   };
   (guard as any).scopeGuard = 'asset';
+  return guard;
+}
+
+/**
+ * requireTenantAccess() — scope-aware tenant guard.
+ */
+export function requireTenantAccess() {
+  const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    const user = (req as AuthenticatedRequest).user;
+    if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
+    if (isSuperAdminUser(user)) return next();
+
+    const rawTenantId = req.params.tenantId ?? req.params.id ?? (req.query.tenantId as string) ?? req.body?.tenantId;
+    if (rawTenantId === undefined || rawTenantId === null || rawTenantId === '') return next();
+
+    if (user.tenantId && user.tenantId !== String(rawTenantId)) {
+      return next(new ForbiddenError(`Access denied to tenant ${rawTenantId}`, 'FORBIDDEN_TENANT_ACCESS'));
+    }
+
+    return next();
+  };
+  (guard as any).scopeGuard = 'tenant';
   return guard;
 }

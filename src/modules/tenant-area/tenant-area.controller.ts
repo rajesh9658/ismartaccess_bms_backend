@@ -40,7 +40,7 @@ export class TenantAreaController {
       status: status as any,
       search: search as string,
       tenantId,
-    });
+    }, req.user);
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);
@@ -61,7 +61,7 @@ export class TenantAreaController {
     const { data, total } = await tenantAreaService.findAllByTenant(tenantId, page, pageSize, {
       status: status as any,
       search: search as string,
-    });
+    }, req.user);
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);

@@ -30,6 +30,18 @@ router.get(
   catchAsync(TenantController.getAll)
 );
 
+import { SiteController } from '../site/site.controller';
+
+/**
+ * GET /api/v1/tenants/:tenantId/sites
+ * Get sites by tenant
+ */
+router.get(
+  '/:tenantId/sites',
+  requirePermission('site:read'),
+  catchAsync(SiteController.getByTenant)
+);
+
 /**
  * GET /api/v1/tenants/:tenantId
  * Get tenant by ID

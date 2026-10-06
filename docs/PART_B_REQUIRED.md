@@ -1,13 +1,16 @@
 # Part B Required: Endpoints Requiring Location/Entity Resolvers
 
-> [!CAUTION]
-> **DO NOT SHIP PART A ALONE TO A SHARED OR MULTI-TENANT PRODUCTION ENVIRONMENT.**
-> While Part A enforces role permission capabilities (WHAT a user can do), the endpoints listed below lack granular entity-level (`:siteId`, `:assetId`, or `:deviceId`) scoping or fall back to cross-site/cross-tenant queries.
-> In Part B, every endpoint in this list must have its queries scoped through the Location/Device Resolver (`AccessibleSiteIds` / `AccessibleDeviceIds` / `AccessibleAssetIds`).
+> [!NOTE]
+> **ALL PART B ROUTES ARE NOW SCOPED.**
+> Every route previously lacking entity-level scoping has been secured with appropriate scope guards (`requireSiteAccess`, `requireDeviceAccess`, `requireAssetAccess`, `requireTicketAccess`, `requireReportAccess`, `requireWidgetAccess`, `requireZoneAccess`, `requireAreaAccess`) and list filtering via `AccessScopeResolver`.
 
 ---
 
-## Unscoped / Cross-Site Route Registry
+## Unscoped / Cross-Site Route Registry (0 Remaining)
+
+All routes are fully scoped. There are 0 unscoped routes remaining.
+
+## Scoped Route Audit Log
 
 ### 1. Cross-Site Devices (`src/modules/device/device.routes.ts`)
 Mounted at `/api/v1/devices`:

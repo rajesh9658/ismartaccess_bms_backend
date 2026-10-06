@@ -6,6 +6,8 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
+
 const reportService = new ReportService();
 
 /**
@@ -34,13 +36,28 @@ export class ReportController {
     
     const fromDate = from ? new Date(from) : undefined;
     const toDate = to ? new Date(to) : undefined;
+
+    const user = (req as any).user;
+    let permittedDeviceIds: number[] | undefined = undefined;
+    if (user?.id && user.role !== 'SUPER_ADMIN' && !user.isRootUser) {
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.deviceIds !== null) {
+        permittedDeviceIds = scope.deviceIds;
+      }
+    }
     
-    const { data, total } = await reportService.getReports(siteId, page, pageSize, {
-      reportType,
-      status,
-      from: fromDate,
-      to: toDate,
-    });
+    const { data, total } = await reportService.getReports(
+      siteId,
+      page,
+      pageSize,
+      {
+        reportType,
+        status,
+        from: fromDate,
+        to: toDate,
+      },
+      permittedDeviceIds
+    );
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);

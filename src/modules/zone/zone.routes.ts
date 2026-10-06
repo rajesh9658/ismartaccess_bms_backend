@@ -4,10 +4,26 @@ import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
 import { catchAsync } from '../../common/utils/catchAsync';
 
+import { requireZoneAccess } from '../../common/middleware/requireScopeAccess';
+import { SiteController } from '../site/site.controller';
+
 const router = Router({ mergeParams: true });
 
 // All zone routes require authentication
 router.use(authenticate);
+
+/**
+ * GET /api/v1/zones/:zoneId/sites
+ * Get sites by zone
+ */
+router.get(
+  '/:zoneId/sites',
+  requirePermission('site:read'),
+  catchAsync(SiteController.getByZone)
+);
+
+// Zone-scoped routes
+router.use('/:zoneId', requireZoneAccess());
 
 /**
  * POST /api/v1/tenants/:tenantId/zones

@@ -14,35 +14,63 @@ export class EnergyGroupRepository {
     });
   }
 
-  async findAll(siteId: number, skip: number, take: number) {
+  async findAll(siteId: number, skip: number, take: number, permittedDeviceIds?: number[]) {
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+
+    const where: any = { siteId };
+    if (permittedDeviceIds !== undefined) {
+      where.devices = { some: { id: { in: permittedDeviceIds } } };
+    }
+
+    const deviceWhere: any = { isActive: true };
+    if (permittedDeviceIds !== undefined) {
+      deviceWhere.id = { in: permittedDeviceIds };
+    }
+
     const [data, total] = await Promise.all([
       prisma.energyGroup.findMany({
-        where: { siteId },
+        where,
         skip,
         take,
         orderBy: { displayOrder: 'asc' },
         include: {
           devices: {
-            where: { isActive: true },
+            where: deviceWhere,
             select: { id: true, name: true, category: true },
           },
         },
       }),
-      prisma.energyGroup.count({ where: { siteId } }),
+      prisma.energyGroup.count({ where }),
     ]);
 
     return { data, total };
   }
 
-  async findById(siteId: number, groupId: number) {
+  async findById(siteId: number, groupId: number, permittedDeviceIds?: number[]) {
+    if (permittedDeviceIds !== undefined && permittedDeviceIds.length === 0) {
+      return null;
+    }
+
+    const where: any = {
+      id: groupId,
+      siteId,
+    };
+    if (permittedDeviceIds !== undefined) {
+      where.devices = { some: { id: { in: permittedDeviceIds } } };
+    }
+
+    const deviceWhere: any = { isActive: true };
+    if (permittedDeviceIds !== undefined) {
+      deviceWhere.id = { in: permittedDeviceIds };
+    }
+
     return prisma.energyGroup.findFirst({
-      where: {
-        id: groupId,
-        siteId,
-      },
+      where,
       include: {
         devices: {
-          where: { isActive: true },
+          where: deviceWhere,
           include: {
             profile: {
               select: { name: true, fieldMappings: true },

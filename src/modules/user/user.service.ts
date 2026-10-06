@@ -152,6 +152,10 @@ export class UserService {
       scopeId = tenantId;
     }
 
+    if (scopeType && scopeId) {
+      await this.validateScope(scopeType, scopeId, executorUser);
+    }
+
     // Create user in BMS
     const bmsUser = await this.repository.create({
       tenantId,
@@ -291,7 +295,7 @@ export class UserService {
    * Get users by scope
    */
   async getUsersByScope(scopeType: ScopeType, scopeId: string, executor?: BMSUser) {
-    await this.validateScope(scopeType, scopeId);
+    await this.validateScope(scopeType, scopeId, executor);
     const isSuperAdmin = executor ? isSuperAdminUser(executor) : false;
     if (!isSuperAdmin && executor?.tenantId) {
       if (scopeType === ScopeType.TENANT && scopeId !== executor.tenantId) {
@@ -439,7 +443,7 @@ export class UserService {
 
     // Validate new scope if provided
     if (data.scopeType && data.scopeId) {
-      await this.validateScope(data.scopeType, data.scopeId);
+      await this.validateScope(data.scopeType, data.scopeId, executor);
     }
 
     // Validate new tenantId if provided
@@ -678,27 +682,57 @@ export class UserService {
   }
 
   /**
-   * Validate scope exists
+   * Validate scope exists and belongs to caller's tenant
    */
-  private async validateScope(scopeType: ScopeType, scopeId: string): Promise<void> {
-    // TODO(Part B): scopeType/scopeId on user create/update are not yet validated against caller's tenant hierarchy.
-    // In Part A, we only verify entity existence. In Part B, verify node belongs to caller's tenant.
+  private async validateScope(scopeType: ScopeType, scopeId: string, caller?: BMSUser): Promise<void> {
+    const isSuperAdmin = caller && (
+      caller.isRootUser ||
+      caller.permissions?.includes('PERM_SUPER_ADMIN') ||
+      caller.roles?.includes('SUPER_ADMIN') ||
+      (caller as any).role === 'SUPER_ADMIN'
+    );
+
+    const callerTenantId = caller?.tenantId;
+
     switch (scopeType) {
-      case ScopeType.TENANT:
-        await tenantService.findById(scopeId);
+      case ScopeType.TENANT: {
+        const tenant = await tenantService.findById(scopeId);
+        if (!isSuperAdmin && callerTenantId && tenant.id !== callerTenantId) {
+          throw new ForbiddenError('Cannot assign scope outside your tenant', 'FORBIDDEN_SCOPE_ASSIGNMENT');
+        }
         break;
-      case ScopeType.ZONE:
-        await zoneService.findById(scopeId);
+      }
+      case ScopeType.ZONE: {
+        const zone = await zoneService.findById(scopeId);
+        if (!isSuperAdmin && callerTenantId && zone.tenantId !== callerTenantId) {
+          throw new ForbiddenError('Cannot assign zone outside your tenant', 'FORBIDDEN_SCOPE_ASSIGNMENT');
+        }
         break;
-      case ScopeType.AREA:
-        await areaService.findById(scopeId);
+      }
+      case ScopeType.AREA: {
+        const area = await areaService.findById(scopeId);
+        if (!isSuperAdmin && callerTenantId && area.tenantId !== callerTenantId) {
+          throw new ForbiddenError('Cannot assign area outside your tenant', 'FORBIDDEN_SCOPE_ASSIGNMENT');
+        }
         break;
-      case ScopeType.SITE:
-        await siteService.findById(Number(scopeId));
+      }
+      case ScopeType.SITE: {
+        const site = await siteService.findById(Number(scopeId));
+        if (!isSuperAdmin && callerTenantId && site.tenantId !== callerTenantId) {
+          throw new ForbiddenError('Cannot assign site outside your tenant', 'FORBIDDEN_SCOPE_ASSIGNMENT');
+        }
         break;
-      case ScopeType.ASSET:
-        await assetService.findById(scopeId);
+      }
+      case ScopeType.ASSET: {
+        const asset = await assetService.findById(scopeId);
+        if (!isSuperAdmin && callerTenantId) {
+          const site = await siteService.findById(asset.siteId);
+          if (site.tenantId !== callerTenantId) {
+            throw new ForbiddenError('Cannot assign asset outside your tenant', 'FORBIDDEN_SCOPE_ASSIGNMENT');
+          }
+        }
         break;
+      }
     }
   }
 

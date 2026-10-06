@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { AssetService } from './asset.service';
-import { SiteService } from '../site/site.service';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { createAssetSchema, updateAssetSchema, assetQuerySchema } from './asset.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -9,10 +9,9 @@ import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 
 const assetService = new AssetService();
-const siteService = new SiteService();
 
 export class AssetController {
-  private static async verifySiteAccess(req: AuthenticatedRequest, siteId: number): Promise<void> {
+  private static async verifySiteAccess(req: AuthenticatedRequest, siteId: number, allowNavSite = false): Promise<void> {
     const user = req.user;
     const isSuperAdmin = Boolean(
       user?.isRootUser ||
@@ -20,10 +19,15 @@ export class AssetController {
       user?.roles?.includes('SUPER_ADMIN') ||
       (user as any)?.role === 'SUPER_ADMIN'
     );
-    if (!isSuperAdmin) {
-      const accessibleSites = await siteService.getAccessibleSites(null, user);
-      const permittedSiteIds = accessibleSites.map((s: any) => s.id);
-      if (!permittedSiteIds.includes(siteId)) {
+    if (!isSuperAdmin && user?.id) {
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (allowNavSite && (scope.deviceIds !== null || scope.assetIds !== null)) {
+        if (scope.navSiteIds.includes(siteId)) {
+          return;
+        }
+      }
+      const permittedSites = scope.operationalSiteIds;
+      if (permittedSites !== null && !permittedSites.includes(siteId)) {
         throw new ForbiddenError('You do not have access to this site or its assets', 'FORBIDDEN_SITE_ACCESS');
       }
     }
@@ -79,25 +83,33 @@ export class AssetController {
     );
 
     let permittedSiteIds: number[] | undefined = undefined;
+    let permittedAssetIds: string[] | undefined = undefined;
 
-    if (!isSuperAdmin) {
-      const accessibleSites = await siteService.getAccessibleSites(null, user);
-      permittedSiteIds = accessibleSites.map((s: any) => s.id);
-
-      // If user has access to zero sites, return empty list immediately
-      if (permittedSiteIds.length === 0) {
-        sendSuccess(res, [], buildMeta(0, page, pageSize));
-        return;
+    if (!isSuperAdmin && user?.id) {
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.assetIds !== null) {
+        permittedAssetIds = scope.assetIds;
       }
 
-      // If a specific siteId was requested, verify user has permission for that site
-      if (siteId !== undefined && !permittedSiteIds.includes(siteId)) {
-        sendSuccess(res, [], buildMeta(0, page, pageSize));
-        return;
+      if (scope.operationalSiteIds !== null) {
+        const allowedSites = Array.from(new Set([...scope.operationalSiteIds, ...scope.navSiteIds]));
+        permittedSiteIds = allowedSites;
+
+        // If user has access to zero sites, return empty list immediately
+        if (permittedSiteIds.length === 0) {
+          sendSuccess(res, [], buildMeta(0, page, pageSize));
+          return;
+        }
+
+        // If a specific siteId was requested, verify user has permission for that site
+        if (siteId !== undefined && !permittedSiteIds.includes(siteId)) {
+          sendSuccess(res, [], buildMeta(0, page, pageSize));
+          return;
+        }
       }
     }
 
-    const { data, total } = await assetService.findAll(siteId, page, pageSize, filters, permittedSiteIds);
+    const { data, total } = await assetService.findAll(siteId, page, pageSize, filters, permittedSiteIds, permittedAssetIds);
     const meta = buildMeta(total, page, pageSize);
 
     sendSuccess(res, data, meta);
@@ -135,7 +147,7 @@ export class AssetController {
   static getOne = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
     const asset = await assetService.findById(assetId);
-    await AssetController.verifySiteAccess(req, asset.siteId);
+    await AssetController.verifySiteAccess(req, asset.siteId, true);
     sendSuccess(res, asset);
   });
 
@@ -146,7 +158,7 @@ export class AssetController {
   static getTree = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
     const asset = await assetService.findById(assetId);
-    await AssetController.verifySiteAccess(req, asset.siteId);
+    await AssetController.verifySiteAccess(req, asset.siteId, true);
     const tree = await assetService.getHierarchy(asset.siteId, assetId);
     sendSuccess(res, tree);
   });
@@ -158,7 +170,7 @@ export class AssetController {
   static getDevices = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const assetId = req.params.assetId as string;
     const asset = await assetService.findById(assetId);
-    await AssetController.verifySiteAccess(req, asset.siteId);
+    await AssetController.verifySiteAccess(req, asset.siteId, true);
     const devices = await assetService.getDevicesUnderAsset(assetId);
     sendSuccess(res, devices);
   });

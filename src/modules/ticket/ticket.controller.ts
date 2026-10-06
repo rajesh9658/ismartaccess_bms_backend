@@ -12,6 +12,8 @@ import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
 
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
+
 const ticketService = new TicketService();
 
 /**
@@ -41,6 +43,15 @@ export class TicketController {
     
     const fromDate = from ? new Date(from) : undefined;
     const toDate = to ? new Date(to) : undefined;
+
+    const user = (req as any).user;
+    let permittedDeviceIds: number[] | undefined = undefined;
+    if (user?.id && user.role !== 'SUPER_ADMIN' && !user.isRootUser) {
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.deviceIds !== null) {
+        permittedDeviceIds = scope.deviceIds;
+      }
+    }
     
     const { data, total } = await ticketService.getTickets(
       siteId,
@@ -56,7 +67,8 @@ export class TicketController {
         from: fromDate,
         to: toDate,
       },
-      req.user?.roles
+      req.user?.roles,
+      permittedDeviceIds
     );
     const meta = buildMeta(total, page, pageSize);
     

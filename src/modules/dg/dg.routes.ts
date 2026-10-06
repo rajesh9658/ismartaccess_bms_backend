@@ -15,7 +15,7 @@ router.post('/devices/:deviceId/dg/start', requireDeviceAccess(), requirePermiss
 router.post('/devices/:deviceId/dg/stop', requireDeviceAccess(), requirePermission('dg:write'), catchAsync(DgController.stop));
 
 // Site-scoped DG routes
-router.use(requireSiteAccess());
+router.use('/dg', requireSiteAccess());
 router.get('/dg/sessions', requirePermission('dg:read'), catchAsync(DgController.getSessions));
 router.get('/dg/sessions/:sessionId', requirePermission('dg:read'), catchAsync(DgController.getSession));
 router.get('/dg/analytics', requirePermission('dg:read'), catchAsync(DgController.getAnalytics));

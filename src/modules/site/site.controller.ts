@@ -78,7 +78,7 @@ export class SiteController {
     const { page, pageSize } = parsePagination(req.query);
     const filters = siteQuerySchema.parse(req.query);
     
-    const { data, total } = await siteService.findAll(page, pageSize, filters);
+    const { data, total } = await siteService.findAll(page, pageSize, filters, req.user);
     const meta = buildMeta(total, page, pageSize);
     
     sendSuccess(res, data, meta);
@@ -189,11 +189,11 @@ export class SiteController {
    * Get sites by tenant
    */
   static getByTenant = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const tenantId = req.params.tenantId as string;
+    const tenantId = (req.params.tenantId || req.params.id) as string;
     if (req.user && !isSuperAdminUser(req.user) && req.user.tenantId !== tenantId) {
       throw new ForbiddenError('Access denied: You do not have permission to view sites for this tenant', 'FORBIDDEN');
     }
-    const sites = await siteService.findByTenant(tenantId);
+    const sites = await siteService.findByTenant(tenantId, req.user);
     sendSuccess(res, sites);
   });
 
@@ -202,8 +202,8 @@ export class SiteController {
    * Get sites by zone
    */
   static getByZone = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const zoneId = req.params.zoneId as string;
-    const sites = await siteService.findByZone(zoneId);
+    const zoneId = (req.params.zoneId || req.params.id) as string;
+    const sites = await siteService.findByZone(zoneId, req.user);
     sendSuccess(res, sites);
   });
 
@@ -212,8 +212,8 @@ export class SiteController {
    * Get sites by area
    */
   static getByArea = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
-    const areaId = req.params.areaId as string;
-    const sites = await siteService.findByArea(areaId);
+    const areaId = (req.params.areaId || req.params.id) as string;
+    const sites = await siteService.findByArea(areaId, req.user);
     sendSuccess(res, sites);
   });
 }
