@@ -295,8 +295,9 @@ export class UserLocationMappingRepository {
   async getWidgetContext(
     widgetId: string
   ): Promise<{ id: number; deviceId: number; siteId: number | null; tenantId: string | null } | null> {
+    const isNum = !isNaN(Number(widgetId));
     const widget = await prisma.deviceWidget.findFirst({
-      where: { widgetId },
+      where: isNum ? { OR: [{ id: Number(widgetId) }, { widgetId }] } : { widgetId },
       select: {
         id: true,
         deviceId: true,

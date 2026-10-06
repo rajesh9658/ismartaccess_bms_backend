@@ -1,4 +1,4 @@
-import { SnapshotInterval } from '../generated/prisma/client';
+import { SnapshotInterval, DeviceCategory } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
 import { redis, redisKey } from '../config/redis';
 import { ReportCalculatorFactory } from '../factories/report-calculator.factory';
@@ -476,5 +476,35 @@ export class ReportService {
         data: this.convertToExcel(rows, 'Sheet1'),
       };
     }
+  }
+
+  /**
+   * Resolve deviceId for report categories filtered by scoped sites or devices
+   */
+  async resolveDeviceIdForCategories(
+    categories: DeviceCategory[],
+    filter: { siteIds?: number[]; deviceIds?: number[] }
+  ): Promise<number | null> {
+    const dev = await prisma.device.findFirst({
+      where: {
+        category: { in: categories },
+        isActive: true,
+        ...(filter.deviceIds ? { id: { in: filter.deviceIds } } : {}),
+        ...(filter.siteIds ? { siteId: { in: filter.siteIds } } : {}),
+      },
+      select: { id: true },
+    });
+    return dev?.id ?? null;
+  }
+
+  /**
+   * Get active site IDs belonging to tenant
+   */
+  async getSiteIdsForTenant(tenantId: string): Promise<number[]> {
+    const sites = await prisma.site.findMany({
+      where: { tenantId, isActive: true },
+      select: { id: true },
+    });
+    return sites.map((s) => s.id);
   }
 }

@@ -26,7 +26,38 @@ export class ReportService {
 
   async createReport(siteId: number, data: CreateReportInput, userId?: string) {
     await siteService.findById(siteId);
-    
+
+    // Validate scopeEntityId belongs to this site
+    if (data.scope === ReportScope.DEVICE) {
+      const dev = await prisma.device.findFirst({
+        where: { id: Number(data.scopeEntityId), siteId, isActive: true },
+      });
+      if (!dev) {
+        throw new NotFoundError(`Device ${data.scopeEntityId} does not belong to site ${siteId}`, 'DEVICE_NOT_FOUND');
+      }
+    } else if (data.scope === ReportScope.BUILDING) {
+      const bld = await prisma.building.findFirst({
+        where: { id: Number(data.scopeEntityId), siteId },
+      });
+      if (!bld) {
+        throw new NotFoundError(`Building ${data.scopeEntityId} does not belong to site ${siteId}`, 'BUILDING_NOT_FOUND');
+      }
+    } else if (data.scope === ReportScope.AREA) {
+      const ar = await prisma.area.findFirst({
+        where: { id: Number(data.scopeEntityId), siteId },
+      });
+      if (!ar) {
+        throw new NotFoundError(`Area ${data.scopeEntityId} does not belong to site ${siteId}`, 'AREA_NOT_FOUND');
+      }
+    } else if (data.scope === ReportScope.ENERGY_GROUP) {
+      const eg = await prisma.energyGroup.findFirst({
+        where: { id: Number(data.scopeEntityId), siteId },
+      });
+      if (!eg) {
+        throw new NotFoundError(`Energy group ${data.scopeEntityId} does not belong to site ${siteId}`, 'ENERGY_GROUP_NOT_FOUND');
+      }
+    }
+
     const report = await this.repository.create({
       ...data,
       siteId,

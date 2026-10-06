@@ -10,8 +10,10 @@ import { SiteService } from '../site/site.service';
 import { BuildingService } from '../building/building.service';
 import { AreaService } from '../area/area.service';
 import { DeviceService } from '../device/device.service';
-import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
+import { NotFoundError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { TicketStatus } from '../../generated/prisma/client';
+import { isSuperAdminUser } from '../../common/utils/api-client';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const siteService = new SiteService();
 const buildingService = new BuildingService();
@@ -40,10 +42,22 @@ export class TicketService {
     }
   }
 
-  async createTicket(siteId: number, data: CreateTicketInput, userId: string) {
+  async createTicket(siteId: number, data: CreateTicketInput, userId: string, user?: any) {
     await siteService.findById(siteId);
     await this.validateRelations(siteId, data);
     
+    if (user && !isSuperAdminUser(user)) {
+      const scope = await accessScopeResolver.resolve(user.id);
+      if (scope.deviceIds !== null) {
+        if (!data.deviceId || !scope.deviceIds.includes(data.deviceId)) {
+          throw new ForbiddenError('Device is outside your assigned device scope', 'FORBIDDEN_DEVICE_ACCESS');
+        }
+      }
+      if (scope.operationalSiteIds !== null && !scope.operationalSiteIds.includes(siteId)) {
+        throw new ForbiddenError(`Access denied to site ${siteId}`, 'FORBIDDEN_SITE_ACCESS');
+      }
+    }
+
     return this.repository.create({
       ...data,
       siteId,

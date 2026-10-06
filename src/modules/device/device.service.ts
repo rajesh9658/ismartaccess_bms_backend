@@ -1587,17 +1587,6 @@ export class DeviceService {
      * parses the values with device settings, and returns a single-device response.
      */
     async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number, user?: BMSUser) {
-        // Fast-path Redis cache check at entry point (sub-millisecond return for polling)
-        const cacheKey = redisKey('dev_latest_events', `${siteId || 'all'}_${deviceIdOrSochiotId}`);
-        try {
-            const cached = await redis.get(cacheKey);
-            if (cached) {
-                return JSON.parse(cached);
-            }
-        } catch (cacheErr) {
-            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
-        }
-
         const numericId = Number(deviceIdOrSochiotId);
         const isNumeric = !isNaN(numericId);
 
@@ -1638,6 +1627,17 @@ export class DeviceService {
         // Multi-tenant & scope check: Ensure user has access to device
         if (user && device.id) {
             await accessScopeResolver.assertAccess(user, { type: 'device', id: device.id });
+        }
+
+        // Redis cache check after access authorization
+        const cacheKey = redisKey('dev_latest_events', `${siteId || 'all'}_${deviceIdOrSochiotId}`);
+        try {
+            const cached = await redis.get(cacheKey);
+            if (cached) {
+                return JSON.parse(cached);
+            }
+        } catch (cacheErr) {
+            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
         }
 
         // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)

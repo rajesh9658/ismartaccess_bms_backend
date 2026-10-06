@@ -19,7 +19,8 @@ async function testRoleRouteMatrix() {
     savedMatrix,
     'Live role x route matrix changed! If changes were intentional, re-run matrix generator.'
   );
-  console.log('✅ Live Role x Route Matrix matches docs/ROLE_ROUTE_MATRIX.md exactly (235 routes x 15 roles)!');
+  const routeCount = liveMatrix.trim().split('\n').length - 6;
+  console.log(`✅ Live Role x Route Matrix matches docs/ROLE_ROUTE_MATRIX.md exactly (${routeCount} routes x 15 roles)!`);
 }
 
 testRoleRouteMatrix()

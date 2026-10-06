@@ -27,7 +27,7 @@ export class TicketController {
   static create = catchAsync(async (req: Request, res: Response) => {
     const siteId = Number(req.params.siteId);
     const validated = createTicketSchema.parse(req.body);
-    const ticket = await ticketService.createTicket(siteId, validated, req.user!.id);
+    const ticket = await ticketService.createTicket(siteId, validated, req.user!.id, req.user);
     sendSuccess(res, ticket);
   });
 

@@ -13,7 +13,17 @@ export const reportQuerySchema = z.object({
       }
       return val ? Number(val) : undefined;
     },
-    z.number().int().positive('deviceId must be a positive integer')
+    z.number().int().positive('deviceId must be a positive integer').optional()
+  ),
+  siteId: z.preprocess(
+    (val) => {
+      if (typeof val === 'string') {
+        const cleaned = val.replace(/^["']|["']$/g, '');
+        return cleaned ? Number(cleaned) : undefined;
+      }
+      return val ? Number(val) : undefined;
+    },
+    z.number().int().positive('siteId must be a positive integer').optional()
   ),
   startDate: z.preprocess(
     (val) => typeof val === 'string' ? val.replace(/^["']|["']$/g, '') : val,

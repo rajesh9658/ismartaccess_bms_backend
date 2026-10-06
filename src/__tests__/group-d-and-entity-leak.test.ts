@@ -10,6 +10,7 @@ import { TicketService } from '../modules/ticket/ticket.service';
 import { ReportService } from '../modules/report/report.service';
 import { UserRole, TicketStatus } from '../generated/prisma/client';
 import { BMSUser } from '../common/utils/api-client';
+import { requireSiteAccess, requireWidgetAccess } from '../common/middleware/requireScopeAccess';
 
 const siteService = new SiteService();
 const locationService = new LocationService();
@@ -73,7 +74,7 @@ async function runGroupDAndEntityLeakTests() {
   const dev2 = await prisma.device.create({
     data: { name: `Dev 2 (Unassigned)`, bmsDeviceId: `DEV-LK-2-${ts}`, siteId: site1.id, category: 'ENERGY_METER', isActive: true },
   });
-  await prisma.device.create({
+  const devForeign = await prisma.device.create({
     data: { name: `Dev Foreign`, bmsDeviceId: `DEV-LK-F-${ts}`, siteId: site2.id, category: 'ENERGY_METER', isActive: true },
   });
 
@@ -97,12 +98,29 @@ async function runGroupDAndEntityLeakTests() {
   await prisma.userLocationMapping.create({ data: { userId: userDevMaintainer.id, deviceId: dev1.id } });
 
   // User 3: Foreign User (Tenant 2)
-  await prisma.user.create({
+  const userForeign = await prisma.user.create({
     data: { email: `foreign_lk_${ts}@test.com`, name: 'Foreign', role: UserRole.ADMIN, tenantId: tenant2.id, locationRestricted: false },
   });
 
   const bmsAdmin: BMSUser = { id: userAdmin.id, tenantId: tenant1.id, role: UserRole.ADMIN, roles: [UserRole.ADMIN] } as any;
   const bmsMaintainer: BMSUser = { id: userDevMaintainer.id, tenantId: tenant1.id, role: UserRole.OPERATOR, roles: [UserRole.OPERATOR] } as any;
+  const bmsForeign: BMSUser = { id: userForeign.id, tenantId: tenant2.id, role: UserRole.ADMIN, roles: [UserRole.ADMIN] } as any;
+
+  // Widgets
+  const widget1 = await prisma.deviceWidget.create({
+    data: {
+      widgetId: `WID-1-${ts}`,
+      deviceId: dev1.id,
+      displayName: 'Widget 1',
+    },
+  });
+  const widgetForeign = await prisma.deviceWidget.create({
+    data: {
+      widgetId: `WID-F-${ts}`,
+      deviceId: devForeign.id,
+      displayName: 'Widget Foreign',
+    },
+  });
 
   // Tickets
   const ticket1 = await prisma.ticket.create({
@@ -143,6 +161,7 @@ async function runGroupDAndEntityLeakTests() {
     },
   });
 
+  try {
   console.log('--- 1. Group (d) Scoping & Leak Tests ---');
   // (a) Site queries by tenant/zone/area cannot leak cross-tenant
   const adminSites = await siteService.findByTenant(tenant1.id, bmsAdmin);
@@ -235,7 +254,201 @@ async function runGroupDAndEntityLeakTests() {
   }
   assert.strictEqual(assignedDevSucceeded, true, 'Device-restricted user accessing dev1 must succeed');
 
+  console.log('--- 4. Unscoped endpoints: /devices, batch latest events, /widgets ---');
+  // (a) /devices cross-site list scoping
+  const maintainerCrossDevs = await deviceService.findAllCrossSite(1, 10, {}, bmsMaintainer);
+  assert.strictEqual(maintainerCrossDevs.total, 1, 'Maintainer must only see 1 device across sites');
+  assert.strictEqual(maintainerCrossDevs.data[0].id, dev1.id, 'Maintainer device must be dev1');
+
+  const foreignCrossDevs = await deviceService.findAllCrossSite(1, 10, {}, bmsForeign);
+  assert.strictEqual(foreignCrossDevs.total, 1, 'Foreign admin must only see Tenant 2 devices');
+  assert.strictEqual(foreignCrossDevs.data[0].id, devForeign.id, 'Foreign admin device must be devForeign');
+
+  // (b) Batch latest events scoping
+  let dev1EventsOk = false;
+  try {
+    await deviceService.getLatestDeviceEvents(dev1.id, undefined, bmsMaintainer);
+    dev1EventsOk = true;
+  } catch (err) {
+    dev1EventsOk = false;
+  }
+  assert.strictEqual(dev1EventsOk, true, 'Maintainer can fetch latest events for mapped dev1');
+
+  let dev2EventsBlocked = false;
+  try {
+    await deviceService.getLatestDeviceEvents(dev2.id, undefined, bmsMaintainer);
+  } catch (err: any) {
+    dev2EventsBlocked = true;
+  }
+  assert.strictEqual(dev2EventsBlocked, true, 'Maintainer blocked from latest events on unmapped dev2');
+
+  let foreignDevEventsBlocked = false;
+  try {
+    await deviceService.getLatestDeviceEvents(devForeign.id, undefined, bmsMaintainer);
+  } catch (err: any) {
+    foreignDevEventsBlocked = true;
+  }
+  assert.strictEqual(foreignDevEventsBlocked, true, 'Maintainer blocked from latest events on foreign dev');
+
+  let foreignDevOk = false;
+  try {
+    await deviceService.getLatestDeviceEvents(devForeign.id, undefined, bmsForeign);
+    foreignDevOk = true;
+  } catch (err) {
+    foreignDevOk = false;
+  }
+  assert.strictEqual(foreignDevOk, true, 'Foreign admin can fetch foreign device events');
+
+  let crossTenantEventsBlocked = false;
+  try {
+    await deviceService.getLatestDeviceEvents(dev1.id, undefined, bmsForeign);
+  } catch (err: any) {
+    crossTenantEventsBlocked = true;
+  }
+  assert.strictEqual(crossTenantEventsBlocked, true, 'Foreign admin blocked from Tenant 1 device events');
+
+  // (c) Standalone /widgets scoping via requireWidgetAccess
+  const widgetGuard = requireWidgetAccess();
+  let w1MaintainerAllowed = false;
+  await widgetGuard(
+    { params: { widgetId: String(widget1.id) }, user: bmsMaintainer } as any,
+    {} as any,
+    (err?: any) => { if (!err) w1MaintainerAllowed = true; }
+  );
+  assert.strictEqual(w1MaintainerAllowed, true, 'Maintainer allowed on widget for mapped dev1');
+
+  let wForeignMaintainerBlocked = false;
+  await widgetGuard(
+    { params: { widgetId: String(widgetForeign.id) }, user: bmsMaintainer } as any,
+    {} as any,
+    (err?: any) => { if (err) wForeignMaintainerBlocked = true; }
+  );
+  assert.strictEqual(wForeignMaintainerBlocked, true, 'Maintainer blocked on foreign tenant widget');
+
+  let w1ForeignBlocked = false;
+  await widgetGuard(
+    { params: { widgetId: String(widget1.id) }, user: bmsForeign } as any,
+    {} as any,
+    (err?: any) => { if (err) w1ForeignBlocked = true; }
+  );
+  assert.strictEqual(w1ForeignBlocked, true, 'Foreign admin blocked on Tenant 1 widget');
+
+  console.log('--- 5. ?siteId= override on routes without a path siteId ---');
+  // Tenant 1 admin tries to override siteId to Tenant 2 site on /devices
+  const overrideAttempt = await deviceService.findAllCrossSite(1, 10, { siteId: site2.id }, bmsAdmin);
+  assert.strictEqual(overrideAttempt.total, 0, 'Admin cannot override ?siteId= to access foreign tenant devices');
+
+  console.log('--- 6. Header x-site-id never overrides path param ---');
+  const siteGuard = requireSiteAccess();
+  let resolvedSiteId: any = null;
+  const mockReq: any = {
+    params: { siteId: String(site1.id) },
+    headers: { 'x-site-id': String(site2.id) },
+    user: bmsAdmin,
+  };
+  await siteGuard(mockReq, {} as any, () => {
+    resolvedSiteId = mockReq.siteId;
+  });
+  assert.strictEqual(resolvedSiteId, site1.id, 'Path param siteId must take absolute precedence over x-site-id header');
+
+  console.log('--- 7. Body IDs validated for tenant/scope ownership on create/update ---');
+  // Tickets: cross-site device rejection
+  let ticketForeignDevBlocked = false;
+  try {
+    await ticketService.createTicket(
+      site1.id,
+      { title: 'T-Foreign', description: 'desc', priority: 'LOW', deviceId: devForeign.id } as any,
+      userAdmin.id,
+      bmsAdmin
+    );
+  } catch (err) {
+    ticketForeignDevBlocked = true;
+  }
+  assert.strictEqual(ticketForeignDevBlocked, true, 'Ticket creation with foreign device must be rejected');
+
+  // Tickets: restricted maintainer cannot create ticket on unassigned dev2
+  let ticketUnassignedDevBlocked = false;
+  try {
+    await ticketService.createTicket(
+      site1.id,
+      { title: 'T-Unassigned', description: 'desc', priority: 'LOW', deviceId: dev2.id } as any,
+      userDevMaintainer.id,
+      bmsMaintainer
+    );
+  } catch (err) {
+    ticketUnassignedDevBlocked = true;
+  }
+  assert.strictEqual(ticketUnassignedDevBlocked, true, 'Restricted maintainer creating ticket on unassigned dev2 must be rejected');
+
+  // Assets: cross-site parentId rejected on create
+  let assetForeignParentCreateBlocked = false;
+  try {
+    await assetService.create(
+      site1.id,
+      { name: 'Asset Cross Parent', assetType: 'EQUIPMENT', status: 'ACTIVE', sochiotDeviceIds: [], parentId: assetForeign.id },
+      userAdmin.id
+    );
+  } catch (err) {
+    assetForeignParentCreateBlocked = true;
+  }
+  assert.strictEqual(assetForeignParentCreateBlocked, true, 'Asset create with cross-site parentId must be rejected');
+
+  // Assets: cross-site parentId rejected on update
+  let assetForeignParentUpdateBlocked = false;
+  try {
+    await assetService.update(asset1.id, { parentId: assetForeign.id });
+  } catch (err) {
+    assetForeignParentUpdateBlocked = true;
+  }
+  assert.strictEqual(assetForeignParentUpdateBlocked, true, 'Asset update with cross-site parentId must be rejected');
+
+  // Devices: cross-site assetId rejected on create
+  let deviceForeignAssetBlocked = false;
+  try {
+    await deviceService.create(
+      site1.id,
+      { name: 'Dev Cross Asset', bmsDeviceId: `DEV-CA-${ts}`, category: 'ENERGY_METER', assetId: assetForeign.id } as any,
+      userAdmin.id
+    );
+  } catch (err) {
+    deviceForeignAssetBlocked = true;
+  }
+  assert.strictEqual(deviceForeignAssetBlocked, true, 'Device create with foreign assetId must be rejected');
+
+  // Reports: cross-site device scopeEntityId rejected on create
+  let reportForeignDevBlocked = false;
+  try {
+    await reportService.createReport(site1.id, {
+      title: 'Report Foreign Dev',
+      reportType: 'DAILY',
+      scope: 'DEVICE',
+      scopeEntityId: String(devForeign.id),
+      periodStart: new Date().toISOString(),
+      periodEnd: new Date().toISOString(),
+    });
+  } catch (err) {
+    reportForeignDevBlocked = true;
+  }
+  assert.strictEqual(reportForeignDevBlocked, true, 'Report create with foreign device scopeEntityId must be rejected');
+
   console.log('✅ All Group (d) & Entity Leak Tests PASSED successfully!');
+  } finally {
+    // Cleanup all created records
+    await prisma.deviceWidget.deleteMany({ where: { deviceId: { in: [dev1.id, dev2.id, devForeign.id] } } });
+    await prisma.reportDevice.deleteMany({ where: { deviceId: { in: [dev1.id, dev2.id, devForeign.id] } } });
+    await prisma.report.deleteMany({ where: { siteId: { in: [site1.id, site2.id] } } });
+    await prisma.ticket.deleteMany({ where: { siteId: { in: [site1.id, site2.id] } } });
+    await prisma.energyGroup.deleteMany({ where: { siteId: { in: [site1.id, site2.id] } } });
+    await prisma.device.deleteMany({ where: { siteId: { in: [site1.id, site2.id] } } });
+    await prisma.asset.deleteMany({ where: { siteId: { in: [site1.id, site2.id] } } });
+    await prisma.userLocationMapping.deleteMany({ where: { userId: { in: [userAdmin.id, userDevMaintainer.id, userForeign.id] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [userAdmin.id, userDevMaintainer.id, userForeign.id] } } });
+    await prisma.site.deleteMany({ where: { id: { in: [site1.id, site2.id] } } });
+    await prisma.tenantArea.deleteMany({ where: { id: { in: [area1.id, area2.id] } } });
+    await prisma.zone.deleteMany({ where: { id: { in: [zone1.id, zone2.id] } } });
+    await prisma.tenant.deleteMany({ where: { id: { in: [tenant1.id, tenant2.id] } } });
+    console.log('✅ Group (d) & entity leak test fixtures cleaned up cleanly');
+  }
 }
 
 runGroupDAndEntityLeakTests()
