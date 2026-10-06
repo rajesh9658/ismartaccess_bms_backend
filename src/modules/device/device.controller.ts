@@ -22,11 +22,10 @@ import { BadRequestError } from '../../common/errors/HttpErrors';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
 import { prisma } from '../../config/prisma';
-import { getDeviceDetails } from '../../common/utils/api-client';
-import { SiteService } from '../site/site.service';
+import { getDeviceDetails, isSuperAdminUser } from '../../common/utils/api-client';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const deviceService = new DeviceService();
-const siteService = new SiteService();
 const telemetryService = new TelemetryService();
 const rawTelemetryService = new RawTelemetryService();
 

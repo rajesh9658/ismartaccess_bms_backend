@@ -322,7 +322,7 @@ export class TenantAreaRepository {
    */
   async findChildSites(areaId: string) {
     return prisma.site.findMany({
-      where: { areaId, deletedAt: null },
+      where: { areaId, isActive: true },
     });
   }
 
@@ -337,8 +337,8 @@ export class TenantAreaRepository {
       });
 
       await tx.site.updateMany({
-        where: { areaId, deletedAt: null },
-        data: { deletedAt: new Date(), isActive: false },
+        where: { areaId, isActive: true },
+        data: { isActive: false },
       });
 
       return area;
@@ -357,7 +357,7 @@ export class TenantAreaRepository {
 
       await tx.site.updateMany({
         where: { areaId },
-        data: { deletedAt: null, isActive: true },
+        data: { isActive: true },
       });
 
       return area;

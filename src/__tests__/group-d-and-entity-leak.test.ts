@@ -1,7 +1,6 @@
 import assert from 'assert';
 import { prisma } from '../config/prisma';
 import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
-import { userLocationMappingRepository } from '../modules/location/user-location-mapping.repository';
 import { SiteService } from '../modules/site/site.service';
 import { LocationService } from '../modules/location/location.service';
 import { DeviceService } from '../modules/device/device.service';
@@ -9,7 +8,7 @@ import { AssetService } from '../modules/asset/asset.service';
 import { EnergyGroupService } from '../modules/energy-group/energy-group.service';
 import { TicketService } from '../modules/ticket/ticket.service';
 import { ReportService } from '../modules/report/report.service';
-import { UserRole, TicketStatus, ReportStatus } from '../generated/prisma/client';
+import { UserRole, TicketStatus } from '../generated/prisma/client';
 import { BMSUser } from '../common/utils/api-client';
 
 const siteService = new SiteService();
@@ -60,7 +59,7 @@ async function runGroupDAndEntityLeakTests() {
   const asset1 = await prisma.asset.create({
     data: { name: `Asset 1`, siteId: site1.id, serialNumber: `AST-LK-1-${ts}`, assetType: 'EQUIPMENT' },
   });
-  const asset2 = await prisma.asset.create({
+  await prisma.asset.create({
     data: { name: `Asset 2 (Unassigned)`, siteId: site1.id, serialNumber: `AST-LK-2-${ts}`, assetType: 'EQUIPMENT' },
   });
   const assetForeign = await prisma.asset.create({
@@ -74,7 +73,7 @@ async function runGroupDAndEntityLeakTests() {
   const dev2 = await prisma.device.create({
     data: { name: `Dev 2 (Unassigned)`, bmsDeviceId: `DEV-LK-2-${ts}`, siteId: site1.id, category: 'ENERGY_METER', isActive: true },
   });
-  const devForeign = await prisma.device.create({
+  await prisma.device.create({
     data: { name: `Dev Foreign`, bmsDeviceId: `DEV-LK-F-${ts}`, siteId: site2.id, category: 'ENERGY_METER', isActive: true },
   });
 
@@ -82,7 +81,7 @@ async function runGroupDAndEntityLeakTests() {
   const eg1 = await prisma.energyGroup.create({
     data: { name: `EG 1 ${ts}`, siteId: site1.id, devices: { connect: [{ id: dev1.id }] } },
   });
-  const eg2 = await prisma.energyGroup.create({
+  await prisma.energyGroup.create({
     data: { name: `EG 2 ${ts}`, siteId: site1.id, devices: { connect: [{ id: dev2.id }] } },
   });
 
@@ -98,13 +97,12 @@ async function runGroupDAndEntityLeakTests() {
   await prisma.userLocationMapping.create({ data: { userId: userDevMaintainer.id, deviceId: dev1.id } });
 
   // User 3: Foreign User (Tenant 2)
-  const userForeign = await prisma.user.create({
+  await prisma.user.create({
     data: { email: `foreign_lk_${ts}@test.com`, name: 'Foreign', role: UserRole.ADMIN, tenantId: tenant2.id, locationRestricted: false },
   });
 
   const bmsAdmin: BMSUser = { id: userAdmin.id, tenantId: tenant1.id, role: UserRole.ADMIN, roles: [UserRole.ADMIN] } as any;
   const bmsMaintainer: BMSUser = { id: userDevMaintainer.id, tenantId: tenant1.id, role: UserRole.OPERATOR, roles: [UserRole.OPERATOR] } as any;
-  const bmsForeign: BMSUser = { id: userForeign.id, tenantId: tenant2.id, role: UserRole.ADMIN, roles: [UserRole.ADMIN] } as any;
 
   // Tickets
   const ticket1 = await prisma.ticket.create({
@@ -185,7 +183,7 @@ async function runGroupDAndEntityLeakTests() {
   assert.strictEqual(devList.data[0].id, dev1.id, 'Maintainer device must be dev1');
 
   // Assets filtering
-  const assetList = await assetService.findAll(site1.id, 1, 10, {}, [site1.id], [asset1.id]);
+  const assetList = await assetService.findAll(site1.id, 1, 10, { includeChildren: false }, [site1.id], [asset1.id]);
   assert.strictEqual(assetList.total, 1, 'Maintainer must only see assigned asset1');
   assert.strictEqual(assetList.data[0].id, asset1.id, 'Maintainer asset must be asset1');
 

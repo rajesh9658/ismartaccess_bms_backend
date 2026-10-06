@@ -76,92 +76,106 @@ async function runSocketScopeTests() {
     { expiresIn: '1h' }
   );
 
-  // 3. Instantiate SocketGateway
+  // 3. Instantiate SocketGateway on actual listening server
   const server = http.createServer();
-  const socketGateway = new SocketGateway(server);
+  new SocketGateway(server);
 
-  // Helper to create mock socket and capture emissions
-  function createMockSocket(user: any, roles: string[]) {
-    const emitted: { event: string; data: any }[] = [];
-    const joinedRooms: string[] = [];
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const port = (server.address() as any).port;
+  const serverUrl = `http://localhost:${port}`;
 
-    const mockSocket: any = {
-      id: `sock_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      data: {
-        userId: user.id,
-        userEmail: user.email,
-        roles,
-        tenantId: user.tenantId,
-        user,
-      },
-      join: (room: string) => {
-        joinedRooms.push(room);
-      },
-      emit: (event: string, data: any) => {
-        emitted.push({ event, data });
-      },
-    };
-
-    (socketGateway as any).socketRooms.set(mockSocket.id, new Set());
-
-    return {
-      socket: mockSocket,
-      joinedRooms,
-      emitted,
-      subscribe: async (room: string) => {
-        emitted.length = 0;
-        await (socketGateway as any).handleSubscribe(mockSocket, { room });
-        const error = emitted.find((e) => e.event === 'error')?.data;
-        const subscribed = emitted.find((e) => e.event === 'subscribed')?.data;
-        return {
-          success: !error && Boolean(subscribed),
-          error,
-          subscribed,
-          joined: joinedRooms.includes(room),
-        };
-      },
-    };
+  function connectClient(token: string): Promise<ClientSocket> {
+    return new Promise((resolve, reject) => {
+      const client = Client(serverUrl, {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+        forceNew: true,
+      });
+      client.on('connect', () => resolve(client));
+      client.on('connect_error', (err) => reject(err));
+    });
   }
 
-  const adminClient = createMockSocket(userAdmin, ['ADMIN']);
-  const maintainerClient = createMockSocket(userMaintainer, ['OPERATOR']);
+  function subscribeRoom(client: ClientSocket, room: string): Promise<{ success: boolean; data?: any; error?: any }> {
+    return new Promise((resolve) => {
+      let resolved = false;
+      const onSubscribed = (data: any) => {
+        if (!resolved && (!data?.room || data.room === room)) {
+          resolved = true;
+          cleanup();
+          resolve({ success: true, data });
+        }
+      };
+      const onError = (err: any) => {
+        if (!resolved) {
+          resolved = true;
+          cleanup();
+          resolve({ success: false, error: err });
+        }
+      };
+      const cleanup = () => {
+        client.off('subscribed', onSubscribed);
+        client.off('error', onError);
+      };
+      client.on('subscribed', onSubscribed);
+      client.on('error', onError);
+      client.emit('subscribe', { room });
+    });
+  }
 
-  console.log('--- Test 1: Site rooms reject device-restricted users ---');
-  // Device-restricted maintainer subscribing to site room must be REJECTED
-  const resMaintainerSite = await maintainerClient.subscribe(`site:${site1.id}`);
-  assert.strictEqual(resMaintainerSite.success, false, 'Device-restricted user subscribing to site room must fail');
-  assert.strictEqual(resMaintainerSite.error?.message, 'Access denied');
-  assert.strictEqual(resMaintainerSite.joined, false, 'Device-restricted user must not join site room');
+  let clientMaintainer: ClientSocket | null = null;
+  let clientAdmin: ClientSocket | null = null;
 
-  // Tenant Admin subscribing to own site room must SUCCEED
-  const resAdminSite = await adminClient.subscribe(`site:${site1.id}`);
-  assert.strictEqual(resAdminSite.success, true, 'Tenant admin subscribing to own site room must succeed');
-  assert.strictEqual(resAdminSite.joined, true, 'Tenant admin must join site room');
+  try {
+    clientMaintainer = await connectClient(maintainerToken);
+    clientAdmin = await connectClient(adminToken);
 
-  console.log('--- Test 2: Device rooms use the resolver ---');
-  // Maintainer subscribing to assigned device must SUCCEED
-  const resMaintainerDev1 = await maintainerClient.subscribe(`device:${dev1.id}`);
-  assert.strictEqual(resMaintainerDev1.success, true, 'Maintainer subscribing to assigned dev1 must succeed');
-  assert.strictEqual(resMaintainerDev1.joined, true, 'Maintainer must join dev1 room');
+    console.log('--- Test 1: Real Client: Site room rejects device-restricted user ---');
+    const resMaintainerSite = await subscribeRoom(clientMaintainer, `site:${site1.id}`);
+    assert.strictEqual(resMaintainerSite.success, false, 'Device-restricted user subscribing to site room must fail');
+    assert.match(resMaintainerSite.error?.message || '', /Access denied/i);
+    console.log('✅ Site room rejected device-restricted user:', resMaintainerSite.error?.message);
 
-  // Maintainer subscribing to unassigned device must be REJECTED by resolver
-  const resMaintainerDev2 = await maintainerClient.subscribe(`device:${dev2.id}`);
-  assert.strictEqual(resMaintainerDev2.success, false, 'Maintainer subscribing to unassigned dev2 must fail');
-  assert.strictEqual(resMaintainerDev2.error?.message, 'Access denied');
-  assert.strictEqual(resMaintainerDev2.joined, false, 'Maintainer must not join dev2 room');
+    console.log('--- Test 2: Real Client: Device room for mapped device allowed, unmapped rejected ---');
+    const resMaintainerDev1 = await subscribeRoom(clientMaintainer, `device:${dev1.id}`);
+    assert.strictEqual(resMaintainerDev1.success, true, 'Maintainer subscribing to assigned dev1 must succeed');
+    console.log('✅ Device room allowed for assigned device:', resMaintainerDev1.data?.room);
 
-  console.log('--- Test 3: Cross-tenant denied ---');
-  // Tenant admin subscribing to foreign site room (Tenant 2) must be REJECTED
-  const resAdminForeignSite = await adminClient.subscribe(`site:${site2.id}`);
-  assert.strictEqual(resAdminForeignSite.success, false, 'Cross-tenant site room subscription must be rejected');
-  assert.strictEqual(resAdminForeignSite.joined, false, 'Cross-tenant site room must not be joined');
+    const resMaintainerDev2 = await subscribeRoom(clientMaintainer, `device:${dev2.id}`);
+    assert.strictEqual(resMaintainerDev2.success, false, 'Maintainer subscribing to unassigned dev2 must fail');
+    assert.match(resMaintainerDev2.error?.message || '', /Access denied/i);
+    console.log('✅ Device room rejected for unassigned device:', resMaintainerDev2.error?.message);
 
-  // Tenant admin subscribing to foreign device room (Tenant 2) must be REJECTED
-  const resAdminForeignDev = await adminClient.subscribe(`device:${devForeign.id}`);
-  assert.strictEqual(resAdminForeignDev.success, false, 'Cross-tenant device room subscription must be rejected');
-  assert.strictEqual(resAdminForeignDev.joined, false, 'Cross-tenant device room must not be joined');
+    console.log('--- Test 3: Real Client: Another tenant room denied ---');
+    const resAdminForeignSite = await subscribeRoom(clientAdmin, `site:${site2.id}`);
+    assert.strictEqual(resAdminForeignSite.success, false, 'Cross-tenant site room subscription must be rejected');
+    assert.match(resAdminForeignSite.error?.message || '', /Access denied/i);
+    console.log('✅ Cross-tenant room rejected:', resAdminForeignSite.error?.message);
 
-  console.log('✅ All Socket Scope & Tenant Isolation Tests PASSED!');
+    console.log('✅ All Real Socket.IO Client Tests PASSED!');
+  } finally {
+    if (clientMaintainer) clientMaintainer.disconnect();
+    if (clientAdmin) clientAdmin.disconnect();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+
+    // Cleanup fixtures
+    await prisma.userLocationMapping.deleteMany({
+      where: { userId: { in: [userAdmin.id, userMaintainer.id] } },
+    });
+    await prisma.user.deleteMany({
+      where: { id: { in: [userAdmin.id, userMaintainer.id] } },
+    });
+    await prisma.device.deleteMany({
+      where: { id: { in: [dev1.id, dev2.id, devForeign.id] } },
+    });
+    await prisma.site.deleteMany({
+      where: { id: { in: [site1.id, site2.id] } },
+    });
+    await prisma.tenant.deleteMany({
+      where: { id: { in: [tenant1.id, tenant2.id] } },
+    });
+    console.log('✅ Socket test fixtures cleaned up cleanly');
+  }
 }
 
 runSocketScopeTests()

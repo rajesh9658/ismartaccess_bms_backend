@@ -2,7 +2,7 @@ import assert from 'assert';
 import { LocationService } from '../modules/location/location.service';
 import { prisma } from '../config/prisma';
 import { BMSUser } from '../common/utils/api-client';
-import { AssetType } from '../generated/prisma/client';
+import { AssetType, UserRole } from '../generated/prisma/client';
 
 const locationService = new LocationService();
 
@@ -21,6 +21,7 @@ async function runCompanyLocationTreeTests() {
   const createdZoneIds: string[] = [];
   const createdTenantIds: string[] = [];
   const createdCompanyIds: string[] = [];
+  const createdUserIds: string[] = [];
 
   try {
     // =========================================================================
@@ -259,9 +260,37 @@ async function runCompanyLocationTreeTests() {
 
     console.log('✅ Test fixtures initialized successfully\n');
 
+    // Create real database users for callers
+    const tenantAdminUser = await prisma.user.create({
+      data: {
+        email: `admin_alpha_${timestamp}@example.com`,
+        name: 'Admin Alpha',
+        passwordHash: 'dummy',
+        role: UserRole.ADMIN,
+        tenantId: tenantA.id,
+        locationRestricted: false,
+        status: 'ACTIVE',
+      },
+    });
+    createdUserIds.push(tenantAdminUser.id);
+
+    const companyAdminUser = await prisma.user.create({
+      data: {
+        email: `co_admin_${timestamp}@example.com`,
+        name: 'Company Admin Alpha',
+        passwordHash: 'dummy',
+        role: UserRole.ADMIN,
+        tenantId: null,
+        companyId: companyA.id,
+        locationRestricted: false,
+        status: 'ACTIVE',
+      },
+    });
+    createdUserIds.push(companyAdminUser.id);
+
     // Define callers
     const tenantAdminCallerA: BMSUser = {
-      id: `admin_a_${timestamp}`,
+      id: tenantAdminUser.id,
       name: 'Admin Alpha',
       email: `admin_alpha_${timestamp}@example.com`,
       roles: ['ADMIN'],
@@ -278,7 +307,7 @@ async function runCompanyLocationTreeTests() {
     };
 
     const companyAdminCallerA: BMSUser = {
-      id: `co_admin_a_${timestamp}`,
+      id: companyAdminUser.id,
       name: 'Company Admin Alpha',
       email: `co_admin_${timestamp}@example.com`,
       roles: ['ADMIN'],
@@ -475,8 +504,29 @@ async function runCompanyLocationTreeTests() {
     // TEST 11: GRANULAR LOCATION SCOPING (zoneLocations)
     // =========================================================================
     console.log('\n--- Test 11: Granular Location Scoping (zoneLocations) ---');
+    const restrictedOperatorUser = await prisma.user.create({
+      data: {
+        email: `op_${timestamp}@example.com`,
+        name: 'Operator Site A',
+        passwordHash: 'dummy',
+        role: UserRole.OPERATOR,
+        tenantId: tenantA.id,
+        locationRestricted: true,
+        status: 'ACTIVE',
+      },
+    });
+    createdUserIds.push(restrictedOperatorUser.id);
+
+    // Create real UserLocationMapping grant for Site A
+    await prisma.userLocationMapping.create({
+      data: {
+        userId: restrictedOperatorUser.id,
+        siteId: siteA.id,
+      },
+    });
+
     const restrictedOperatorCaller: BMSUser = {
-      id: `operator_${timestamp}`,
+      id: restrictedOperatorUser.id,
       name: 'Operator Site A',
       email: `op_${timestamp}@example.com`,
       roles: ['OPERATOR'],
@@ -490,15 +540,6 @@ async function runCompanyLocationTreeTests() {
       preferredZoneId: null,
       preferredZoneType: null,
       timezone: 'Asia/Kolkata',
-      zoneList: [
-        {
-          id: siteA.id,
-          name: 'Facility Alpha',
-          type: 'SITE',
-          zoneNodeType: 'SITE',
-          zoneNodeId: String(siteA.id),
-        } as any,
-      ],
     };
 
     const restrictedTree = await locationService.getHierarchyTree(restrictedOperatorCaller);
@@ -554,6 +595,15 @@ async function runCompanyLocationTreeTests() {
     if (createdCompanyIds.length > 0) {
       await prisma.company.deleteMany({
         where: { id: { in: createdCompanyIds } },
+      });
+    }
+
+    if (createdUserIds.length > 0) {
+      await prisma.userLocationMapping.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.user.deleteMany({
+        where: { id: { in: createdUserIds } },
       });
     }
 
