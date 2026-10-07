@@ -295,15 +295,30 @@ export class SiteRepository {
   }
 
   /**
-   * Delete site by ID (soft delete)
+   * Delete site by ID (soft delete) and deactivate its devices atomically
    */
-  async softDelete(id: number) {
-    return prisma.site.update({
-      where: { id },
-      data: { 
-        isActive: false,
-      },
-    });
+  async softDelete(id: number, tx?: Prisma.TransactionClient) {
+    const run = async (client: Prisma.TransactionClient) => {
+      const devices = await client.device.count({
+        where: { siteId: id, isActive: true },
+      });
+
+      if (devices > 0) {
+        await client.device.updateMany({
+          where: { siteId: id, isActive: true },
+          data: { isActive: false },
+        });
+      }
+
+      return client.site.update({
+        where: { id },
+        data: { 
+          isActive: false,
+        },
+      });
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
   }
 
   /**
@@ -482,14 +497,25 @@ export class SiteRepository {
   /**
    * Get sites by zone ID
    */
-  async findByZone(zoneId: string) {
+  async findByZone(zoneId: string, permittedSiteIds?: number[]) {
+    if (permittedSiteIds !== undefined && permittedSiteIds.length === 0) {
+      return [];
+    }
+
     return prisma.site.findMany({
       where: {
         zoneId,
         isActive: true,
+        ...(permittedSiteIds !== undefined && { id: { in: permittedSiteIds } }),
       },
       include: {
         tenant: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        zone: {
           select: {
             id: true,
             name: true,
@@ -513,11 +539,16 @@ export class SiteRepository {
   /**
    * Get sites by area ID
    */
-  async findByArea(areaId: string) {
+  async findByArea(areaId: string, permittedSiteIds?: number[]) {
+    if (permittedSiteIds !== undefined && permittedSiteIds.length === 0) {
+      return [];
+    }
+
     return prisma.site.findMany({
       where: {
         areaId,
         isActive: true,
+        ...(permittedSiteIds !== undefined && { id: { in: permittedSiteIds } }),
       },
       include: {
         tenant: {
@@ -527,6 +558,12 @@ export class SiteRepository {
           },
         },
         zone: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        areaRef: {
           select: {
             id: true,
             name: true,

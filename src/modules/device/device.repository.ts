@@ -323,9 +323,10 @@ export class DeviceRepository {
   // RULE OPERATIONS (NEW)
   // ============================================================
 
-  async createRules(deviceId: number, rules: RuleInput[]) {
+  async createRules(deviceId: number, rules: RuleInput[], tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
     for (const ruleData of rules) {
-      await prisma.deviceRule.create({
+      await client.deviceRule.create({
         data: {
           deviceId,
           name: ruleData.name,
@@ -431,6 +432,164 @@ export class DeviceRepository {
     return prisma.deviceRuleField.delete({
       where: { id: fieldId },
     });
+  }
+
+  async updateRuleWithFields(
+    ruleId: number,
+    data: {
+      name?: string;
+      description?: string | null;
+      ruleType?: string;
+      priority?: number;
+      isActive?: boolean;
+      fields?: Array<{
+        id?: number;
+        fieldName: string;
+        displayName?: string;
+        fieldGroup?: string;
+        value?: string | null;
+        dataType?: string;
+        supportedValues?: string[];
+        displayOrder?: number;
+      }>;
+    },
+    tx?: Prisma.TransactionClient
+  ) {
+    const run = async (client: Prisma.TransactionClient) => {
+      const updatedRule = await client.deviceRule.update({
+        where: { id: ruleId },
+        data: {
+          name: data.name,
+          description: data.description,
+          ruleType: data.ruleType,
+          priority: data.priority,
+          isActive: data.isActive,
+        },
+      });
+
+      if (data.fields && data.fields.length > 0) {
+        for (const fieldData of data.fields) {
+          if (fieldData.id) {
+            await client.deviceRuleField.update({
+              where: { id: fieldData.id },
+              data: {
+                value: fieldData.value !== undefined ? fieldData.value : undefined,
+                displayName: fieldData.displayName,
+                fieldGroup: fieldData.fieldGroup,
+                dataType: fieldData.dataType,
+                supportedValues: fieldData.supportedValues,
+                displayOrder: fieldData.displayOrder,
+              },
+            });
+          } else {
+            await client.deviceRuleField.create({
+              data: {
+                ruleId,
+                fieldName: fieldData.fieldName,
+                displayName: fieldData.displayName || fieldData.fieldName,
+                fieldGroup: fieldData.fieldGroup || this.getFieldGroup(fieldData.fieldName),
+                value: fieldData.value || null,
+                dataType: fieldData.dataType || 'TEXT_SHORT',
+                supportedValues: fieldData.supportedValues || [],
+                displayOrder: fieldData.displayOrder || 0,
+                isRequired: true,
+              },
+            });
+          }
+        }
+      }
+
+      return updatedRule;
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  async syncRuleWithFields(
+    deviceId: number,
+    ruleData: {
+      name: string;
+      description: string;
+      ruleType: string;
+      sochiotModuleId: number;
+    },
+    fields: Array<{
+      fieldName: string;
+      displayName?: string;
+      fieldGroup?: string;
+      value?: string | null;
+      dataType?: string;
+      supportedValues?: string[];
+      moduleFieldMappingId?: number;
+      settingFieldId?: number;
+      sochiotFieldName?: string;
+      displayOrder?: number;
+    }>,
+    tx?: Prisma.TransactionClient
+  ) {
+    const run = async (client: Prisma.TransactionClient) => {
+      const rule = await client.deviceRule.upsert({
+        where: {
+          deviceId_name: {
+            deviceId,
+            name: ruleData.name,
+          },
+        },
+        update: {
+          description: ruleData.description,
+          ruleType: ruleData.ruleType,
+          sochiotModuleId: ruleData.sochiotModuleId,
+          isActive: true,
+        },
+        create: {
+          deviceId,
+          name: ruleData.name,
+          description: ruleData.description,
+          ruleType: ruleData.ruleType,
+          sochiotModuleId: ruleData.sochiotModuleId,
+          isActive: true,
+        },
+      });
+
+      for (const fieldData of fields) {
+        await client.deviceRuleField.upsert({
+          where: {
+            ruleId_fieldName: {
+              ruleId: rule.id,
+              fieldName: fieldData.fieldName,
+            },
+          },
+          update: {
+            value: fieldData.value,
+            displayName: fieldData.displayName,
+            fieldGroup: fieldData.fieldGroup,
+            dataType: fieldData.dataType,
+            supportedValues: fieldData.supportedValues,
+            moduleFieldMappingId: fieldData.moduleFieldMappingId,
+            settingFieldId: fieldData.settingFieldId,
+            sochiotFieldName: fieldData.sochiotFieldName,
+            displayOrder: fieldData.displayOrder,
+          },
+          create: {
+            ruleId: rule.id,
+            fieldName: fieldData.fieldName,
+            displayName: fieldData.displayName || fieldData.fieldName,
+            fieldGroup: fieldData.fieldGroup || this.getFieldGroup(fieldData.fieldName),
+            value: fieldData.value,
+            dataType: fieldData.dataType || 'TEXT_SHORT',
+            supportedValues: fieldData.supportedValues,
+            moduleFieldMappingId: fieldData.moduleFieldMappingId,
+            settingFieldId: fieldData.settingFieldId,
+            sochiotFieldName: fieldData.sochiotFieldName,
+            displayOrder: fieldData.displayOrder,
+          },
+        });
+      }
+
+      return rule;
+    };
+
+    return tx ? run(tx) : prisma.$transaction(run);
   }
 
   /**
@@ -778,4 +937,123 @@ export class DeviceRepository {
 
     return { data, total };
   }
+
+  async findSiteId(deviceId: number): Promise<number | null> {
+    const device = await prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { siteId: true },
+    });
+    return device?.siteId ?? null;
+  }
+
+  async findAssetByIdAndSite(assetId: string, siteId: number) {
+    return prisma.asset.findFirst({
+      where: { id: assetId, siteId, deletedAt: null },
+    });
+  }
+
+  async createActionLog(data: Prisma.ModuleActionLogUncheckedCreateInput, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+    return client.moduleActionLog.create({ data });
+  }
+
+  async findFirstProfileByCategory(category: any) {
+    const profiles = await prisma.deviceProfile.findMany({
+      where: { category, isActive: true },
+      take: 1,
+    });
+    return profiles[0] || null;
+  }
+
+  async createProfile(data: Prisma.DeviceProfileCreateInput) {
+    return prisma.deviceProfile.create({ data });
+  }
+
+  async findDistinctTemplatesBySite(siteId: number) {
+    return prisma.device.findMany({
+      where: {
+        siteId,
+        isActive: true,
+        templateName: { not: null },
+      },
+      select: {
+        id: true,
+        name: true,
+        templateName: true,
+        sochiotTemplateId: true,
+        createdAt: true,
+        category: true,
+      },
+      distinct: ['templateName'],
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async findBySiteAndTemplate(siteId: number, templateName: string) {
+    return prisma.device.findMany({
+      where: {
+        siteId,
+        isActive: true,
+        templateName,
+      },
+      include: {
+        settings: {
+          orderBy: { displayOrder: 'asc' },
+        },
+        area: true,
+        building: true,
+      },
+    });
+  }
+
+  async findDevicesForRecentEvents(siteId: number) {
+    return prisma.device.findMany({
+      where: { siteId, isActive: true },
+      select: {
+        id: true,
+        name: true,
+        sochiotDeviceIds: true,
+        sochiotMeta: true,
+        settings: {
+          select: { moduleId: true },
+        },
+      },
+    });
+  }
+
+  async findDeviceForLatestEvents(deviceIdOrSochiotId: number | string, siteId?: number) {
+    const numericId = Number(deviceIdOrSochiotId);
+    const isNumeric = !isNaN(numericId);
+
+    return prisma.device.findFirst({
+      where: {
+        OR: [
+          { bmsDeviceId: String(deviceIdOrSochiotId) },
+          ...(isNumeric ? [{ id: numericId }, { sochiotDeviceIds: { has: numericId } }] : []),
+        ],
+        ...(siteId ? { siteId } : {}),
+        isActive: true,
+      },
+      select: {
+        id: true,
+        bmsDeviceId: true,
+        name: true,
+        category: true,
+        templateName: true,
+        buildingId: true,
+        assetId: true,
+        siteId: true,
+        sochiotMeta: true,
+        site: { select: { sochiotLocationId: true } },
+        building: { select: { name: true } },
+        asset: { select: { id: true, name: true, assetType: true } },
+        settings: {
+          where: { isDisplayed: true },
+          orderBy: { displayOrder: 'asc' },
+        },
+      },
+    });
+  }
 }
+
+export const deviceRepository = new DeviceRepository();

@@ -1,4 +1,3 @@
-import { prisma } from '../../config/prisma';
 import { DeviceRepository } from './device.repository';
 import {
     CreateDeviceInput,
@@ -74,9 +73,7 @@ export class DeviceService {
         }
         if (data.assetId) {
             checks.push(
-                prisma.asset.findFirst({
-                    where: { id: data.assetId, siteId, deletedAt: null },
-                }).then((asset) => {
+                this.repository.findAssetByIdAndSite(data.assetId, siteId).then((asset) => {
                     if (!asset) {
                         throw new NotFoundError(`Asset with id ${data.assetId} not found in site ${siteId}`, 'ASSET_NOT_FOUND');
                     }
@@ -107,22 +104,20 @@ export class DeviceService {
         metadata?: any
     ) {
         try {
-            await prisma.moduleActionLog.create({
-                data: {
-                    siteId,
-                    deviceId,
-                    action,
-                    source,
-                    performedByUserId,
-                    previousValue,
-                    newValue,
-                    ipAddress,
-                    userAgent,
-                    metadata: metadata || undefined,
-                    succeededAt: succeeded ? new Date() : undefined,
-                    failedAt: !succeeded ? new Date() : undefined,
-                    failureReason,
-                },
+            await this.repository.createActionLog({
+                siteId,
+                deviceId,
+                action,
+                source,
+                performedByUserId,
+                previousValue,
+                newValue,
+                ipAddress,
+                userAgent,
+                metadata: metadata || undefined,
+                succeededAt: succeeded ? new Date() : undefined,
+                failedAt: !succeeded ? new Date() : undefined,
+                failureReason,
             });
         } catch (logError) {
             logger.error(`Failed to log module action`, { deviceId, action, error: logError });
@@ -137,29 +132,23 @@ export class DeviceService {
 
         try {
             // Try to find existing profile by category
-            const existingProfiles = await prisma.deviceProfile.findMany({
-                where: { category: deviceCategory, isActive: true },
-                take: 1,
-            });
-
-            if (existingProfiles.length > 0) {
-                return existingProfiles[0];
+            const existing = await this.repository.findFirstProfileByCategory(deviceCategory);
+            if (existing) {
+                return existing;
             }
         } catch (error) {
             logger.warn('Error finding existing profile', { error });
         }
 
         // Create a new profile for this type
-        const newProfile = await prisma.deviceProfile.create({
-            data: {
-                name: `${templateName} Profile`,
-                category: deviceCategory,
-                functionalSystem: 'GENERIC',
-                description: `Auto-generated profile for ${templateName}`,
-                fieldMappings: {},
-                defaultThresholds: {},
-                isActive: true,
-            },
+        const newProfile = await this.repository.createProfile({
+            name: `${templateName} Profile`,
+            category: deviceCategory,
+            functionalSystem: 'GENERIC',
+            description: `Auto-generated profile for ${templateName}`,
+            fieldMappings: {},
+            defaultThresholds: {},
+            isActive: true,
         });
 
         logger.info(`Created new device profile`, { profileId: newProfile.id, category: deviceCategory });
@@ -184,38 +173,9 @@ export class DeviceService {
      * Create rules for a device
      */
     async createRules(deviceId: number, rules: RuleInput[]): Promise<void> {
+        await this.repository.createRules(deviceId, rules);
         for (const ruleData of rules) {
-            const rule = await prisma.deviceRule.create({
-                data: {
-                    deviceId,
-                    name: ruleData.name,
-                    description: ruleData.description,
-                    ruleType: ruleData.ruleType || 'CONDITION',
-                    priority: ruleData.priority || 0,
-                    isActive: ruleData.isActive !== undefined ? ruleData.isActive : true,
-                    sochiotModuleId: ruleData.sochiotModuleId || 0,
-                    fields: {
-                        create: ruleData.fields.map((field, index) => ({
-                            fieldName: field.fieldName,
-                            displayName: field.displayName,
-                            fieldGroup: field.fieldGroup || this.getFieldGroup(field.fieldName),
-                            value: field.value || null,
-                            dataType: field.dataType || 'TEXT_SHORT',
-                            supportedValues: field.supportedValues || [],
-                            displayOrder: field.displayOrder || index,
-                            isRequired: field.isRequired !== undefined ? field.isRequired : true,
-                            moduleFieldMappingId: field.moduleFieldMappingId || null,
-                            settingFieldId: field.settingFieldId || null,
-                            sochiotFieldName: field.sochiotFieldName || field.fieldName,
-                        })),
-                    },
-                },
-                include: {
-                    fields: true,
-                },
-            });
-
-            logger.info(`Rule created: ${rule.name} for device ${deviceId}`);
+            logger.info(`Rule created: ${ruleData.name} for device ${deviceId}`);
         }
     }
 
@@ -223,31 +183,14 @@ export class DeviceService {
      * Get all rules for a device
      */
     async getDeviceRules(deviceId: number) {
-        const rules = await prisma.deviceRule.findMany({
-            where: { deviceId, isActive: true },
-            include: {
-                fields: {
-                    orderBy: { displayOrder: 'asc' },
-                },
-            },
-            orderBy: { priority: 'desc' },
-        });
-
-        return rules;
+        return this.repository.getDeviceRules(deviceId);
     }
 
     /**
      * Get a single rule by ID
      */
     async getDeviceRule(deviceId: number, ruleId: number) {
-        const rule = await prisma.deviceRule.findFirst({
-            where: { id: ruleId, deviceId },
-            include: {
-                fields: {
-                    orderBy: { displayOrder: 'asc' },
-                },
-            },
-        });
+        const rule = await this.repository.getDeviceRule(ruleId, deviceId);
 
         if (!rule) {
             throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
@@ -266,60 +209,13 @@ export class DeviceService {
         userId?: string
     ) {
         // Verify rule belongs to device
-        const rule = await prisma.deviceRule.findFirst({
-            where: { id: ruleId, deviceId },
-        });
+        const rule = await this.repository.getDeviceRule(ruleId, deviceId);
 
         if (!rule) {
             throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
         }
 
-        // Update rule metadata
-        const updatedRule = await prisma.deviceRule.update({
-            where: { id: ruleId },
-            data: {
-                name: data.name,
-                description: data.description,
-                ruleType: data.ruleType,
-                priority: data.priority,
-                isActive: data.isActive,
-            },
-        });
-
-        // Update fields if provided
-        if (data.fields && data.fields.length > 0) {
-            for (const fieldData of data.fields) {
-                if (fieldData.id) {
-                    // Update existing field
-                    await prisma.deviceRuleField.update({
-                        where: { id: fieldData.id },
-                        data: {
-                            value: fieldData.value !== undefined ? fieldData.value : undefined,
-                            displayName: fieldData.displayName,
-                            fieldGroup: fieldData.fieldGroup,
-                            dataType: fieldData.dataType,
-                            supportedValues: fieldData.supportedValues,
-                            displayOrder: fieldData.displayOrder,
-                        },
-                    });
-                } else {
-                    // Create new field
-                    await prisma.deviceRuleField.create({
-                        data: {
-                            ruleId,
-                            fieldName: fieldData.fieldName,
-                            displayName: fieldData.displayName || fieldData.fieldName,
-                            fieldGroup: fieldData.fieldGroup || this.getFieldGroup(fieldData.fieldName),
-                            value: fieldData.value || null,
-                            dataType: fieldData.dataType || 'TEXT_SHORT',
-                            supportedValues: fieldData.supportedValues || [],
-                            displayOrder: fieldData.displayOrder || 0,
-                            isRequired: true,
-                        },
-                    });
-                }
-            }
-        }
+        const updatedRule = await this.repository.updateRuleWithFields(ruleId, data);
 
         // Log action
         if (userId) {
@@ -350,23 +246,13 @@ export class DeviceService {
         userId?: string
     ) {
         // Verify rule belongs to device
-        const rule = await prisma.deviceRule.findFirst({
-            where: { id: ruleId, deviceId },
-        });
+        const rule = await this.repository.getDeviceRule(ruleId, deviceId);
 
         if (!rule) {
             throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
         }
 
-        const updatedField = await prisma.deviceRuleField.update({
-            where: {
-                ruleId_fieldName: {
-                    ruleId,
-                    fieldName,
-                },
-            },
-            data: { value },
-        });
+        const updatedField = await this.repository.updateRuleFieldByName(ruleId, fieldName, value);
 
         // Log action
         if (userId) {
@@ -391,19 +277,14 @@ export class DeviceService {
      */
     async deleteRule(deviceId: number, ruleId: number, userId?: string) {
         // Verify rule belongs to device
-        const rule = await prisma.deviceRule.findFirst({
-            where: { id: ruleId, deviceId },
-        });
+        const rule = await this.repository.getDeviceRule(ruleId, deviceId);
 
         if (!rule) {
             throw new NotFoundError(`Rule ${ruleId} not found for device ${deviceId}`);
         }
 
         // Soft delete
-        await prisma.deviceRule.update({
-            where: { id: ruleId },
-            data: { isActive: false },
-        });
+        await this.repository.deleteRule(ruleId, true);
 
         // Log action
         if (userId) {
@@ -457,66 +338,16 @@ export class DeviceService {
                 };
             });
 
-            // Create or update rule
-            const rule = await prisma.deviceRule.upsert({
-                where: {
-                    deviceId_name: {
-                        deviceId,
-                        name: ruleModule.name,
-                    },
-                },
-                update: {
-                    description: `Rule: ${ruleModule.name}`,
-                    ruleType: this.determineRuleType(ruleModule),
-                    sochiotModuleId: ruleModule.id,
-                    isActive: true,
-                },
-                create: {
-                    deviceId,
+            const rule = await this.repository.syncRuleWithFields(
+                deviceId,
+                {
                     name: ruleModule.name,
                     description: `Rule: ${ruleModule.name}`,
                     ruleType: this.determineRuleType(ruleModule),
                     sochiotModuleId: ruleModule.id,
-                    isActive: true,
                 },
-            });
-
-            // Sync fields (upsert each field)
-            for (const fieldData of fields) {
-                await prisma.deviceRuleField.upsert({
-                    where: {
-                        ruleId_fieldName: {
-                            ruleId: rule.id,
-                            fieldName: fieldData.fieldName,
-                        },
-                    },
-                    update: {
-                        value: fieldData.value,
-                        displayName: fieldData.displayName,
-                        fieldGroup: fieldData.fieldGroup,
-                        dataType: fieldData.dataType,
-                        supportedValues: fieldData.supportedValues,
-                        moduleFieldMappingId: fieldData.moduleFieldMappingId,
-                        settingFieldId: fieldData.settingFieldId,
-                        sochiotFieldName: fieldData.sochiotFieldName,
-                        displayOrder: fieldData.displayOrder,
-                    },
-                    create: {
-                        ruleId: rule.id,
-                        fieldName: fieldData.fieldName,
-                        displayName: fieldData.displayName,
-                        fieldGroup: fieldData.fieldGroup,
-                        value: fieldData.value,
-                        dataType: fieldData.dataType,
-                        supportedValues: fieldData.supportedValues,
-                        moduleFieldMappingId: fieldData.moduleFieldMappingId,
-                        settingFieldId: fieldData.settingFieldId,
-                        sochiotFieldName: fieldData.sochiotFieldName,
-                        displayOrder: fieldData.displayOrder,
-                        isRequired: true,
-                    },
-                });
-            }
+                fields
+            );
 
             syncedRules.push(rule);
         }
@@ -555,11 +386,8 @@ export class DeviceService {
      * Helper to get device siteId
      */
     private async getDeviceSiteId(deviceId: number): Promise<number> {
-        const device = await prisma.device.findUnique({
-            where: { id: deviceId },
-            select: { siteId: true },
-        });
-        return device?.siteId || 0;
+        const siteId = await this.repository.findSiteId(deviceId);
+        return siteId || 0;
     }
 
     // ============================================================
@@ -756,23 +584,7 @@ export class DeviceService {
     async getTemplates(siteId: number) {
         await this.validateSite(siteId);
 
-        const devices = await prisma.device.findMany({
-            where: {
-                siteId,
-                isActive: true,
-                templateName: { not: null },
-            },
-            select: {
-                id: true,
-                name: true,
-                templateName: true,
-                sochiotTemplateId: true,
-                createdAt: true,
-                category: true,
-            },
-            distinct: ['templateName'],
-            orderBy: { createdAt: 'desc' },
-        });
+        const devices = await this.repository.findDistinctTemplatesBySite(siteId);
 
         return devices.filter(d => d.templateName);
     }
@@ -783,20 +595,7 @@ export class DeviceService {
     async getDevicesByTemplate(siteId: number, templateName: string) {
         await this.validateSite(siteId);
 
-        const devices = await prisma.device.findMany({
-            where: {
-                siteId,
-                isActive: true,
-                templateName,
-            },
-            include: {
-                settings: {
-                    orderBy: { displayOrder: 'asc' },
-                },
-                area: true,
-                building: true,
-            },
-        });
+        const devices = await this.repository.findBySiteAndTemplate(siteId, templateName);
 
         if (devices.length === 0) {
             throw new NotFoundError(`No devices found with template name: ${templateName}`, 'TEMPLATE_NOT_FOUND');
@@ -1519,18 +1318,7 @@ export class DeviceService {
         await this.validateSite(siteId);
 
         // Step 1: Get all devices for this site with their settings and sochiotMeta
-        const devices = await prisma.device.findMany({
-            where: { siteId, isActive: true },
-            select: {
-                id: true,
-                name: true,
-                sochiotDeviceIds: true,
-                sochiotMeta: true,
-                settings: {
-                    select: { moduleId: true },
-                },
-            },
-        });
+        const devices = await this.repository.findDevicesForRecentEvents(siteId);
 
         // Step 2: Collect moduleIds from device settings
         const moduleIdSet = new Set<number>();
@@ -1587,38 +1375,8 @@ export class DeviceService {
      * parses the values with device settings, and returns a single-device response.
      */
     async getLatestDeviceEvents(deviceIdOrSochiotId: number | string, siteId?: number, user?: BMSUser) {
-        const numericId = Number(deviceIdOrSochiotId);
-        const isNumeric = !isNaN(numericId);
-
         // Find device by bmsDeviceId, numeric internal ID, or sochiotDeviceIds
-        const device = await prisma.device.findFirst({
-            where: {
-                OR: [
-                    { bmsDeviceId: String(deviceIdOrSochiotId) },
-                    ...(isNumeric ? [{ id: numericId }, { sochiotDeviceIds: { has: numericId } }] : []),
-                ],
-                ...(siteId ? { siteId } : {}),
-                isActive: true,
-            },
-            select: {
-                id: true,
-                bmsDeviceId: true,
-                name: true,
-                category: true,
-                templateName: true,
-                buildingId: true,
-                assetId: true,
-                siteId: true,
-                sochiotMeta: true,
-                site: { select: { sochiotLocationId: true } },
-                building: { select: { name: true } },
-                asset: { select: { id: true, name: true, assetType: true } },
-                settings: {
-                    where: { isDisplayed: true },
-                    orderBy: { displayOrder: 'asc' },
-                },
-            },
-        });
+        const device = await this.repository.findDeviceForLatestEvents(deviceIdOrSochiotId, siteId);
 
         if (!device) {
             throw new NotFoundError(`Device with identifier ${deviceIdOrSochiotId} not found`, 'DEVICE_NOT_FOUND');
@@ -1643,10 +1401,7 @@ export class DeviceService {
         // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)
         let settings = device.settings || [];
         if (settings.length === 0) {
-            settings = await prisma.deviceSetting.findMany({
-                where: { deviceId: device.id },
-                orderBy: { displayOrder: 'asc' },
-            });
+            settings = await this.repository.getSettings(device.id);
         }
 
         // 2. Module IDs repeat in multiple settings -> extract unique moduleIds using a Set

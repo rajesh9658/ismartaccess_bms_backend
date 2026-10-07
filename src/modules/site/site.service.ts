@@ -5,7 +5,6 @@ import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { TenantAreaService } from '../tenant-area/tenant-area.service';
 import { CompanyService } from '../company/company.service';
-import { prisma } from '../../config/prisma';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
@@ -458,19 +457,6 @@ export class SiteService {
   async delete(id: number, userId?: string) {
     const site = await this.findById(id);
 
-    // Check if site has active devices
-    const devices = await prisma.device.count({
-      where: { siteId: id, isActive: true },
-    });
-
-    if (devices > 0) {
-      // Soft delete all devices first
-      await prisma.device.updateMany({
-        where: { siteId: id, isActive: true },
-        data: { isActive: false },
-      });
-    }
-
     const deleted = await this.repository.softDelete(id);
 
     // Invalidate cache
@@ -525,14 +511,7 @@ export class SiteService {
       const scope = await accessScopeResolver.resolve(user.id);
       if (scope.operationalSiteIds !== null) {
         if (scope.operationalSiteIds.length === 0) return [];
-        const sites = await prisma.site.findMany({
-          where: { zoneId, id: { in: scope.operationalSiteIds }, isActive: true },
-          include: {
-            tenant: { select: { id: true, name: true } },
-            zone: { select: { id: true, name: true } },
-            areaRef: { select: { id: true, name: true } },
-          },
-        });
+        const sites = await this.repository.findByZone(zoneId, scope.operationalSiteIds);
         return sites.map(sanitizeSite);
       }
     }
@@ -552,14 +531,7 @@ export class SiteService {
       const scope = await accessScopeResolver.resolve(user.id);
       if (scope.operationalSiteIds !== null) {
         if (scope.operationalSiteIds.length === 0) return [];
-        const sites = await prisma.site.findMany({
-          where: { areaId, id: { in: scope.operationalSiteIds }, isActive: true },
-          include: {
-            tenant: { select: { id: true, name: true } },
-            zone: { select: { id: true, name: true } },
-            areaRef: { select: { id: true, name: true } },
-          },
-        });
+        const sites = await this.repository.findByArea(areaId, scope.operationalSiteIds);
         return sites.map(sanitizeSite);
       }
     }

@@ -1,5 +1,6 @@
 import { Response } from 'express';
 import { DeviceService } from './device.service';
+import { deviceRepository } from './device.repository';
 import { 
   createDeviceSchema, 
   updateDeviceSchema, 
@@ -21,7 +22,6 @@ import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
-import { prisma } from '../../config/prisma';
 import { getDeviceDetails, isSuperAdminUser } from '../../common/utils/api-client';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
@@ -201,9 +201,7 @@ export class DeviceController {
     const startDate = new Date(validated.dateTime);
     const endDate = new Date(); // till now
 
-    const device = await prisma.device.findUnique({
-      where: { id: deviceId }
-    });
+    const device = await deviceRepository.findById(deviceId);
 
     if (!device) {
       res.status(404).json({
