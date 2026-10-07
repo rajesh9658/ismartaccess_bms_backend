@@ -10,8 +10,9 @@ export class RoleRepository {
   async findRoles(where: Prisma.RoleWhereInput) {
     return prisma.role.findMany({
       where: {
-        isDeleted: false,
         ...where,
+        isDeleted: false,
+        name: { not: 'SUPER_ADMIN' },
       },
       include: {
         rolePermissions: {

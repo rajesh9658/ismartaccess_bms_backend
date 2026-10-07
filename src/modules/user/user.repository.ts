@@ -68,10 +68,14 @@ export class UserRepository {
       tenantId?: string;
     }
   ) {
+    if (filters?.role === UserRole.SUPER_ADMIN) {
+      return { data: [], total: 0 };
+    }
+
     const where: Prisma.UserWhereInput = {
       deletedAt: null,
+      role: filters?.role ? filters.role : { not: UserRole.SUPER_ADMIN },
       ...(filters?.tenantId && { tenantId: filters.tenantId }),
-      ...(filters?.role && { role: filters.role }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.scopeType && { scopeType: filters.scopeType }),
       ...(filters?.scopeId && { scopeId: filters.scopeId }),
@@ -97,11 +101,15 @@ export class UserRepository {
   }
 
   /**
-   * Find user by ID
+   * Find user by ID (hides SUPER_ADMIN by default)
    */
-  async findById(userId: string) {
+  async findById(userId: string, includeSuperAdmin = false) {
     return prisma.user.findFirst({
-      where: { id: userId, deletedAt: null },
+      where: {
+        id: userId,
+        deletedAt: null,
+        ...(!includeSuperAdmin ? { role: { not: UserRole.SUPER_ADMIN } } : {}),
+      },
     });
   }
 
@@ -131,6 +139,7 @@ export class UserRepository {
       where: {
         scopeType,
         scopeId,
+        role: { not: UserRole.SUPER_ADMIN },
         status: UserStatus.ACTIVE,
         deletedAt: null,
       },
@@ -262,6 +271,9 @@ export class UserRepository {
    * Get users by role
    */
   async findByRole(role: UserRole) {
+    if (role === UserRole.SUPER_ADMIN) {
+      return [];
+    }
     return prisma.user.findMany({
       where: {
         role,
@@ -278,6 +290,7 @@ export class UserRepository {
     return prisma.user.findMany({
       where: {
         tenantId,
+        role: { not: UserRole.SUPER_ADMIN },
         status: UserStatus.ACTIVE,
         deletedAt: null,
       },
@@ -292,6 +305,7 @@ export class UserRepository {
       where: {
         scopeType,
         scopeId,
+        role: { not: UserRole.SUPER_ADMIN },
         status: UserStatus.ACTIVE,
         deletedAt: null,
       },

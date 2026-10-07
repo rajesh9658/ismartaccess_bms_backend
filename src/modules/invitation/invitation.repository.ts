@@ -187,11 +187,15 @@ export class InvitationRepository {
   }
 
   /**
-   * Find pending users with active reset tokens
+   * Find pending users with active reset tokens (excludes SUPER_ADMIN)
    */
   async findPendingUsers(where: any, skip: number = 0, take: number = 50) {
+    const finalWhere = {
+      ...where,
+      role: { not: UserRole.SUPER_ADMIN },
+    };
     return prisma.user.findMany({
-      where,
+      where: finalWhere,
       include: {
         passwordResets: {
           where: { used: false },
@@ -206,9 +210,15 @@ export class InvitationRepository {
   }
 
   /**
-   * Count pending users matching filter
+   * Count pending users matching filter (excludes SUPER_ADMIN)
    */
   async countPendingUsers(where: any): Promise<number> {
-    return prisma.user.count({ where });
+    const finalWhere = {
+      ...where,
+      role: { not: UserRole.SUPER_ADMIN },
+    };
+    return prisma.user.count({ where: finalWhere });
   }
 }
+
+export const invitationRepository = new InvitationRepository();

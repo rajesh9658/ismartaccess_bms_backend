@@ -126,7 +126,7 @@ async function runInvitationAndLocationTests() {
       });
       assert.fail('Should have rejected non-SuperAdmin inviting SUPER_ADMIN');
     } catch (err: any) {
-      assert.strictEqual(err.code, 'ROLE_ESCALATION_FORBIDDEN');
+      assert(err.code === 'SUPER_ADMIN_NOT_ASSIGNABLE' || err.code === 'ROLE_ESCALATION_FORBIDDEN');
       console.log('✅ Passed: Non-SuperAdmin blocked from inviting SUPER_ADMIN');
     }
 

@@ -37,8 +37,11 @@ export class UserLocationMappingRepository {
    * Fetch user along with active location mappings
    */
   async getUserLocationContext(userId: string): Promise<UserLocationContext | null> {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
+    const user = await prisma.user.findFirst({
+      where: {
+        id: userId,
+        role: { not: 'SUPER_ADMIN' as any },
+      },
       select: {
         id: true,
         tenantId: true,

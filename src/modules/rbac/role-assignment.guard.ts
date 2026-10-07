@@ -22,6 +22,18 @@ export class RoleAssignmentGuard {
     targetRoleId?: string,
     targetTenantId?: string | null
   ): Promise<RoleAssignmentResolution> {
+    // SUPER_ADMIN assignment barrier: No API caller may assign the SUPER_ADMIN role (including a SUPER_ADMIN)
+    if (
+      targetRole === 'SUPER_ADMIN' ||
+      targetRole === UserRole.SUPER_ADMIN ||
+      (typeof targetRole === 'string' && targetRole.toUpperCase() === 'SUPER_ADMIN')
+    ) {
+      throw new ForbiddenError(
+        'Access denied: The SUPER_ADMIN role cannot be assigned through the API',
+        'SUPER_ADMIN_NOT_ASSIGNABLE'
+      );
+    }
+
     let resolvedRole = (targetRole as UserRole) || UserRole.VIEWER;
     let resolvedRoleId = targetRoleId;
 
@@ -33,6 +45,13 @@ export class RoleAssignmentGuard {
 
       if (!roleRecord) {
         throw new NotFoundError(`Role ${targetRoleId} not found`, 'ROLE_NOT_FOUND');
+      }
+
+      if (roleRecord.name === 'SUPER_ADMIN' || roleRecord.name.toUpperCase() === 'SUPER_ADMIN') {
+        throw new ForbiddenError(
+          'Access denied: The SUPER_ADMIN role cannot be assigned through the API',
+          'SUPER_ADMIN_NOT_ASSIGNABLE'
+        );
       }
 
       const roleCodes = roleRecord.rolePermissions.map((rp: any) => rp.permission.code);

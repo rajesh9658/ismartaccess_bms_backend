@@ -112,7 +112,7 @@ export async function authenticate(
     }
 
     // DB Fallback
-    const localUser = await userRepository.findById(decodedBmsJwt.sub);
+    const localUser = await userRepository.findById(decodedBmsJwt.sub, true);
     if (!localUser) {
       throw new UnauthorizedError('Invalid token or user not found', 'TOKEN_INVALID');
     }

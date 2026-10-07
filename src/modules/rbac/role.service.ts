@@ -31,7 +31,7 @@ export class RoleService {
       entitledCategories
     );
 
-    return filtered;
+    return filtered.filter((p: any) => (p.code || p) !== '*');
   }
 
   /**
@@ -45,6 +45,7 @@ export class RoleService {
 
     const where: any = {
       isDeleted: false,
+      name: { not: 'SUPER_ADMIN' },
       OR: [
         { tenantId: null }, // System predefined roles
         ...(effectiveTenantId ? [{ tenantId: effectiveTenantId }] : []),
@@ -53,7 +54,9 @@ export class RoleService {
 
     const roles = await roleRepository.findRoles(where);
 
-    return roles.map((r) => ({
+    return roles
+      .filter((r) => r.name !== 'SUPER_ADMIN' && r.name.toUpperCase() !== 'SUPER_ADMIN')
+      .map((r) => ({
       id: r.id,
       name: r.name,
       description: r.description,
@@ -72,7 +75,7 @@ export class RoleService {
   async getRoleById(roleId: string, caller: BMSUser) {
     const role = await roleRepository.findById(roleId);
 
-    if (!role) {
+    if (!role || role.name === 'SUPER_ADMIN' || role.name.toUpperCase() === 'SUPER_ADMIN') {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
     }
 
@@ -214,7 +217,7 @@ export class RoleService {
     }
 
     // Predefined roles are immutable
-    if (role.isPredefined) {
+    if (role.isPredefined || role.name === 'SUPER_ADMIN' || role.name.toUpperCase() === 'SUPER_ADMIN') {
       throw new BadRequestError(
         'Predefined system roles cannot be modified',
         'PREDEFINED_ROLE_IMMUTABLE'
@@ -345,7 +348,7 @@ export class RoleService {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
     }
 
-    if (role.isPredefined) {
+    if (role.isPredefined || role.name === 'SUPER_ADMIN' || role.name.toUpperCase() === 'SUPER_ADMIN') {
       throw new BadRequestError(
         'Predefined system roles cannot be deleted',
         'PREDEFINED_ROLE_IMMUTABLE'
@@ -391,6 +394,13 @@ export class RoleService {
 
     if (!sourceRole) {
       throw new NotFoundError(`Source role ${roleId} not found`, 'ROLE_NOT_FOUND');
+    }
+
+    if (sourceRole.name === 'SUPER_ADMIN' || sourceRole.name.toUpperCase() === 'SUPER_ADMIN') {
+      throw new ForbiddenError(
+        'Access denied: The SUPER_ADMIN role cannot be cloned',
+        'SUPER_ADMIN_NOT_CLONABLE'
+      );
     }
 
     // Tenant boundary check on source role

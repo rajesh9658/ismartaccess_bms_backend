@@ -216,7 +216,7 @@ export class AuthService {
     }
 
     // 4. Get user
-    const user = await userRepository.findById(rotation.userId!);
+    const user = await userRepository.findById(rotation.userId!, true);
     if (!user || user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedError('User not found or inactive', 'USER_INACTIVE');
     }
@@ -354,7 +354,7 @@ export class AuthService {
    * Change password
    */
   async changePassword(userId: string, input: ChangePasswordInput): Promise<void> {
-    const user = await userRepository.findById(userId);
+    const user = await userRepository.findById(userId, true);
     if (!user) {
       throw new NotFoundError('User not found', 'USER_NOT_FOUND');
     }

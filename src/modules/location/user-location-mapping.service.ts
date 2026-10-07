@@ -26,7 +26,7 @@ export class UserLocationMappingService {
   ): Promise<{ added: LocationMappingInput[]; removed: LocationMappingInput[] }> {
     const targetUser = await userLocationMappingRepository.getUserLocationContext(targetUserId);
 
-    if (!targetUser) {
+    if (!targetUser || targetUser.role === 'SUPER_ADMIN') {
       throw new NotFoundError(`User ${targetUserId} not found`, 'USER_NOT_FOUND');
     }
 
