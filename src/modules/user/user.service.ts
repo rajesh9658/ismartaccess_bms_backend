@@ -223,7 +223,8 @@ export class UserService {
       });
     });
 
-    return sanitizeUser(bmsUser);
+    const createdWithMappings = await this.repository.findById(bmsUser.id);
+    return sanitizeUser(createdWithMappings || bmsUser);
   }
 
   /**
@@ -495,7 +496,8 @@ export class UserService {
       changes: Object.keys(data),
     });
 
-    return sanitizeUser(updatedUser);
+    const userWithMappings = await this.repository.findById(userId);
+    return sanitizeUser(userWithMappings || updatedUser);
   }
 
   /**
@@ -550,7 +552,8 @@ export class UserService {
     // Update status to ACTIVE if inactive
     let updatedUser = targetUser;
     if (targetUser.status !== UserStatus.ACTIVE) {
-      updatedUser = await this.repository.update(userId, { status: UserStatus.ACTIVE });
+      const updated = await this.repository.update(userId, { status: UserStatus.ACTIVE });
+      updatedUser = { ...targetUser, ...updated };
     }
 
     logger.info('User account unlocked', {

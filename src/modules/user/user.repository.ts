@@ -92,6 +92,9 @@ export class UserRepository {
         where,
         skip,
         take,
+        include: {
+          locationMappings: true,
+        },
         orderBy: { createdAt: 'desc' },
       }),
       prisma.user.count({ where }),
@@ -109,6 +112,9 @@ export class UserRepository {
         id: userId,
         deletedAt: null,
         ...(!includeSuperAdmin ? { role: { not: UserRole.SUPER_ADMIN } } : {}),
+      },
+      include: {
+        locationMappings: true,
       },
     });
   }
@@ -142,6 +148,9 @@ export class UserRepository {
         role: { not: UserRole.SUPER_ADMIN },
         status: UserStatus.ACTIVE,
         deletedAt: null,
+      },
+      include: {
+        locationMappings: true,
       },
     });
   }
