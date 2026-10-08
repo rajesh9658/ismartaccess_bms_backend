@@ -413,22 +413,25 @@ export class UserService {
       }
     }
 
-    // Last-admin guard on deactivation or role change away from admin
+    // Last-admin guard on deactivation or role change away from admin (bypassed for SUPER_ADMIN)
     let checkLastAdminTenantId: string | null = null;
-    if (data.status && data.status !== UserStatus.ACTIVE) {
-      await this.ensureNotLastAdmin(userId, targetUser.tenantId);
-      checkLastAdminTenantId = targetUser.tenantId || null;
-    }
-    if (resolvedRoleId && resolvedRoleId !== targetUser.roleId) {
-      const newRole = await roleRepository.findById(resolvedRoleId);
-      const hasAdminPerm = newRole?.rolePermissions.some((rp: any) => rp.permission.code === 'role:manage');
-      if (newRole && !hasAdminPerm && newRole.name !== 'ADMIN' && newRole.name !== 'SUPER_ADMIN') {
+    const isSuperAdmin = executor ? isSuperAdminUser(executor) : false;
+    if (!isSuperAdmin) {
+      if (data.status && data.status !== UserStatus.ACTIVE) {
         await this.ensureNotLastAdmin(userId, targetUser.tenantId);
         checkLastAdminTenantId = targetUser.tenantId || null;
       }
-    } else if (data.role && data.role !== targetUser.role && data.role !== UserRole.ADMIN && data.role !== UserRole.SUPER_ADMIN) {
-      await this.ensureNotLastAdmin(userId, targetUser.tenantId);
-      checkLastAdminTenantId = targetUser.tenantId || null;
+      if (resolvedRoleId && resolvedRoleId !== targetUser.roleId) {
+        const newRole = await roleRepository.findById(resolvedRoleId);
+        const hasAdminPerm = newRole?.rolePermissions.some((rp: any) => rp.permission.code === 'role:manage');
+        if (newRole && !hasAdminPerm && newRole.name !== 'ADMIN' && newRole.name !== 'SUPER_ADMIN') {
+          await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+          checkLastAdminTenantId = targetUser.tenantId || null;
+        }
+      } else if (data.role && data.role !== targetUser.role && data.role !== UserRole.ADMIN && data.role !== UserRole.SUPER_ADMIN) {
+        await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+        checkLastAdminTenantId = targetUser.tenantId || null;
+      }
     }
 
     // Validate email uniqueness if email is changed
@@ -588,11 +591,19 @@ export class UserService {
       this.checkUserManagementAccess(executor, executorSiteId, targetUser, 'delete');
     }
 
+    const isSuperAdmin = executor ? isSuperAdminUser(executor) : false;
+
     // Last-admin guard and soft delete in ONE atomic transaction
-    await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+    if (!isSuperAdmin) {
+      await this.ensureNotLastAdmin(userId, targetUser.tenantId);
+    }
 
     const updatedEmail = `${targetUser.email}_deleted_${Date.now()}`;
-    const deleted = await this.repository.softDeleteWithLastAdminCheck(userId, updatedEmail, targetUser.tenantId);
+    const deleted = await this.repository.softDeleteWithLastAdminCheck(
+      userId,
+      updatedEmail,
+      isSuperAdmin ? null : targetUser.tenantId
+    );
 
     // Invalidate user RBAC cache upon deletion
     await permissionResolver.invalidateUser(userId);

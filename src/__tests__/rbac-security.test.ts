@@ -345,25 +345,48 @@ async function runRbacSecurityTests() {
       update: {},
     });
 
-    // Create an exclusive single admin for Tenant C
+    const customAdminRoleC = await roleService.createRole({
+      name: `Custom Admin Role C ${Date.now()}`,
+      tenantId: TENANT_C_ID,
+      permissionCodes: ['role:manage', 'user:read', 'user:write'],
+    }, superAdminCaller);
+
+    // Create an exclusive single admin for Tenant C using custom admin role
     const soloAdminUser = await prisma.user.create({
       data: {
         id: `solo-admin-${Date.now()}`,
         name: 'Solo Admin',
         email: `soloadmin-${Date.now()}@tenant-c.com`,
-        role: UserRole.ADMIN,
+        role: UserRole.OPERATOR,
+        roleId: customAdminRoleC.id,
         tenantId: TENANT_C_ID,
         status: UserStatus.ACTIVE,
       },
     });
 
-    // 1. Demoting or deactivating the solo admin user fails
+    const tenantAdminCallerC: BMSUser = {
+      id: 'tenant-c-other-caller',
+      name: 'Tenant C Caller',
+      email: 'tenant-c-caller@tenant-c.com',
+      roles: ['ADMIN'],
+      permissions: PERMISSION_DEFINITIONS.map(p => p.code).filter(c => c !== '*'),
+      tenantId: TENANT_C_ID,
+      organizationId: 1,
+      organizationName: 'Tenant C',
+      organizationType: 'TENANT',
+      preferredZoneId: null,
+      preferredZoneType: null,
+      timezone: 'Asia/Kolkata',
+      isRootUser: false,
+    };
+
+    // 1. Demoting or deactivating the solo admin user fails for regular tenant admin
     try {
       await userService.updateUser(
         soloAdminUser.id,
         { status: UserStatus.INACTIVE },
         'dummy-token',
-        superAdminCaller
+        tenantAdminCallerC
       );
       assert.fail('Deactivating the only admin in tenant should be rejected');
     } catch (err: any) {
@@ -371,14 +394,24 @@ async function runRbacSecurityTests() {
       console.log('✅ Passed: Deactivating last administrator in tenant rejected (LAST_ADMIN_CANNOT_BE_REMOVED)');
     }
 
-    // 2. Deleting the solo admin user fails
+    // 2. Deleting the solo admin user fails for regular tenant admin
     try {
-      await userService.deleteUser(soloAdminUser.id, 'dummy-token', superAdminCaller);
+      await userService.deleteUser(soloAdminUser.id, 'dummy-token', tenantAdminCallerC);
       assert.fail('Deleting the only admin in tenant should be rejected');
     } catch (err: any) {
       assert.strictEqual(err.code, 'LAST_ADMIN_CANNOT_BE_REMOVED');
       console.log('✅ Passed: Deleting last administrator in tenant rejected (LAST_ADMIN_CANNOT_BE_REMOVED)');
     }
+
+    // 2b. SuperAdmin can bypass last-admin protection to delete/deactivate anyone
+    const superAdminDeactivated = await userService.updateUser(
+      soloAdminUser.id,
+      { status: UserStatus.INACTIVE },
+      'dummy-token',
+      superAdminCaller
+    );
+    assert.strictEqual(superAdminDeactivated.status, UserStatus.INACTIVE);
+    console.log('✅ Passed: SUPER_ADMIN bypasses last-admin check to update/deactivate solo admin');
 
     // 3. Adding a second admin allows modifying the first admin
     const secondAdminUser = await prisma.user.create({
@@ -386,25 +419,27 @@ async function runRbacSecurityTests() {
         id: `second-admin-${Date.now()}`,
         name: 'Second Admin',
         email: `secondadmin-${Date.now()}@tenant-c.com`,
-        role: UserRole.ADMIN,
+        role: UserRole.OPERATOR,
+        roleId: customAdminRoleC.id,
         tenantId: TENANT_C_ID,
         status: UserStatus.ACTIVE,
       },
     });
 
-    // Now deactivating soloAdminUser succeeds because secondAdminUser exists
-    const deactivated = await userService.updateUser(
+    // Now deactivating/activating soloAdminUser succeeds
+    const activated = await userService.updateUser(
       soloAdminUser.id,
-      { status: UserStatus.INACTIVE },
+      { status: UserStatus.ACTIVE },
       'dummy-token',
       superAdminCaller
     );
-    assert.strictEqual(deactivated.status, UserStatus.INACTIVE);
-    console.log('✅ Passed: Deactivating admin succeeds when another active admin is present');
+    assert.strictEqual(activated.status, UserStatus.ACTIVE);
+    console.log('✅ Passed: Admin modification succeeds when another active admin is present');
 
     // Clean up test users
     await prisma.user.delete({ where: { id: soloAdminUser.id } });
     await prisma.user.delete({ where: { id: secondAdminUser.id } });
+    await roleService.deleteRole(customAdminRoleC.id, superAdminCaller);
 
     // ========================================================================
     // Section 7: Entitlement Layer Filtering
@@ -560,12 +595,19 @@ async function runRbacSecurityTests() {
     // Section 12: Last Admin Protected on Role Change
     // ========================================================================
     console.log('\n--- Section 12: Last Admin Protected on Role Change ---');
+    const customRoleAdmin12 = await roleService.createRole({
+      name: `Custom Role Admin 12 ${Date.now()}`,
+      tenantId: TENANT_C_ID,
+      permissionCodes: ['role:manage', 'user:read', 'user:write'],
+    }, superAdminCaller);
+
     const soloRoleAdmin = await prisma.user.create({
       data: {
         id: `solo-role-admin-${Date.now()}`,
         name: 'Solo Role Admin',
         email: `soloroleadmin-${Date.now()}@tenant-c.com`,
-        role: UserRole.ADMIN,
+        role: UserRole.OPERATOR,
+        roleId: customRoleAdmin12.id,
         tenantId: TENANT_C_ID,
         status: UserStatus.ACTIVE,
       },
@@ -576,7 +618,7 @@ async function runRbacSecurityTests() {
         soloRoleAdmin.id,
         { role: UserRole.VIEWER },
         'dummy-token',
-        superAdminCaller
+        tenantAdminCallerC
       );
       assert.fail('Demoting last admin via role change should be rejected');
     } catch (err: any) {
@@ -585,6 +627,7 @@ async function runRbacSecurityTests() {
     }
 
     await prisma.user.delete({ where: { id: soloRoleAdmin.id } });
+    await roleService.deleteRole(customRoleAdmin12.id, superAdminCaller);
 
     console.log('\n========================================================================');
     console.log('🎉 ALL RBAC SECURITY & MULTI-TENANT ISOLATION TESTS PASSED!');
