@@ -9,28 +9,35 @@ export class UserRepository {
   /**
    * Create a user in BMS database
    */
-  async create(data: {
-    tenantId?: string;
-    sochiotUserId?: number;
-    name: string;
-    email: string;
-    phone?: string;
-    employeeId?: string;
-    passwordHash?: string;
-    role: UserRole;
-    roleId?: string;
-    scopeType?: ScopeType;
-    scopeId?: string;
-    scopedRoles?: any;
-    access?: AccessLevel;
-    features?: any;
-    zoneLocations?: any;
-    preferredView?: string;
-    status?: UserStatus;
-    createdBy?: string;
-  }) {
-    return prisma.user.create({
+  async create(
+    data: {
+      companyId?: string;
+      tenantId?: string;
+      sochiotUserId?: number;
+      name: string;
+      email: string;
+      phone?: string;
+      employeeId?: string;
+      passwordHash?: string;
+      role: UserRole;
+      roleId?: string;
+      scopeType?: ScopeType;
+      scopeId?: string;
+      scopedRoles?: any;
+      access?: AccessLevel;
+      features?: any;
+      zoneLocations?: any;
+      preferredView?: string;
+      status?: UserStatus;
+      createdBy?: string;
+      locationRestricted?: boolean;
+    },
+    tx?: Prisma.TransactionClient
+  ) {
+    const client = tx || prisma;
+    return client.user.create({
       data: {
+        ...(data.companyId && { companyId: data.companyId }),
         ...(data.tenantId && { tenantId: data.tenantId }),
         ...(data.sochiotUserId && { sochiotUserId: data.sochiotUserId }),
         ...(data.roleId && { roleId: data.roleId }),
@@ -49,7 +56,77 @@ export class UserRepository {
         preferredView: data.preferredView,
         status: data.status || UserStatus.ACTIVE,
         createdBy: data.createdBy,
+        ...(data.locationRestricted !== undefined && { locationRestricted: data.locationRestricted }),
       },
+    });
+  }
+
+  /**
+   * Create user along with optional initial location mappings in a single atomic transaction
+   */
+  async createWithLocationMappings(
+    data: {
+      companyId?: string;
+      tenantId?: string;
+      sochiotUserId?: number;
+      name: string;
+      email: string;
+      phone?: string;
+      employeeId?: string;
+      passwordHash?: string;
+      role: UserRole;
+      roleId?: string;
+      scopeType?: ScopeType;
+      scopeId?: string;
+      scopedRoles?: any;
+      access?: AccessLevel;
+      features?: any;
+      zoneLocations?: any;
+      preferredView?: string;
+      status?: UserStatus;
+      createdBy?: string;
+    },
+    locationMappings?: Array<{
+      companyId?: string | null;
+      tenantId?: string | null;
+      zoneId?: string | null;
+      tenantAreaId?: string | null;
+      siteId?: number | null;
+      areaId?: number | null;
+      assetId?: string | null;
+      deviceId?: number | null;
+    }>,
+    createdById?: string
+  ) {
+    if (!locationMappings || locationMappings.length === 0) {
+      return this.create(data);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const user = await this.create(
+        {
+          ...data,
+          locationRestricted: true,
+        },
+        tx
+      );
+
+      await tx.userLocationMapping.createMany({
+        data: locationMappings.map((m) => ({
+          userId: user.id,
+          createdById: createdById || null,
+          companyId: m.companyId || null,
+          tenantId: m.tenantId || null,
+          zoneId: m.zoneId || null,
+          tenantAreaId: m.tenantAreaId || null,
+          siteId: m.siteId || null,
+          areaId: m.areaId || null,
+          assetId: m.assetId || null,
+          deviceId: m.deviceId || null,
+        })),
+      });
+
+      return user;
     });
   }
 

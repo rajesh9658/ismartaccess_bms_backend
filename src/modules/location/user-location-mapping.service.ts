@@ -31,13 +31,55 @@ export class UserLocationMappingService {
     }
 
     const targetTenantId = targetUser.tenantId;
-    if (!targetTenantId) {
-      throw new BadRequestError('User does not belong to any tenant organization', 'TENANT_REQUIRED');
+    const targetCompanyId = targetUser.companyId;
+
+    // User must belong to at least one org level
+    if (!targetTenantId && !targetCompanyId) {
+      throw new BadRequestError(
+        'User does not belong to any organization (no tenantId or companyId)',
+        'TENANT_REQUIRED'
+      );
     }
 
+    // 1. Validate each target node: must belong to target user's org AND executor must have access
+    await this.validateLocationMappings(mappings, targetTenantId, targetCompanyId, executor);
+
+    // 2. Save diff in one transaction (sets locationRestricted = true)
+    const diff = await userLocationMappingRepository.saveLocationMappingsDiff(
+      targetUserId,
+      mappings,
+      executor.id
+    );
+
+    // 3. Invalidate target user scope cache
+    await accessScopeResolver.invalidateUser(targetUserId);
+
+    // 4. Structured audit log line
+    logger.info('RBAC_LOCATION_MUTATION', {
+      action: 'LOCATION_MAPPINGS_UPDATED',
+      actorId: executor.id,
+      tenantId: targetTenantId,
+      companyId: targetCompanyId,
+      targetId: targetUserId,
+      addedMappings: diff.added,
+      removedMappings: diff.removed,
+      locationRestricted: true,
+    });
+
+    return diff;
+  }
+
+  /**
+   * Validate location mappings against target organization and executor authorization
+   */
+  async validateLocationMappings(
+    mappings: LocationMappingInput[],
+    targetTenantId: string | null,
+    targetCompanyId: string | null,
+    executor: BMSUser
+  ): Promise<void> {
     const isSuper = isSuperAdminUser(executor);
 
-    // 1. Validate each target node: must belong to target user's tenant AND executor must have access
     for (const m of mappings) {
       const nonNullFields = Object.entries(m).filter(([_, v]) => v !== null && v !== undefined);
       if (nonNullFields.length !== 1) {
@@ -49,9 +91,17 @@ export class UserLocationMappingService {
 
       let resource: ScopedResource | null = null;
       let ownerTenant: string | null = null;
+      let ownerCompany: string | null = null;
 
       if (m.tenantId) {
         ownerTenant = m.tenantId;
+      } else if (m.companyId) {
+        ownerCompany = m.companyId;
+        if (targetTenantId) {
+          // For tenant-scoped users: verify this company owns their tenant
+          const companyTenantIds = await userLocationMappingRepository.getCompanyTenantIds(m.companyId);
+          if (!companyTenantIds.includes(targetTenantId)) ownerCompany = null;
+        }
       } else if (m.siteId) {
         ownerTenant = await userLocationMappingRepository.getNodeTenantId('site', m.siteId);
         resource = { type: 'site', id: m.siteId };
@@ -70,22 +120,19 @@ export class UserLocationMappingService {
       } else if (m.tenantAreaId) {
         ownerTenant = await userLocationMappingRepository.getNodeTenantId('tenantArea', m.tenantAreaId);
         resource = { type: 'tenantArea', id: m.tenantAreaId };
-      } else if (m.companyId) {
-        const companyTenantIds = await userLocationMappingRepository.getCompanyTenantIds(m.companyId);
-        if (companyTenantIds.includes(targetTenantId)) {
-          ownerTenant = targetTenantId;
-        }
       }
 
-      // Check tenant ownership
-      if (!ownerTenant || ownerTenant !== targetTenantId) {
+      // Check org ownership: entity must belong to target user's tenant OR company
+      const tenantMatch = ownerTenant && targetTenantId && ownerTenant === targetTenantId;
+      const companyMatch = ownerCompany && targetCompanyId && ownerCompany === targetCompanyId;
+      if (!tenantMatch && !companyMatch) {
         throw new ForbiddenError(
           'Access denied: Target location entity does not belong to user organization',
           'CROSS_TENANT_LOCATION_FORBIDDEN'
         );
       }
 
-      // Check executor escalation barrier: executor can only grant entities within their own scope
+      // Check executor escalation barrier
       if (!isSuper) {
         if (m.tenantId) {
           if (executor.tenantId !== m.tenantId || executor.locationRestricted) {
@@ -111,29 +158,6 @@ export class UserLocationMappingService {
         }
       }
     }
-
-    // 2. Save diff in one transaction (sets locationRestricted = true)
-    const diff = await userLocationMappingRepository.saveLocationMappingsDiff(
-      targetUserId,
-      mappings,
-      executor.id
-    );
-
-    // 3. Invalidate target user scope cache
-    await accessScopeResolver.invalidateUser(targetUserId);
-
-    // 4. Structured audit log line
-    logger.info('RBAC_LOCATION_MUTATION', {
-      action: 'LOCATION_MAPPINGS_UPDATED',
-      actorId: executor.id,
-      tenantId: targetTenantId,
-      targetId: targetUserId,
-      addedMappings: diff.added,
-      removedMappings: diff.removed,
-      locationRestricted: true,
-    });
-
-    return diff;
   }
 
   /**

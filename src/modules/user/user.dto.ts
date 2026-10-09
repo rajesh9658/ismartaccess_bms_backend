@@ -66,9 +66,10 @@ export const createUserSchema = z.object({
   locationMappings: z.array(locationMappingSchema).optional(),
   zoneLocations: z.never({ message: 'zoneLocations is deprecated and rejected. Use locationMappings instead.' }).optional(),
   
-  // BMS specific
+  // BMS specific – organization membership (mutually exclusive; tenant takes priority)
+  companyId: z.string().min(1).optional(), // user belongs to this company (scopeType=COMPANY)
+  tenantId: z.string().min(1).optional(),  // user belongs to this tenant  (scopeType=TENANT)
   siteId: optionalSochiotInt,
-  tenantId: z.string().min(1).optional(),
 }).passthrough();
 
 // Update user schema

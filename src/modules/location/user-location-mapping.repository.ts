@@ -4,6 +4,7 @@ import { Prisma } from '../../generated/prisma';
 export interface UserLocationContext {
   id: string;
   tenantId: string | null;
+  companyId: string | null;
   role: string;
   status: string;
   deletedAt: Date | null;
@@ -42,6 +43,7 @@ export class UserLocationMappingRepository {
       select: {
         id: true,
         tenantId: true,
+        companyId: true,
         role: true,
         status: true,
         deletedAt: true,

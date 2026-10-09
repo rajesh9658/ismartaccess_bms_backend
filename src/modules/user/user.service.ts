@@ -27,6 +27,7 @@ import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
 import { roleRepository } from '../rbac/role.repository';
 import { tenantRepository } from '../tenant/tenant.repository';
 import { userLocationMappingService } from '../location/user-location-mapping.service';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const passwordService = new PasswordService();
 const notificationService = new NotificationService();
@@ -97,9 +98,11 @@ export class UserService {
     }
 
     let tenantId = data.tenantId || site?.tenantId || undefined;
+    let companyId = (data as any).companyId as string | undefined;
     if (executorUser && !isSuperAdminUser(executorUser)) {
       if (executorUser.tenantId) {
         tenantId = executorUser.tenantId;
+        companyId = undefined; // tenant-scoped executor cannot set companyId directly
       } else if (executorUser.companyId && tenantId) {
         const targetTenant = await tenantRepository.findById(tenantId);
         if (!targetTenant || targetTenant.companyId !== executorUser.companyId) {
@@ -108,6 +111,11 @@ export class UserService {
             'CROSS_COMPANY_TENANT_FORBIDDEN'
           );
         }
+      } else if (executorUser.companyId && companyId && companyId !== executorUser.companyId) {
+        throw new ForbiddenError(
+          'Access denied: Cannot create user for a different company',
+          'CROSS_COMPANY_FORBIDDEN'
+        );
       }
     }
 
@@ -143,51 +151,84 @@ export class UserService {
       data.password ? passwordService.hash(data.password) : Promise.resolve(undefined),
     ]);
 
-    // Determine scope
+    // Determine scope — tenant takes priority over company
     let scopeType = data.scopeType;
     let scopeId = data.scopeId;
 
     if (!scopeType && tenantId) {
       scopeType = ScopeType.TENANT;
       scopeId = tenantId;
+    } else if (!scopeType && companyId) {
+      scopeType = ScopeType.COMPANY;
+      scopeId = companyId;
     }
 
     if (scopeType && scopeId) {
       await this.validateScope(scopeType, scopeId, executorUser);
     }
 
-    // Create user in BMS
-    const bmsUser = await this.repository.create({
-      tenantId,
-      name: data.name,
-      email: data.email,
-      phone: data.phone ?? undefined,
-      employeeId: data.employeeId ?? undefined,
-      passwordHash,
-      role: resolvedRole,
-      roleId: resolvedRoleId,
-      scopeType,
-      scopeId,
-      scopedRoles: data.scopedRoles,
-      access: data.access,
-      features: data.features,
-      zoneLocations: [],
-      preferredView: data.preferredView,
-      status: data.status,
-      createdBy: createdByUserId,
-    });
+    const executorObj: BMSUser = executorUser || ({
+      id: createdByUserId || 'system',
+      role: UserRole.SUPER_ADMIN,
+      roles: [UserRole.SUPER_ADMIN],
+    } as any);
 
-    if ((data as any).locationMappings && (data as any).locationMappings.length > 0) {
-      const executorObj: BMSUser = executorUser || ({
-        id: createdByUserId || 'system',
-        role: UserRole.SUPER_ADMIN,
-        roles: [UserRole.SUPER_ADMIN],
-      } as any);
-      await userLocationMappingService.saveUserLocationMappings(
-        bmsUser.id,
-        (data as any).locationMappings,
+    const locationMappings: any[] | undefined = (data as any).locationMappings;
+
+    // Validate location mappings BEFORE any database write
+    if (locationMappings && locationMappings.length > 0) {
+      if (!tenantId && !companyId) {
+        throw new BadRequestError(
+          'User does not belong to any organization (no tenantId or companyId)',
+          'TENANT_REQUIRED'
+        );
+      }
+      await userLocationMappingService.validateLocationMappings(
+        locationMappings,
+        tenantId || null,
+        companyId || null,
         executorObj
       );
+    }
+
+    // Create user and initial location mappings in BMS within an atomic transaction
+    const bmsUser = await this.repository.createWithLocationMappings(
+      {
+        companyId,
+        tenantId,
+        name: data.name,
+        email: data.email,
+        phone: data.phone ?? undefined,
+        employeeId: data.employeeId ?? undefined,
+        passwordHash,
+        role: resolvedRole,
+        roleId: resolvedRoleId,
+        scopeType,
+        scopeId,
+        scopedRoles: data.scopedRoles,
+        access: data.access,
+        features: data.features,
+        zoneLocations: [],
+        preferredView: data.preferredView,
+        status: data.status,
+        createdBy: createdByUserId,
+      },
+      locationMappings,
+      createdByUserId
+    );
+
+    if (locationMappings && locationMappings.length > 0) {
+      await accessScopeResolver.invalidateUser(bmsUser.id);
+      logger.info('RBAC_LOCATION_MUTATION', {
+        action: 'LOCATION_MAPPINGS_UPDATED',
+        actorId: executorObj.id,
+        tenantId,
+        companyId,
+        targetId: bmsUser.id,
+        addedMappings: locationMappings,
+        removedMappings: [],
+        locationRestricted: true,
+      });
     }
 
     logger.info('User created in BMS', {
