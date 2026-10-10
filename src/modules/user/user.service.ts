@@ -127,7 +127,8 @@ export class UserService {
       executorUser,
       data.role,
       (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined),
-      tenantId
+      tenantId,
+      companyId
     );
 
     // Option (b): If features provided and no explicit roleId given, convert to custom role
@@ -420,6 +421,7 @@ export class UserService {
     }
 
     const effectiveTenantId = data.tenantId || targetUser.tenantId || null;
+    const effectiveCompanyId = (data as any).companyId || targetUser.companyId || null;
     if (data.tenantId && executor && !isSuperAdminUser(executor) && data.tenantId !== executor.tenantId) {
       throw new ForbiddenError(
         'Access denied: Only Super Administrators can reassign user tenant organization',
@@ -436,7 +438,8 @@ export class UserService {
         executor,
         data.role,
         resolvedRoleId,
-        effectiveTenantId
+        effectiveTenantId,
+        effectiveCompanyId
       );
       resolvedRole = checked.resolvedRole;
       resolvedRoleId = checked.resolvedRoleId;

@@ -20,7 +20,8 @@ export class RoleAssignmentGuard {
     executor?: BMSUser,
     targetRole?: UserRole | string,
     targetRoleId?: string,
-    targetTenantId?: string | null
+    targetTenantId?: string | null,
+    targetCompanyId?: string | null
   ): Promise<RoleAssignmentResolution> {
     // SUPER_ADMIN assignment barrier: No API caller may assign the SUPER_ADMIN role (including a SUPER_ADMIN)
     if (
@@ -67,6 +68,33 @@ export class RoleAssignmentGuard {
           'Access denied: Only Super Administrators can assign Administrator or Role-Management roles',
           'ROLE_ESCALATION_FORBIDDEN'
         );
+      }
+
+      // Company Scope Check: Custom company-scoped role must match target user's company
+      if (roleRecord.companyId && !roleRecord.tenantId) {
+        let matchesCompany = false;
+        if (targetCompanyId && targetCompanyId === roleRecord.companyId) {
+          matchesCompany = true;
+        } else if (targetTenantId) {
+          const targetTenant = await tenantRepository.findById(targetTenantId);
+          if (targetTenant && targetTenant.companyId === roleRecord.companyId) {
+            matchesCompany = true;
+          }
+        }
+
+        if (!matchesCompany && !isSuper) {
+          throw new ForbiddenError(
+            'Access denied: Cannot assign a company-scoped role to a user outside that company organization',
+            'CROSS_COMPANY_ROLE_FORBIDDEN'
+          );
+        }
+
+        if (executor && !isSuper && executor.companyId && executor.companyId !== roleRecord.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Cannot assign a role belonging to another company organization',
+            'CROSS_COMPANY_ROLE_FORBIDDEN'
+          );
+        }
       }
 
       // Tenant Scope Check: Custom role must match target user's tenant organization

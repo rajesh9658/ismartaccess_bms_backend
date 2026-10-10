@@ -6,7 +6,8 @@ export const createRoleSchema = z.object({
   permissionCodes: z
     .array(z.string().min(1))
     .min(1, 'At least one permission code is required'),
-  tenantId: z.string().optional(),
+  tenantId: z.string().optional().nullable(),
+  companyId: z.string().optional().nullable(),
 });
 
 export type CreateRoleInput = z.infer<typeof createRoleSchema>;

@@ -14,6 +14,7 @@ model Company {
   tenants              Tenant[]
   users                User[]
   userLocationMappings UserLocationMapping[]
+  roles                Role[]
 
   @@map("companies")
 }
@@ -515,7 +516,9 @@ model FeaturePermission {
 
 model Role {
   id           String    @id @default(cuid())
-  tenantId     String?   // null = system predefined role
+  companyId    String?   // null = system predefined role or tenant-scoped role
+  company      Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  tenantId     String?   // null = system predefined role or company-scoped role
   tenant       Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   name         String
   description  String?
@@ -529,6 +532,7 @@ model Role {
   rolePermissions RolePermission[]
   users           User[]
 
+  @@index([companyId])
   @@index([tenantId])
   @@map("roles")
 }

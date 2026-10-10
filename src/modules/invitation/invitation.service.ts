@@ -64,12 +64,15 @@ export class InvitationService {
       }
     }
 
+    const effectiveCompanyId = (input as any).companyId || caller.companyId || null;
+
     // 1. Role escalation guard
     const { resolvedRole, resolvedRoleId } = await roleAssignmentGuard.validateAndResolveRoleAssignment(
       caller,
       input.role,
       input.roleId,
-      effectiveTenantId
+      effectiveTenantId,
+      effectiveCompanyId
     );
 
     // 2. Check existing user

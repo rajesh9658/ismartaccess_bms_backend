@@ -314,6 +314,51 @@ async function runRoleCrudSelfChecks() {
     // Clean up dynamic user and role
     await prisma.user.delete({ where: { id: dynamicUser.id } });
     await roleService.deleteRole(editableRole.id, superAdminCaller);
+
+    // --- Test 9: Company-level role creation and scoping ---
+    console.log('\n--- Test 9: Company-level role creation and scoping ---');
+    const testCompany = await prisma.company.create({
+      data: { name: `Test Company Roles ${Date.now()}` },
+    });
+
+    try {
+      // 9a. Create role explicitly scoping by companyId
+      const compRole1 = await roleService.createRole(
+        {
+          name: `Company Role Explicit ${Date.now()}`,
+          companyId: testCompany.id,
+          permissionCodes: ['device:read', 'alarm:read'],
+        },
+        superAdminCaller
+      );
+      assert.strictEqual(compRole1.companyId, testCompany.id, 'Role has correct companyId');
+      assert.strictEqual(compRole1.tenantId, null, 'Company role has null tenantId');
+
+      // 9b. Create role passing companyId in tenantId field (curl fallback behavior)
+      const compRole2 = await roleService.createRole(
+        {
+          name: `Company Role Fallback ${Date.now()}`,
+          tenantId: testCompany.id,
+          permissionCodes: ['site:read'],
+        },
+        superAdminCaller
+      );
+      assert.strictEqual(compRole2.companyId, testCompany.id, 'Role resolved companyId from tenantId fallback');
+      assert.strictEqual(compRole2.tenantId, null, 'Company role has null tenantId');
+
+      // 9c. Query roles by companyId
+      const compRolesList = await roleService.getRoles(superAdminCaller, undefined, testCompany.id);
+      assert(compRolesList.some(r => r.id === compRole1.id), 'Company role 1 found in getRoles');
+      assert(compRolesList.some(r => r.id === compRole2.id), 'Company role 2 found in getRoles');
+
+      // Clean up company roles
+      await roleService.deleteRole(compRole1.id, superAdminCaller);
+      await roleService.deleteRole(compRole2.id, superAdminCaller);
+      console.log('✅ Passed: Company-level roles created, scoped, listed, and deleted successfully');
+    } finally {
+      await prisma.role.deleteMany({ where: { companyId: testCompany.id } });
+      await prisma.company.delete({ where: { id: testCompany.id } });
+    }
   } finally {
     // Teardown test fixtures
     await prisma.user.deleteMany({

@@ -14,6 +14,8 @@ import { permissionResolver } from './permission-resolver';
 import { roleRepository } from './role.repository';
 import { permissionRepository } from './permission.repository';
 import { CreateRoleInput, UpdateRoleInput, CloneRoleInput } from './role.dto';
+import { tenantRepository } from '../tenant/tenant.repository';
+import { companyRepository } from '../company/company.repository';
 import logger from '../../common/utils/logger';
 
 export class RoleService {
@@ -35,19 +37,23 @@ export class RoleService {
   }
 
   /**
-   * List predefined system roles + custom roles belonging to caller's tenant
+   * List predefined system roles + custom roles belonging to caller's tenant or company
    */
-  async getRoles(caller: BMSUser, tenantIdQuery?: string) {
+  async getRoles(caller: BMSUser, tenantIdQuery?: string, companyIdQuery?: string) {
     const isSuper = isSuperAdminUser(caller);
     const effectiveTenantId = isSuper
       ? tenantIdQuery || caller.tenantId
       : caller.tenantId;
+    const effectiveCompanyId = isSuper
+      ? companyIdQuery || caller.companyId
+      : caller.companyId;
 
     const where: any = {
       isDeleted: false,
       name: { not: 'SUPER_ADMIN' },
       OR: [
-        { tenantId: null }, // System predefined roles
+        { tenantId: null, companyId: null }, // System predefined roles
+        ...(effectiveCompanyId ? [{ companyId: effectiveCompanyId, tenantId: null }] : []),
         ...(effectiveTenantId ? [{ tenantId: effectiveTenantId }] : []),
       ],
     };
@@ -62,6 +68,7 @@ export class RoleService {
       description: r.description,
       isPredefined: r.isPredefined,
       tenantId: r.tenantId,
+      companyId: r.companyId,
       permissions: r.rolePermissions.map((rp) => rp.permission.code),
       userCount: r._count.users,
       createdAt: r.createdAt,
@@ -70,7 +77,7 @@ export class RoleService {
   }
 
   /**
-   * Get role by ID with tenant boundary enforcement
+   * Get role by ID with tenant and company boundary enforcement
    */
   async getRoleById(roleId: string, caller: BMSUser) {
     const role = await roleRepository.findById(roleId);
@@ -79,10 +86,16 @@ export class RoleService {
       throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
     }
 
-    // Tenant boundary: return 404 if role belongs to another tenant
-    if (role.tenantId !== null && !isSuperAdminUser(caller)) {
-      if (caller.tenantId !== role.tenantId) {
-        throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+    // Boundary check: system predefined roles are visible to all; company/tenant scoped roles require caller matching
+    if (!isSuperAdminUser(caller)) {
+      if (role.companyId !== null && role.tenantId === null) {
+        if (caller.companyId !== role.companyId) {
+          throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      } else if (role.tenantId !== null) {
+        if (caller.tenantId !== role.tenantId) {
+          throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
       }
     }
 
@@ -92,6 +105,7 @@ export class RoleService {
       description: role.description,
       isPredefined: role.isPredefined,
       tenantId: role.tenantId,
+      companyId: role.companyId,
       permissions: role.rolePermissions.map((rp) => rp.permission.code),
       userCount: role._count.users,
       createdAt: role.createdAt,
@@ -100,19 +114,73 @@ export class RoleService {
   }
 
   /**
-   * Create custom tenant role
+   * Create custom tenant or company role
    */
   async createRole(data: CreateRoleInput, caller: BMSUser) {
     const isSuper = isSuperAdminUser(caller);
     let targetTenantId: string | null = null;
+    let targetCompanyId: string | null = null;
 
-    if (isSuper) {
-      targetTenantId = data.tenantId || caller.tenantId || null;
-    } else {
-      if (!caller.tenantId) {
-        throw new BadRequestError('Tenant context required to create a role', 'TENANT_REQUIRED');
+    if (data.companyId) {
+      // Explicit company role requested
+      const company = await companyRepository.findById(data.companyId);
+      if (!company) {
+        throw new NotFoundError(`Company with ID '${data.companyId}' not found`, 'COMPANY_NOT_FOUND');
       }
-      targetTenantId = caller.tenantId;
+      if (!isSuper && caller.companyId !== data.companyId) {
+        throw new ForbiddenError(
+          'Access denied: Cannot create role for another company organization',
+          'CROSS_COMPANY_ROLE_FORBIDDEN'
+        );
+      }
+      targetCompanyId = data.companyId;
+    } else if (data.tenantId) {
+      // Caller passed tenantId. Check if it's a tenant or actually a company ID
+      const tenant = await tenantRepository.findById(data.tenantId, false);
+      if (tenant) {
+        if (!isSuper && caller.tenantId && caller.tenantId !== tenant.id) {
+          throw new ForbiddenError(
+            'Access denied: Cannot create role for another tenant organization',
+            'CROSS_TENANT_ROLE_FORBIDDEN'
+          );
+        }
+        if (!isSuper && caller.companyId && !caller.tenantId && tenant.companyId !== caller.companyId) {
+          throw new ForbiddenError(
+            'Access denied: Target tenant does not belong to your company organization',
+            'CROSS_COMPANY_TENANT_FORBIDDEN'
+          );
+        }
+        targetTenantId = tenant.id;
+      } else {
+        // Fallback: check if tenantId provided is actually a company ID
+        const company = await companyRepository.findById(data.tenantId);
+        if (company) {
+          if (!isSuper && caller.companyId && caller.companyId !== company.id) {
+            throw new ForbiddenError(
+              'Access denied: Cannot create role for another company organization',
+              'CROSS_COMPANY_ROLE_FORBIDDEN'
+            );
+          }
+          targetCompanyId = company.id;
+        } else {
+          throw new NotFoundError(
+            `Tenant or Company with ID '${data.tenantId}' not found. Please provide a valid tenantId or companyId.`,
+            'ENTITY_NOT_FOUND'
+          );
+        }
+      }
+    } else {
+      // Neither companyId nor tenantId provided in body
+      if (isSuper) {
+        targetTenantId = caller.tenantId || null;
+        targetCompanyId = caller.companyId || null;
+      } else if (caller.tenantId) {
+        targetTenantId = caller.tenantId;
+      } else if (caller.companyId) {
+        targetCompanyId = caller.companyId;
+      } else {
+        throw new BadRequestError('Tenant or Company context required to create a role', 'CONTEXT_REQUIRED');
+      }
     }
 
     // Validate permission codes against catalog & reject wildcard '*'
@@ -167,11 +235,15 @@ export class RoleService {
     }
 
     // Check unique name in scope
-    const existing = await roleRepository.findByNameAndTenant(data.name, targetTenantId);
+    const existing = await roleRepository.findByNameAndScope(data.name, {
+      tenantId: targetTenantId,
+      companyId: targetCompanyId,
+    });
 
     if (existing) {
+      const scopeLabel = targetTenantId ? 'tenant' : targetCompanyId ? 'company' : 'system';
       throw new ConflictError(
-        `A role with name '${data.name}' already exists in this tenant`,
+        `A role with name '${data.name}' already exists in this ${scopeLabel}`,
         'ROLE_ALREADY_EXISTS'
       );
     }
@@ -184,6 +256,7 @@ export class RoleService {
         name: data.name,
         description: data.description,
         tenantId: targetTenantId,
+        companyId: targetCompanyId,
         isPredefined: false,
         createdById: caller.id,
       },
@@ -194,6 +267,7 @@ export class RoleService {
       action: 'ROLE_CREATED',
       actorId: caller.id,
       tenantId: targetTenantId,
+      companyId: targetCompanyId,
       targetId: newRole.id,
       roleId: newRole.id,
       roleName: newRole.name,
@@ -224,22 +298,31 @@ export class RoleService {
       );
     }
 
-    // Tenant boundary check
-    if (!isSuper && caller.tenantId !== role.tenantId) {
-      throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+    // Scope boundary check
+    if (!isSuper) {
+      if (role.companyId !== null && role.tenantId === null) {
+        if (caller.companyId !== role.companyId) {
+          throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      } else if (role.tenantId !== null) {
+        if (caller.tenantId !== role.tenantId) {
+          throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      }
     }
 
     // Unique name check if name is changed
     if (data.name && data.name.toLowerCase() !== role.name.toLowerCase()) {
-      const existing = await roleRepository.findByNameAndTenant(
+      const existing = await roleRepository.findByNameAndScope(
         data.name,
-        role.tenantId,
+        { tenantId: role.tenantId, companyId: role.companyId },
         roleId
       );
 
       if (existing) {
+        const scopeLabel = role.tenantId ? 'tenant' : role.companyId ? 'company' : 'system';
         throw new ConflictError(
-          `A role with name '${data.name}' already exists in this tenant`,
+          `A role with name '${data.name}' already exists in this ${scopeLabel}`,
           'ROLE_ALREADY_EXISTS'
         );
       }
@@ -248,6 +331,7 @@ export class RoleService {
     // Permission validations and escalation checks if permissionCodes provided
     let permissionIds: string[] | undefined;
     let checkLastAdminTenantId: string | null = null;
+    let checkLastAdminCompanyId: string | null = null;
 
     if (data.permissionCodes) {
       if (data.permissionCodes.includes('*')) {
@@ -301,6 +385,7 @@ export class RoleService {
       const currentCodes = role.rolePermissions.map((rp) => rp.permission.code);
       if (currentCodes.includes('role:manage') && !data.permissionCodes.includes('role:manage')) {
         checkLastAdminTenantId = role.tenantId;
+        checkLastAdminCompanyId = role.companyId;
       }
     }
 
@@ -311,7 +396,8 @@ export class RoleService {
         ...(data.description !== undefined && { description: data.description }),
       },
       permissionIds,
-      checkLastAdminTenantId
+      checkLastAdminTenantId,
+      checkLastAdminCompanyId
     );
 
     // Invalidate cached permissions for all users assigned to this role
@@ -326,6 +412,7 @@ export class RoleService {
       action: 'ROLE_UPDATED',
       actorId: caller.id,
       tenantId: role.tenantId,
+      companyId: role.companyId,
       targetId: role.id,
       roleId: role.id,
       roleName: data.name || role.name,
@@ -337,7 +424,7 @@ export class RoleService {
   }
 
   /**
-   * Delete custom tenant role (409 Conflict if assigned to active users)
+   * Delete custom tenant or company role (409 Conflict if assigned to active users)
    */
   async deleteRole(roleId: string, caller: BMSUser) {
     const isSuper = isSuperAdminUser(caller);
@@ -355,8 +442,16 @@ export class RoleService {
       );
     }
 
-    if (!isSuper && caller.tenantId !== role.tenantId) {
-      throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+    if (!isSuper) {
+      if (role.companyId !== null && role.tenantId === null) {
+        if (caller.companyId !== role.companyId) {
+          throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      } else if (role.tenantId !== null) {
+        if (caller.tenantId !== role.tenantId) {
+          throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      }
     }
 
     // Atomic 409 Conflict check + soft-delete in ONE transaction via roleRepository
@@ -370,6 +465,7 @@ export class RoleService {
       action: 'ROLE_DELETED',
       actorId: caller.id,
       tenantId: role.tenantId,
+      companyId: role.companyId,
       targetId: role.id,
       roleId: role.id,
       roleName: role.name,
@@ -403,12 +499,21 @@ export class RoleService {
       );
     }
 
-    // Tenant boundary check on source role
-    if (sourceRole.tenantId !== null && !isSuper && caller.tenantId !== sourceRole.tenantId) {
-      throw new NotFoundError(`Source role ${roleId} not found`, 'ROLE_NOT_FOUND');
+    // Scope boundary check on source role
+    if (!isSuper) {
+      if (sourceRole.companyId !== null && sourceRole.tenantId === null) {
+        if (caller.companyId !== sourceRole.companyId) {
+          throw new NotFoundError(`Source role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      } else if (sourceRole.tenantId !== null) {
+        if (caller.tenantId !== sourceRole.tenantId) {
+          throw new NotFoundError(`Source role ${roleId} not found`, 'ROLE_NOT_FOUND');
+        }
+      }
     }
 
     const targetTenantId = caller.tenantId || null;
+    const targetCompanyId = (!targetTenantId && caller.companyId) ? caller.companyId : null;
     const sourceCodes = sourceRole.rolePermissions.map((rp) => rp.permission.code);
 
     // Privilege escalation barrier: only SuperAdmin can clone role with role:manage or *
@@ -438,11 +543,15 @@ export class RoleService {
     }
 
     // Check unique name in scope
-    const existing = await roleRepository.findByNameAndTenant(data.name, targetTenantId);
+    const existing = await roleRepository.findByNameAndScope(data.name, {
+      tenantId: targetTenantId,
+      companyId: targetCompanyId,
+    });
 
     if (existing) {
+      const scopeLabel = targetTenantId ? 'tenant' : targetCompanyId ? 'company' : 'system';
       throw new ConflictError(
-        `A role with name '${data.name}' already exists in this tenant`,
+        `A role with name '${data.name}' already exists in this ${scopeLabel}`,
         'ROLE_ALREADY_EXISTS'
       );
     }
@@ -452,6 +561,7 @@ export class RoleService {
         name: data.name,
         description: data.description ?? sourceRole.description,
         tenantId: targetTenantId,
+        companyId: targetCompanyId,
         isPredefined: false,
         createdById: caller.id,
       },
@@ -462,6 +572,7 @@ export class RoleService {
       action: 'ROLE_CLONED',
       actorId: caller.id,
       tenantId: targetTenantId,
+      companyId: targetCompanyId,
       sourceRoleId: sourceRole.id,
       newRoleId: cloned.id,
       newRoleName: cloned.name,

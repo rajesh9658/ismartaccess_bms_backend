@@ -14,7 +14,8 @@ export class RoleController {
 
   static getRoles = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = req.query.tenantId as string | undefined;
-    const roles = await roleService.getRoles(req.user, tenantId);
+    const companyId = req.query.companyId as string | undefined;
+    const roles = await roleService.getRoles(req.user, tenantId, companyId);
     sendSuccess(res, roles);
   });
 

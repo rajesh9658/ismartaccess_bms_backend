@@ -53,14 +53,20 @@ export class RoleRepository {
   }
 
   /**
-   * Find role by name and tenant
+   * Find role by name and scope (tenantId or companyId)
    */
-  async findByNameAndTenant(name: string, tenantId: string | null, excludeId?: string, tx?: Prisma.TransactionClient) {
+  async findByNameAndScope(
+    name: string,
+    scope: { tenantId?: string | null; companyId?: string | null },
+    excludeId?: string,
+    tx?: Prisma.TransactionClient
+  ) {
     const client = tx || prisma;
     return client.role.findFirst({
       where: {
         name: { equals: name, mode: 'insensitive' },
-        tenantId,
+        tenantId: scope.tenantId ?? null,
+        companyId: scope.companyId ?? null,
         isDeleted: false,
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
@@ -73,12 +79,24 @@ export class RoleRepository {
   }
 
   /**
+   * Find role by name and tenant
+   */
+  async findByNameAndTenant(
+    name: string,
+    tenantId: string | null,
+    excludeId?: string,
+    tx?: Prisma.TransactionClient
+  ) {
+    return this.findByNameAndScope(name, { tenantId }, excludeId, tx);
+  }
+
+  /**
    * Find predefined role by exact name
    */
   async findPredefinedByName(name: string, tx?: Prisma.TransactionClient) {
     const client = tx || prisma;
     return client.role.findFirst({
-      where: { name, tenantId: null, isDeleted: false },
+      where: { name, tenantId: null, companyId: null, isDeleted: false },
       include: {
         rolePermissions: {
           include: { permission: true },
@@ -94,7 +112,8 @@ export class RoleRepository {
     data: {
       name: string;
       description?: string | null;
-      tenantId: string | null;
+      tenantId?: string | null;
+      companyId?: string | null;
       isPredefined: boolean;
       createdById?: string | null;
     },
@@ -106,7 +125,8 @@ export class RoleRepository {
         data: {
           name: data.name,
           description: data.description,
-          tenantId: data.tenantId,
+          tenantId: data.tenantId ?? null,
+          companyId: data.companyId ?? null,
           isPredefined: data.isPredefined,
           createdById: data.createdById,
         },
@@ -142,6 +162,7 @@ export class RoleRepository {
     data: { name?: string; description?: string | null },
     permissionIds?: string[],
     checkLastAdminTenantId?: string | null,
+    checkLastAdminCompanyId?: string | null,
     tx?: Prisma.TransactionClient
   ): Promise<Role> {
     const run = async (client: Prisma.TransactionClient) => {
@@ -176,6 +197,43 @@ export class RoleRepository {
           if (otherAdminRows.length === 0) {
             throw new BadRequestError(
               'Cannot remove role:manage from role in use by the last active administrator in tenant',
+              'LAST_ADMIN_CANNOT_BE_REMOVED'
+            );
+          }
+        }
+      }
+
+      if (checkLastAdminCompanyId) {
+        const assignedUsersCount = await client.user.count({
+          where: {
+            roleId,
+            status: UserStatus.ACTIVE,
+            deletedAt: null,
+          },
+        });
+
+        if (assignedUsersCount > 0) {
+          const otherAdminRows = await client.$queryRaw<{ id: string }[]>`
+            SELECT id FROM users
+            WHERE "companyId" = ${checkLastAdminCompanyId}
+              AND status = 'ACTIVE'
+              AND "deletedAt" IS NULL
+              AND ("roleId" IS NULL OR "roleId" != ${roleId})
+              AND (
+                role IN ('ADMIN', 'SUPER_ADMIN')
+                OR "roleId" IN (
+                  SELECT rp."roleId"
+                  FROM role_permissions rp
+                  JOIN feature_permissions p ON rp."permissionId" = p.id
+                  WHERE p.code IN ('role:manage', '*')
+                )
+              )
+            FOR UPDATE
+          `;
+
+          if (otherAdminRows.length === 0) {
+            throw new BadRequestError(
+              'Cannot remove role:manage from role in use by the last active administrator in company',
               'LAST_ADMIN_CANNOT_BE_REMOVED'
             );
           }
