@@ -143,7 +143,8 @@ export async function resolveOrCreateRoleForFeatures(
   userName: string,
   userRole: UserRole,
   tenantId: string | null,
-  features?: Record<string, any> | null
+  features?: Record<string, any> | null,
+  userIdentifier?: string | null
 ): Promise<{ roleId?: string; role: UserRole }> {
   const featureCodes = extractPermissionsFromFeatures(features);
 
@@ -160,7 +161,10 @@ export async function resolveOrCreateRoleForFeatures(
   const baseCodes = PREDEFINED_ROLES_CONFIG[userRole]?.permissions || ['device:read'];
   const targetCodes = Array.from(new Set([...baseCodes, ...featureCodes]));
 
-  const customRoleName = `Custom - ${userName.trim() || 'User'}`;
+  const sanitizedName = userName.trim() || 'User';
+  const customRoleName = userIdentifier?.trim()
+    ? `Custom - ${sanitizedName} (${userIdentifier.trim()})`
+    : `Custom - ${sanitizedName}`;
 
   // Find or create custom role for this tenant
   let customRole: any = await roleRepository.findByNameAndTenant(customRoleName, tenantId);
@@ -168,22 +172,36 @@ export async function resolveOrCreateRoleForFeatures(
   const permissions = await permissionRepository.findByCodes(targetCodes);
 
   if (!customRole) {
-    customRole = await roleRepository.createWithPermissions(
-      {
-        name: customRoleName,
-        description: `Custom feature-derived role for ${userName}`,
-        tenantId,
-        isPredefined: false,
-      },
-      permissions.map((p) => p.id)
-    );
+    try {
+      customRole = await roleRepository.createWithPermissions(
+        {
+          name: customRoleName,
+          description: `Custom feature-derived role for ${userName}`,
+          tenantId,
+          isPredefined: false,
+        },
+        permissions.map((p) => p.id)
+      );
 
-    logger.info('Converted user features into new custom role', {
-      roleName: customRoleName,
-      tenantId,
-      permissionCount: permissions.length,
-    });
-  } else {
+      logger.info('Converted user features into new custom role', {
+        roleName: customRoleName,
+        tenantId,
+        permissionCount: permissions.length,
+      });
+    } catch (err: any) {
+      // Concurrency recovery: If a concurrent thread created the role simultaneously, fetch it
+      if (err.code === 'P2002' || err.message?.includes('Unique constraint')) {
+        customRole = await roleRepository.findByNameAndTenant(customRoleName, tenantId);
+        if (!customRole) {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  if (customRole) {
     // Update existing custom role permissions if needed
     const existingCodes = (customRole as any).rolePermissions?.map((rp: any) => rp.permission?.code) || [];
     const codesChanged =

@@ -9,7 +9,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 
 # Install ALL dependencies (including devDeps for tsc & prisma)
-RUN npm ci
+RUN npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
 # Copy Prisma schema & config, then generate the client
 COPY prisma ./prisma
@@ -34,7 +34,7 @@ WORKDIR /app
 
 # Copy dependency manifests and install production-only deps
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
 # Copy Prisma schema (needed for migrate deploy at startup)
 COPY prisma ./prisma

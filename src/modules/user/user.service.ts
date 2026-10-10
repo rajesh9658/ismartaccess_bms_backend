@@ -28,6 +28,7 @@ import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
 import { roleRepository } from '../rbac/role.repository';
 import { tenantRepository } from '../tenant/tenant.repository';
 import { userLocationMappingService } from '../location/user-location-mapping.service';
+import { locationService } from '../location/location.service';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const passwordService = new PasswordService();
@@ -139,7 +140,8 @@ export class UserService {
         data.name,
         resolvedRole,
         tenantId || null,
-        data.features
+        data.features,
+        data.email
       );
       if (converted.roleId) {
         resolvedRoleId = converted.roleId;
@@ -452,7 +454,8 @@ export class UserService {
         data.name || targetUser.name,
         baseRole,
         effectiveTenantId,
-        data.features
+        data.features,
+        targetUser.email || userId
       );
       if (converted.roleId) {
         resolvedRoleId = converted.roleId;
@@ -507,38 +510,35 @@ export class UserService {
       passwordHash = await passwordService.hash(data.password);
     }
 
-    const updatedUser = await this.repository.updateWithLastAdminCheck(userId, {
-      name: data.name,
-      email: data.email,
-      phone: data.phone ?? undefined,
-      employeeId: data.employeeId ?? undefined,
-      ...(passwordHash && { passwordHash }),
-      role: resolvedRole,
-      ...(resolvedRoleId !== undefined && { roleId: resolvedRoleId }),
-      scopeType: data.scopeType,
-      scopeId: data.scopeId,
-      scopedRoles: data.scopedRoles,
-      access: data.access,
-      features: data.features,
-      preferredView: data.preferredView,
-      status: data.status,
-    }, checkLastAdminTenantId);
+    // Atomically commit user profile updates and location mapping mutations in one transaction
+    const updatedUser = await this.repository.updateWithMappings(
+      userId,
+      {
+        name: data.name,
+        email: data.email,
+        phone: data.phone ?? undefined,
+        employeeId: data.employeeId ?? undefined,
+        ...(passwordHash && { passwordHash }),
+        role: resolvedRole,
+        ...(resolvedRoleId !== undefined && { roleId: resolvedRoleId }),
+        scopeType: data.scopeType,
+        scopeId: data.scopeId,
+        scopedRoles: data.scopedRoles,
+        access: data.access,
+        features: data.features,
+        preferredView: data.preferredView,
+        status: data.status,
+      },
+      checkLastAdminTenantId,
+      (data as any).locationMappings,
+      executor?.id
+    );
 
-    // Invalidate user RBAC cache upon profile/role changes
-    await permissionResolver.invalidateUser(userId);
-
-    if ((data as any).locationMappings !== undefined) {
-      const executorObj: BMSUser = executor || ({
-        id: 'system',
-        role: UserRole.SUPER_ADMIN,
-        roles: [UserRole.SUPER_ADMIN],
-      } as any);
-      await userLocationMappingService.saveUserLocationMappings(
-        userId,
-        (data as any).locationMappings,
-        executorObj
-      );
-    }
+    // Invalidate user RBAC and spatial scope caches concurrently
+    await Promise.all([
+      permissionResolver.invalidateUser(userId),
+      accessScopeResolver.invalidateUser(userId),
+    ]);
 
     logger.info('User updated in BMS', {
       userId,
@@ -869,23 +869,144 @@ export class UserService {
   }
 
   /**
-   * Get user profile with fresh database role info and resolved permissions
+   * Get complete user profile with fresh database relations, role info,
+   * spatial scope, and resolved permissions.
    */
   async getProfile(user: BMSUser) {
     const userId = user.id;
-    const [resolvedPermissions, dbUser] = await Promise.all([
+    const [resolvedPermissions, dbUser, effectiveScope] = await Promise.all([
       permissionResolver.resolve(userId),
       this.repository.findProfile(userId),
+      accessScopeResolver.resolve(userId),
     ]);
 
-    const { permissions, ...restUser } = user;
+    const userRole = dbUser?.role || (user.roles?.[0] as UserRole) || UserRole.VIEWER;
+
+    let roleMetadata: any = null;
+    if (dbUser?.assignedRole) {
+      roleMetadata = {
+        id: dbUser.assignedRole.id,
+        name: dbUser.assignedRole.name,
+        description: dbUser.assignedRole.description,
+        isPredefined: dbUser.assignedRole.isPredefined,
+        tenantId: dbUser.assignedRole.tenantId,
+      };
+    } else if (dbUser?.roleId) {
+      const roleRecord = await roleRepository.findById(dbUser.roleId);
+      if (roleRecord) {
+        roleMetadata = {
+          id: roleRecord.id,
+          name: roleRecord.name,
+          description: roleRecord.description,
+          isPredefined: roleRecord.isPredefined,
+          tenantId: roleRecord.tenantId,
+        };
+      }
+    }
+
+    if (!roleMetadata && userRole) {
+      const predefinedRole = await roleRepository.findPredefinedByName(userRole);
+      if (predefinedRole) {
+        roleMetadata = {
+          id: predefinedRole.id,
+          name: predefinedRole.name,
+          description: predefinedRole.description,
+          isPredefined: true,
+          tenantId: null,
+        };
+      } else {
+        roleMetadata = {
+          id: null,
+          name: userRole,
+          description: null,
+          isPredefined: true,
+          tenantId: null,
+        };
+      }
+    }
+
+    const isSuperAdmin = userRole === UserRole.SUPER_ADMIN || user.isRootUser;
+
+    // Fetch accessible sites with hierarchy (company, tenant, zone)
+    let accessibleSitesRaw: any[] = [];
+    if (isSuperAdmin) {
+      accessibleSitesRaw = await this.repository.findAccessibleSites({});
+    } else if (effectiveScope.all) {
+      const targetTenantId = dbUser?.tenantId ?? user.tenantId;
+      const targetCompanyId = dbUser?.companyId ?? user.companyId;
+      accessibleSitesRaw = await this.repository.findAccessibleSites({
+        ...(targetTenantId ? { tenantId: targetTenantId } : targetCompanyId ? { companyId: targetCompanyId } : {}),
+      });
+    } else if (effectiveScope.operationalSiteIds && effectiveScope.operationalSiteIds.length > 0) {
+      accessibleSitesRaw = await this.repository.findAccessibleSites({
+        siteIds: effectiveScope.operationalSiteIds,
+      });
+    }
+
+    const accessibleSites = accessibleSitesRaw.map((s) => ({
+      id: s.id,
+      name: s.name,
+      type: 'SITE' as const,
+      city: s.city ?? null,
+      state: s.state ?? null,
+      timezone: s.timezone || 'Asia/Kolkata',
+      companyId: s.tenant?.company?.id || dbUser?.companyId || null,
+      companyName: s.tenant?.company?.name || dbUser?.company?.name || null,
+      tenantId: s.tenant?.id || dbUser?.tenantId || null,
+      tenantName: s.tenant?.name || dbUser?.tenant?.name || null,
+      zoneId: s.zone?.id || null,
+      zoneName: s.zone?.name || null,
+    }));
+
+    const userZoneLocationVO = locationService.buildUserZoneLocationVO(accessibleSites, {
+      companyId: dbUser?.companyId ?? user.companyId ?? null,
+      companyName: dbUser?.company?.name ?? null,
+      tenantId: dbUser?.tenantId ?? user.tenantId ?? null,
+      tenantName: dbUser?.tenant?.name ?? null,
+      isRootUser: isSuperAdmin,
+    });
 
     return {
-      ...restUser,
-      role: dbUser?.role || restUser.roles?.[0],
-      roleId: dbUser?.roleId,
+      id: dbUser?.id || user.id,
+      name: dbUser?.name || user.name,
+      email: dbUser?.email || user.email,
+      phone: dbUser?.phone ?? null,
+      employeeId: dbUser?.employeeId ?? null,
+      status: dbUser?.status || 'ACTIVE',
+
+      // Role & Permissions
+      role: userRole,
+      roleId: dbUser?.roleId ?? roleMetadata?.id ?? null,
+      roles: [userRole],
+      roleMetadata,
+      isRootUser: isSuperAdmin,
       permissions: resolvedPermissions,
-      resolvedPermissions,
+
+      // Multi-tenant & Organization Scoping
+      companyId: dbUser?.companyId ?? user.companyId ?? null,
+      company: dbUser?.company ?? null,
+      tenantId: dbUser?.tenantId ?? user.tenantId ?? null,
+      tenant: dbUser?.tenant ?? null,
+      scopeType: dbUser?.scopeType ?? (dbUser?.tenantId ? 'TENANT' : dbUser?.companyId ? 'COMPANY' : null),
+      scopeId: dbUser?.scopeId ?? dbUser?.tenantId ?? dbUser?.companyId ?? null,
+      scopedRoles: dbUser?.scopedRoles ?? null,
+
+      // Features & Access Preferences
+      access: dbUser?.access || 'BOTH',
+      features: dbUser?.features || (user as any).features || {},
+      preferredView: dbUser?.preferredView ?? null,
+      timezone: user.timezone || 'Asia/Kolkata',
+
+      // Location Scoping & Accessible Sites
+      locationRestricted: dbUser?.locationRestricted ?? user.locationRestricted ?? false,
+      accessibleSites,
+      userZoneLocationVO,
+      scope: effectiveScope,
+
+      // Timestamps
+      lastLoginAt: dbUser?.lastLoginAt ?? null,
+      createdAt: dbUser?.createdAt,
+      updatedAt: dbUser?.updatedAt,
     };
   }
 }

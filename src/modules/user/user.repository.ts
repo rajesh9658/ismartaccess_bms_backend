@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma';
 import { Prisma, UserRole, UserStatus, ScopeType, AccessLevel } from '../../generated/prisma/client';
 import { BadRequestError } from '../../common/errors/HttpErrors';
+import { userLocationMappingRepository } from '../location/user-location-mapping.repository';
 
 /**
  * User repository - data access layer for simplified User model
@@ -310,6 +311,13 @@ export class UserRepository {
   ) {
     const run = async (client: Prisma.TransactionClient) => {
       if (checkLastAdminTenantId) {
+        // Concurrency guard: row-lock the tenant record to prevent concurrent demotion/deletion race conditions
+        await client.$queryRaw<{ id: string }[]>`
+          SELECT id FROM tenants
+          WHERE id = ${checkLastAdminTenantId}
+          FOR UPDATE
+        `;
+
         const otherAdminCount = await this.countAdminsInTenant(checkLastAdminTenantId, userId, client);
         if (otherAdminCount === 0) {
           throw new BadRequestError(
@@ -355,6 +363,13 @@ export class UserRepository {
   ) {
     const run = async (client: Prisma.TransactionClient) => {
       if (checkLastAdminTenantId) {
+        // Concurrency guard: row-lock the tenant record to prevent concurrent demotion/deletion race conditions
+        await client.$queryRaw<{ id: string }[]>`
+          SELECT id FROM tenants
+          WHERE id = ${checkLastAdminTenantId}
+          FOR UPDATE
+        `;
+
         const otherAdminCount = await this.countAdminsInTenant(checkLastAdminTenantId, userId, client);
         if (otherAdminCount === 0) {
           throw new BadRequestError(
@@ -371,6 +386,34 @@ export class UserRepository {
     };
 
     return tx ? run(tx) : prisma.$transaction(run);
+  }
+
+  /**
+   * Atomic update of user profile and location mappings inside one transaction
+   */
+  async updateWithMappings(
+    userId: string,
+    data: Prisma.UserUpdateInput,
+    checkLastAdminTenantId?: string | null,
+    locationMappings?: Array<any>,
+    createdById?: string
+  ) {
+    const run = async (client: Prisma.TransactionClient) => {
+      const updated = await this.updateWithLastAdminCheck(userId, data, checkLastAdminTenantId, client);
+
+      if (locationMappings !== undefined) {
+        await userLocationMappingRepository.saveLocationMappingsDiff(
+          userId,
+          locationMappings,
+          createdById,
+          client
+        );
+      }
+
+      return updated;
+    };
+
+    return prisma.$transaction(run);
   }
 
   /**
@@ -447,13 +490,103 @@ export class UserRepository {
   }
 
   /**
-   * Find user profile for /me endpoint
+   * Find user profile for /me endpoint with all safe relations
    */
   async findProfile(userId: string, tx?: Prisma.TransactionClient) {
     const client = tx || prisma;
     return client.user.findUnique({
       where: { id: userId },
-      select: { role: true, roleId: true, features: true, tenantId: true },
+      select: {
+        id: true,
+        companyId: true,
+        tenantId: true,
+        sochiotUserId: true,
+        name: true,
+        email: true,
+        phone: true,
+        employeeId: true,
+        role: true,
+        roleId: true,
+        scopeType: true,
+        scopeId: true,
+        scopedRoles: true,
+        access: true,
+        features: true,
+        zoneLocations: true,
+        preferredView: true,
+        status: true,
+        locationRestricted: true,
+        lastLoginAt: true,
+        createdAt: true,
+        updatedAt: true,
+        company: {
+          select: { id: true, name: true, code: true, status: true },
+        },
+        tenant: {
+          select: { id: true, name: true, email: true, companyId: true, status: true },
+        },
+        assignedRole: {
+          select: { id: true, name: true, description: true, isPredefined: true, tenantId: true },
+        },
+        locationMappings: {
+          select: {
+            id: true,
+            userId: true,
+            companyId: true,
+            tenantId: true,
+            zoneId: true,
+            tenantAreaId: true,
+            siteId: true,
+            areaId: true,
+            assetId: true,
+            deviceId: true,
+            createdAt: true,
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Find accessible sites with hierarchy (company, tenant, zone) for user profile
+   */
+  async findAccessibleSites(
+    filters: {
+      siteIds?: number[];
+      tenantId?: string;
+      companyId?: string;
+    },
+    tx?: Prisma.TransactionClient
+  ) {
+    const client = tx || prisma;
+    const where: Prisma.SiteWhereInput = { isActive: true };
+
+    if (filters.siteIds && filters.siteIds.length > 0) {
+      where.id = { in: filters.siteIds };
+    } else if (filters.tenantId) {
+      where.tenantId = filters.tenantId;
+    } else if (filters.companyId) {
+      where.tenant = { companyId: filters.companyId };
+    }
+
+    return client.site.findMany({
+      where,
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        state: true,
+        timezone: true,
+        zone: { select: { id: true, name: true } },
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            company: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
     });
   }
 
@@ -556,6 +689,10 @@ export class UserRepository {
     tx?: Prisma.TransactionClient
   ) {
     const client = tx || prisma;
+    // Prune prior active/expired password resets for this user to avoid database table bloat
+    await client.passwordReset.deleteMany({
+      where: { userId },
+    });
     return client.passwordReset.create({
       data: {
         userId,

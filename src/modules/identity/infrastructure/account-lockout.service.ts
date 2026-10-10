@@ -1,3 +1,4 @@
+
 import { redis, redisKey } from '../../../config/redis';
 import logger from '../../../common/utils/logger';
 
@@ -36,9 +37,14 @@ export class AccountLockoutService {
   }> {
     const key = redisKey('lockout', email);
     
-    // Increment attempts
-    const attempts = await redis.incr(key);
-    await redis.expire(key, 86400); // Reset after 24 hours of inactivity
+    // Increment attempts atomically with TTL via Redis multi to avoid permanent key leaks
+    const results = await redis
+      .multi()
+      .incr(key)
+      .expire(key, 86400)
+      .exec();
+
+    const attempts = Number(results?.[0]?.[1]) || 1;
 
     // Calculate lock duration based on attempts
     const lockDuration = this.getLockDuration(attempts);

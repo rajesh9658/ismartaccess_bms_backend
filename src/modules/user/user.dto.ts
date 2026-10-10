@@ -75,9 +75,12 @@ export const createUserSchema = z.object({
 // Update user schema
 export const updateUserSchema = createUserSchema.partial().passthrough();
 
-// Bulk import schema
+// Bulk import schema (capped at 250 users per batch to prevent heap exhaustion)
 export const bulkImportSchema = z.object({
-  users: z.array(createUserSchema).min(1, 'At least one user is required for bulk import'),
+  users: z
+    .array(createUserSchema)
+    .min(1, 'At least one user is required for bulk import')
+    .max(250, 'Cannot import more than 250 users in a single batch'),
 });
 
 // User query params

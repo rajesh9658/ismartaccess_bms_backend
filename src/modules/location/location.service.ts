@@ -430,6 +430,179 @@ export class LocationService {
       allowedAssetIds: new Set(scope.assetIds || []),
     };
   }
+
+  /**
+   * Build userZoneLocationVO for user profile (/auth/me and /users/me).
+   * Follows strict modular monolith design: spatial hierarchy is owned by LocationService.
+   *
+   * Formats hierarchy with explicit `type` at every level ('COMPANY', 'TENANT', 'ZONE', 'SITE').
+   * If a permitted site has no zone (or user is directly mapped to a site without zones),
+   * the site is placed directly under the tenant/company with NO dummy middle zone.
+   */
+  buildUserZoneLocationVO(
+    accessibleSites: Array<{
+      id: number;
+      name: string;
+      city?: string | null;
+      state?: string | null;
+      timezone?: string;
+      companyId?: string | null;
+      companyName?: string | null;
+      tenantId?: string | null;
+      tenantName?: string | null;
+      zoneId?: string | null;
+      zoneName?: string | null;
+    }>,
+    caller: {
+      companyId?: string | null;
+      companyName?: string | null;
+      tenantId?: string | null;
+      tenantName?: string | null;
+      isRootUser?: boolean;
+    }
+  ): { companyList: any[]; rootUser?: boolean } {
+    const isRoot = Boolean(caller.isRootUser);
+
+    if (!accessibleSites || accessibleSites.length === 0) {
+      const fallbackCompanyId = caller.companyId || null;
+      const fallbackCompanyName = caller.companyName || null;
+      return {
+        companyList: fallbackCompanyId
+          ? [
+              {
+                id: fallbackCompanyId,
+                name: fallbackCompanyName,
+                type: 'COMPANY',
+                consumers: caller.tenantId
+                  ? [
+                      {
+                        id: caller.tenantId,
+                        name: caller.tenantName || 'Default Tenant',
+                        type: 'TENANT',
+                        locations: [],
+                      },
+                    ]
+                  : [],
+              },
+            ]
+          : [],
+        rootUser: isRoot,
+      };
+    }
+
+    interface ZoneEntry {
+      id: string;
+      name: string;
+      type: 'ZONE';
+      locations: any[];
+    }
+
+    interface ConsumerEntry {
+      id: string | null;
+      name: string;
+      type: 'TENANT';
+      locations: any[];
+      zoneVOS: Map<string, ZoneEntry>;
+    }
+
+    interface CompanyEntry {
+      id: string | null;
+      name: string;
+      type: 'COMPANY';
+      consumers: Map<string, ConsumerEntry>;
+    }
+
+    const companyMap = new Map<string, CompanyEntry>();
+
+    for (const site of accessibleSites) {
+      const compId = site.companyId || caller.companyId || 'company-default';
+      const compName = site.companyName || caller.companyName || 'Default Organization';
+
+      if (!companyMap.has(compId)) {
+        companyMap.set(compId, {
+          id: site.companyId || (compId !== 'company-default' ? compId : null),
+          name: compName,
+          type: 'COMPANY',
+          consumers: new Map(),
+        });
+      }
+
+      const compEntry = companyMap.get(compId)!;
+      const tenantKey = site.tenantId || caller.tenantId || 'tenant-default';
+      const tenantName = site.tenantName || caller.tenantName || 'Default Client';
+
+      if (!compEntry.consumers.has(tenantKey)) {
+        compEntry.consumers.set(tenantKey, {
+          id: site.tenantId || (tenantKey !== 'tenant-default' ? tenantKey : null),
+          name: tenantName,
+          type: 'TENANT',
+          locations: [],
+          zoneVOS: new Map(),
+        });
+      }
+
+      const tenantEntry = compEntry.consumers.get(tenantKey)!;
+      const siteObject = {
+        id: site.id,
+        name: site.name,
+        type: 'SITE' as const,
+        city: site.city ?? null,
+        state: site.state ?? null,
+        timezone: site.timezone || 'Asia/Kolkata',
+      };
+
+      if (site.zoneId) {
+        // Site belongs to a designated zone
+        const zId = site.zoneId;
+        const zName = site.zoneName || 'Zone';
+
+        if (!tenantEntry.zoneVOS.has(zId)) {
+          tenantEntry.zoneVOS.set(zId, {
+            id: zId,
+            name: zName,
+            type: 'ZONE',
+            locations: [],
+          });
+        }
+
+        tenantEntry.zoneVOS.get(zId)!.locations.push(siteObject);
+      } else {
+        // Permitted site has no zone: attach DIRECTLY under tenant with NO fake middle layer
+        tenantEntry.locations.push(siteObject);
+      }
+    }
+
+    const companyList = Array.from(companyMap.values()).map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      consumers: Array.from(c.consumers.values()).map((con) => {
+        const result: any = {
+          id: con.id,
+          name: con.name,
+          type: con.type,
+        };
+
+        // Direct sites under tenant
+        if (con.locations.length > 0) {
+          result.locations = con.locations;
+          result.sites = con.locations;
+        }
+
+        // Zone-grouped sites (only if real zones exist)
+        if (con.zoneVOS.size > 0) {
+          result.zoneVOS = Array.from(con.zoneVOS.values());
+        }
+
+        return result;
+      }),
+    }));
+
+    return {
+      companyList,
+      rootUser: isRoot,
+    };
+  }
 }
 
 interface GranularScope {
@@ -441,4 +614,6 @@ interface GranularScope {
   allowedSiteIds: Set<number>;
   allowedAssetIds: Set<string>;
 }
+
+export const locationService = new LocationService();
 

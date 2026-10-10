@@ -24,9 +24,28 @@ const SCOPE_CACHE_TTL = 60; // 60 seconds
 
 export class AccessScopeResolver {
   /**
-   * Resolve effective access scope for a user with Redis caching (bms:user:sites:<userId>)
+   * In-flight promise registry to collapse concurrent resolution calls (thundering herd protection)
    */
-  async resolve(userId: string): Promise<AccessScope> {
+  private inFlightResolutions = new Map<string, Promise<AccessScope>>();
+
+  /**
+   * Resolve effective access scope for a user with singleflight deduplication and Redis caching
+   */
+  resolve(userId: string): Promise<AccessScope> {
+    const inFlight = this.inFlightResolutions.get(userId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = this.executeResolve(userId).finally(() => {
+      this.inFlightResolutions.delete(userId);
+    });
+
+    this.inFlightResolutions.set(userId, task);
+    return task;
+  }
+
+  private async executeResolve(userId: string): Promise<AccessScope> {
     const cacheKey = redisKey('user', 'sites', userId);
 
     try {
@@ -409,6 +428,7 @@ export class AccessScopeResolver {
    * Invalidate scope cache for a user
    */
   async invalidateUser(userId: string): Promise<void> {
+    this.inFlightResolutions.delete(userId);
     const key = redisKey('user', 'sites', userId);
     try {
       await redis.del(key);

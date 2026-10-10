@@ -219,6 +219,8 @@ export class UserController {
     } else if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) {
       const csvStr = req.body.toString();
       usersToImport = parseUsersFromCsv(csvStr);
+      const validated = bulkImportSchema.parse({ users: usersToImport });
+      usersToImport = validated.users;
     } else if (Array.isArray(req.body)) {
       const validated = bulkImportSchema.parse({ users: req.body });
       usersToImport = validated.users;
@@ -232,7 +234,7 @@ export class UserController {
 
   /**
    * GET /api/v1/users/export
-   * Export users as CSV or JSON
+   * Export users as chunked streaming CSV or capped JSON to protect heap memory
    */
   static exportUsers = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const format = ((req.query.format as string) || 'csv').toLowerCase();
@@ -241,10 +243,69 @@ export class UserController {
     const isSuperAdmin = isSuperAdminUser(req.user);
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
 
+    if (format === 'csv') {
+      const filename = `users-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Transfer-Encoding', 'chunked');
+
+      const headers = ['ID', 'Name', 'Email', 'Role', 'Role ID', 'Status', 'Tenant ID', 'Created At'];
+      res.write(headers.join(',') + '\n');
+
+      const CHUNK_SIZE = 250;
+      let page = 1;
+      let hasMore = true;
+
+      while (hasMore) {
+        const { data } = await userService.getUsers(
+          siteId,
+          page,
+          CHUNK_SIZE,
+          {
+            search,
+            role,
+            status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
+            scopeType,
+            scopeId,
+            tenantId,
+          },
+          req.user
+        );
+
+        if (!data || data.length === 0) {
+          break;
+        }
+
+        for (const u of data) {
+          const row = [
+            `"${u.id || ''}"`,
+            `"${(u.name || '').replace(/"/g, '""')}"`,
+            `"${(u.email || '').replace(/"/g, '""')}"`,
+            `"${u.role || ''}"`,
+            `"${u.roleId || ''}"`,
+            `"${u.status || ''}"`,
+            `"${u.tenantId || ''}"`,
+            `"${u.createdAt ? new Date(u.createdAt).toISOString() : ''}"`,
+          ];
+          res.write(row.join(',') + '\n');
+        }
+
+        if (data.length < CHUNK_SIZE) {
+          hasMore = false;
+        } else {
+          page++;
+        }
+      }
+
+      res.end();
+      return;
+    }
+
+    // JSON export capped to 1000 items per response to protect memory
     const { data, total } = await userService.getUsers(
       siteId,
       1,
-      10000,
+      1000,
       {
         search,
         role,
@@ -256,22 +317,16 @@ export class UserController {
       req.user
     );
 
-    if (format === 'csv') {
-      const csv = userService.generateUsersCsv(data);
-      const filename = `users-export-${new Date().toISOString().slice(0, 10)}.csv`;
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.status(200).send(csv);
-      return;
-    }
-
-    sendSuccess(res, data, buildMeta(total, 1, total));
+    sendSuccess(res, data, buildMeta(total, 1, Math.min(total, 1000)));
   });
 }
 
 function parseUsersFromCsv(csvText: string): any[] {
   const lines = csvText.split(/\r?\n/).filter((line) => line.trim().length > 0);
   if (lines.length < 2) return [];
+  if (lines.length > 251) {
+    throw new BadRequestError('Cannot import more than 250 users in a single CSV file', 'BATCH_SIZE_EXCEEDED');
+  }
   const header = lines[0].split(',').map((h) => h.trim().toLowerCase().replace(/['"]/g, ''));
   const users: any[] = [];
   for (let i = 1; i < lines.length; i++) {
