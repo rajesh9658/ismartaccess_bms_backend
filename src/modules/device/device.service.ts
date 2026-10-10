@@ -1281,7 +1281,7 @@ export class DeviceService {
                     if (permittedSiteIds.length === 0) {
                         return { data: [], total: 0 };
                     }
-                } else if (user.tenantId) {
+                } else if (user.tenantId || user.companyId) {
                     const accessibleSites = await siteService.getAccessibleSites(null, user);
                     permittedSiteIds = accessibleSites.map((s: any) => s.id);
                 }

@@ -92,7 +92,11 @@ export class SiteService {
       const scope = await accessScopeResolver.resolve(user.id);
       if (scope.all) {
         const sites = await this.repository.findAccessibleSites(
-          user.tenantId ? { tenantIds: [user.tenantId] } : {},
+          user.tenantId
+            ? { tenantIds: [user.tenantId] }
+            : user.companyId
+            ? { companyIds: [user.companyId] }
+            : {},
           true
         );
         return sites.map((s) => ({
@@ -117,6 +121,15 @@ export class SiteService {
 
       if (user.tenantId) {
         const sites = await this.repository.findAccessibleSites({ tenantIds: [user.tenantId] }, true);
+        return sites.map((s) => ({
+          ...sanitizeSite(s),
+          status: s.isActive ? 'ACTIVE' : 'INACTIVE',
+          ...(s.isActive === false ? { message: 'Site is inactive' } : {}),
+        }));
+      }
+
+      if (user.companyId) {
+        const sites = await this.repository.findAccessibleSites({ companyIds: [user.companyId] }, true);
         return sites.map((s) => ({
           ...sanitizeSite(s),
           status: s.isActive ? 'ACTIVE' : 'INACTIVE',

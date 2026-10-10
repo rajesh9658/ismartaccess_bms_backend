@@ -83,12 +83,12 @@ export class UserLocationMappingRepository {
   }
 
   /**
-   * Get active site IDs for a company within a tenant boundary
+   * Get active site IDs for a company within a tenant or company boundary
    */
-  async getActiveSiteIdsByCompany(companyId: string, tenantId: string): Promise<number[]> {
+  async getActiveSiteIdsByCompany(companyId: string, tenantId?: string | null): Promise<number[]> {
     const sites = await prisma.site.findMany({
       where: {
-        tenantId,
+        ...(tenantId ? { tenantId } : {}),
         tenant: { companyId },
         isActive: true,
       },
@@ -98,13 +98,14 @@ export class UserLocationMappingRepository {
   }
 
   /**
-   * Get active site IDs for a zone within a tenant boundary
+   * Get active site IDs for a zone within a tenant or company boundary
    */
-  async getActiveSiteIdsByZone(zoneId: string, tenantId: string): Promise<number[]> {
+  async getActiveSiteIdsByZone(zoneId: string, tenantId?: string | null, companyId?: string | null): Promise<number[]> {
     const sites = await prisma.site.findMany({
       where: {
         zoneId,
-        tenantId,
+        ...(tenantId ? { tenantId } : {}),
+        ...(companyId ? { tenant: { companyId } } : {}),
         isActive: true,
       },
       select: { id: true },
@@ -113,13 +114,14 @@ export class UserLocationMappingRepository {
   }
 
   /**
-   * Get active site IDs for a tenant-area within a tenant boundary
+   * Get active site IDs for a tenant-area within a tenant or company boundary
    */
-  async getActiveSiteIdsByTenantArea(tenantAreaId: string, tenantId: string): Promise<number[]> {
+  async getActiveSiteIdsByTenantArea(tenantAreaId: string, tenantId?: string | null, companyId?: string | null): Promise<number[]> {
     const sites = await prisma.site.findMany({
       where: {
         areaId: tenantAreaId,
-        tenantId,
+        ...(tenantId ? { tenantId } : {}),
+        ...(companyId ? { tenant: { companyId } } : {}),
         isActive: true,
       },
       select: { id: true },
@@ -128,13 +130,14 @@ export class UserLocationMappingRepository {
   }
 
   /**
-   * Verify and get a single active site within tenant boundary
+   * Verify and get a single active site within tenant or company boundary
    */
-  async getActiveSite(siteId: number, tenantId: string): Promise<{ id: number; tenantId: string | null } | null> {
+  async getActiveSite(siteId: number, tenantId?: string | null, companyId?: string | null): Promise<{ id: number; tenantId: string | null } | null> {
     return prisma.site.findFirst({
       where: {
         id: siteId,
-        tenantId,
+        ...(tenantId ? { tenantId } : {}),
+        ...(companyId ? { tenant: { companyId } } : {}),
         isActive: true,
       },
       select: { id: true, tenantId: true },
@@ -144,13 +147,14 @@ export class UserLocationMappingRepository {
   /**
    * Get physical Area context (siteId and attached active device IDs)
    */
-  async getPhysicalAreaContext(areaId: number, tenantId: string): Promise<{ siteId: number; deviceIds: number[] } | null> {
+  async getPhysicalAreaContext(areaId: number, tenantId?: string | null, companyId?: string | null): Promise<{ siteId: number; deviceIds: number[] } | null> {
     const area = await prisma.area.findFirst({
       where: {
         id: areaId,
         isActive: true,
         site: {
-          tenantId,
+          ...(tenantId ? { tenantId } : {}),
+          ...(companyId ? { tenant: { companyId } } : {}),
           isActive: true,
         },
       },
@@ -175,14 +179,16 @@ export class UserLocationMappingRepository {
    */
   async getAssetWithDescendantsAndDevices(
     assetId: string,
-    tenantId: string
+    tenantId?: string | null,
+    companyId?: string | null
   ): Promise<{ siteId: number; assetIds: string[]; deviceIds: number[] } | null> {
     const rootAsset = await prisma.asset.findFirst({
       where: {
         id: assetId,
         deletedAt: null,
         site: {
-          tenantId,
+          ...(tenantId ? { tenantId } : {}),
+          ...(companyId ? { tenant: { companyId } } : {}),
           isActive: true,
         },
       },
@@ -223,17 +229,26 @@ export class UserLocationMappingRepository {
   }
 
   /**
-   * Get device context within tenant boundary
+   * Get device context within tenant or company boundary
    */
   async getDeviceContext(
     deviceId: number,
-    tenantId?: string
+    tenantId?: string | null,
+    companyId?: string | null
   ): Promise<{ id: number; siteId: number | null; assetId: string | null } | null> {
     return prisma.device.findFirst({
       where: {
         id: deviceId,
         isActive: true,
-        ...(tenantId ? { site: { tenantId, isActive: true } } : {}),
+        ...(tenantId || companyId
+          ? {
+              site: {
+                ...(tenantId ? { tenantId } : {}),
+                ...(companyId ? { tenant: { companyId } } : {}),
+                isActive: true,
+              },
+            }
+          : {}),
       },
       select: {
         id: true,
@@ -483,54 +498,74 @@ export class UserLocationMappingRepository {
   }
 
   /**
+   * Look up the tenantId and companyId to which an entity belongs
+   */
+  async getNodeOwnership(
+    entityType: 'device' | 'asset' | 'area' | 'site' | 'tenantArea' | 'zone' | 'company' | 'tenant',
+    entityId: string | number
+  ): Promise<{ tenantId: string | null; companyId: string | null }> {
+    if (entityType === 'tenant') {
+      const t = await prisma.tenant.findUnique({ where: { id: String(entityId) }, select: { id: true, companyId: true } });
+      return { tenantId: t ? t.id : null, companyId: t?.companyId || null };
+    }
+    if (entityType === 'company') {
+      const c = await prisma.company.findUnique({ where: { id: String(entityId) }, select: { id: true } });
+      return { tenantId: null, companyId: c ? c.id : null };
+    }
+    if (entityType === 'zone') {
+      const z = await prisma.zone.findUnique({
+        where: { id: String(entityId) },
+        select: { tenantId: true, tenant: { select: { companyId: true } } },
+      });
+      return { tenantId: z ? z.tenantId : null, companyId: z?.tenant?.companyId || null };
+    }
+    if (entityType === 'tenantArea') {
+      const ta = await prisma.tenantArea.findUnique({
+        where: { id: String(entityId) },
+        select: { tenantId: true, tenant: { select: { companyId: true } } },
+      });
+      return { tenantId: ta ? ta.tenantId : null, companyId: ta?.tenant?.companyId || null };
+    }
+    if (entityType === 'site') {
+      const s = await prisma.site.findUnique({
+        where: { id: Number(entityId) },
+        select: { tenantId: true, tenant: { select: { companyId: true } } },
+      });
+      return { tenantId: s ? s.tenantId : null, companyId: s?.tenant?.companyId || null };
+    }
+    if (entityType === 'area') {
+      const a = await prisma.area.findUnique({
+        where: { id: Number(entityId) },
+        select: { site: { select: { tenantId: true, tenant: { select: { companyId: true } } } } },
+      });
+      return { tenantId: a?.site?.tenantId || null, companyId: a?.site?.tenant?.companyId || null };
+    }
+    if (entityType === 'asset') {
+      const ass = await prisma.asset.findUnique({
+        where: { id: String(entityId) },
+        select: { site: { select: { tenantId: true, tenant: { select: { companyId: true } } } } },
+      });
+      return { tenantId: ass?.site?.tenantId || null, companyId: ass?.site?.tenant?.companyId || null };
+    }
+    if (entityType === 'device') {
+      const d = await prisma.device.findUnique({
+        where: { id: Number(entityId) },
+        select: { site: { select: { tenantId: true, tenant: { select: { companyId: true } } } } },
+      });
+      return { tenantId: d?.site?.tenantId || null, companyId: d?.site?.tenant?.companyId || null };
+    }
+    return { tenantId: null, companyId: null };
+  }
+
+  /**
    * Look up the tenantId to which an entity belongs
    */
   async getNodeTenantId(
     entityType: 'device' | 'asset' | 'area' | 'site' | 'tenantArea' | 'zone' | 'company' | 'tenant',
     entityId: string | number
   ): Promise<string | null> {
-    if (entityType === 'tenant') {
-      const t = await prisma.tenant.findUnique({ where: { id: String(entityId) }, select: { id: true } });
-      return t ? t.id : null;
-    }
-    if (entityType === 'company') {
-      const c = await prisma.company.findUnique({ where: { id: String(entityId) }, select: { id: true } });
-      return c ? c.id : null;
-    }
-    if (entityType === 'zone') {
-      const z = await prisma.zone.findUnique({ where: { id: String(entityId) }, select: { tenantId: true } });
-      return z ? z.tenantId : null;
-    }
-    if (entityType === 'tenantArea') {
-      const ta = await prisma.tenantArea.findUnique({ where: { id: String(entityId) }, select: { tenantId: true } });
-      return ta ? ta.tenantId : null;
-    }
-    if (entityType === 'site') {
-      const s = await prisma.site.findUnique({ where: { id: Number(entityId) }, select: { tenantId: true } });
-      return s ? s.tenantId : null;
-    }
-    if (entityType === 'area') {
-      const a = await prisma.area.findUnique({
-        where: { id: Number(entityId) },
-        select: { site: { select: { tenantId: true } } },
-      });
-      return a?.site?.tenantId || null;
-    }
-    if (entityType === 'asset') {
-      const ass = await prisma.asset.findUnique({
-        where: { id: String(entityId) },
-        select: { site: { select: { tenantId: true } } },
-      });
-      return ass?.site?.tenantId || null;
-    }
-    if (entityType === 'device') {
-      const d = await prisma.device.findUnique({
-        where: { id: Number(entityId) },
-        select: { site: { select: { tenantId: true } } },
-      });
-      return d?.site?.tenantId || null;
-    }
-    return null;
+    const ownership = await this.getNodeOwnership(entityType, entityId);
+    return ownership.tenantId;
   }
 
   /**

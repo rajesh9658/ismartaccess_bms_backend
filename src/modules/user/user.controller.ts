@@ -43,7 +43,7 @@ export class UserController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
-    const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled } = userQuerySchema.parse(req.query);
+    const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled, tenantId, companyId } = userQuerySchema.parse(req.query);
     
     const isSuperAdmin = isSuperAdminUser(req.user);
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
@@ -58,6 +58,8 @@ export class UserController {
         status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
         scopeType,
         scopeId,
+        tenantId,
+        companyId,
       },
       req.user
     );

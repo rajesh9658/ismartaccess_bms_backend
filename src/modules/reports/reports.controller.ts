@@ -8,7 +8,10 @@ import { isSuperAdminUser } from '../../common/utils/api-client';
 import { ForbiddenError } from '../../common/errors/HttpErrors';
 import { DeviceCategory } from '../../generated/prisma/client';
 
+import { SiteService } from '../site/site.service';
+
 const reportService = new ReportService();
+const siteService = new SiteService();
 
 export class ReportsController {
   private static async resolveTargetDeviceId(
@@ -47,10 +50,11 @@ export class ReportsController {
       });
     }
 
-    // Unrestricted / site-scoped user: filter by permitted sites / tenant
+    // Unrestricted / site-scoped user: filter by permitted sites / tenant / company
     let allowedSiteIds: number[] | null = scope.operationalSiteIds;
-    if (allowedSiteIds === null && user.tenantId) {
-      allowedSiteIds = await reportService.getSiteIdsForTenant(user.tenantId);
+    if (allowedSiteIds === null && (user.tenantId || user.companyId)) {
+      const accessibleSites = await siteService.getAccessibleSites(null, user);
+      allowedSiteIds = accessibleSites.map((s: any) => s.id);
     }
 
     if (querySiteId) {

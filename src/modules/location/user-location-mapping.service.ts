@@ -94,7 +94,9 @@ export class UserLocationMappingService {
       let ownerCompany: string | null = null;
 
       if (m.tenantId) {
-        ownerTenant = m.tenantId;
+        const ownership = await userLocationMappingRepository.getNodeOwnership('tenant', m.tenantId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
       } else if (m.companyId) {
         ownerCompany = m.companyId;
         if (targetTenantId) {
@@ -103,28 +105,40 @@ export class UserLocationMappingService {
           if (!companyTenantIds.includes(targetTenantId)) ownerCompany = null;
         }
       } else if (m.siteId) {
-        ownerTenant = await userLocationMappingRepository.getNodeTenantId('site', m.siteId);
+        const ownership = await userLocationMappingRepository.getNodeOwnership('site', m.siteId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
         resource = { type: 'site', id: m.siteId };
       } else if (m.deviceId) {
-        ownerTenant = await userLocationMappingRepository.getNodeTenantId('device', m.deviceId);
+        const ownership = await userLocationMappingRepository.getNodeOwnership('device', m.deviceId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
         resource = { type: 'device', id: m.deviceId };
       } else if (m.assetId) {
-        ownerTenant = await userLocationMappingRepository.getNodeTenantId('asset', m.assetId);
+        const ownership = await userLocationMappingRepository.getNodeOwnership('asset', m.assetId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
         resource = { type: 'asset', id: m.assetId };
       } else if (m.areaId) {
-        ownerTenant = await userLocationMappingRepository.getNodeTenantId('area', m.areaId);
+        const ownership = await userLocationMappingRepository.getNodeOwnership('area', m.areaId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
         resource = { type: 'area', id: m.areaId };
       } else if (m.zoneId) {
-        ownerTenant = await userLocationMappingRepository.getNodeTenantId('zone', m.zoneId);
+        const ownership = await userLocationMappingRepository.getNodeOwnership('zone', m.zoneId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
         resource = { type: 'zone', id: m.zoneId };
       } else if (m.tenantAreaId) {
-        ownerTenant = await userLocationMappingRepository.getNodeTenantId('tenantArea', m.tenantAreaId);
+        const ownership = await userLocationMappingRepository.getNodeOwnership('tenantArea', m.tenantAreaId);
+        ownerTenant = ownership.tenantId;
+        ownerCompany = ownership.companyId;
         resource = { type: 'tenantArea', id: m.tenantAreaId };
       }
 
       // Check org ownership: entity must belong to target user's tenant OR company
-      const tenantMatch = ownerTenant && targetTenantId && ownerTenant === targetTenantId;
-      const companyMatch = ownerCompany && targetCompanyId && ownerCompany === targetCompanyId;
+      const tenantMatch = Boolean(ownerTenant && targetTenantId && ownerTenant === targetTenantId);
+      const companyMatch = Boolean(ownerCompany && targetCompanyId && ownerCompany === targetCompanyId);
       if (!tenantMatch && !companyMatch) {
         throw new ForbiddenError(
           'Access denied: Target location entity does not belong to user organization',

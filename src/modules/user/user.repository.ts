@@ -143,25 +143,54 @@ export class UserRepository {
       scopeType?: ScopeType;
       scopeId?: string;
       tenantId?: string;
+      companyId?: string;
     }
   ) {
     if (filters?.role === UserRole.SUPER_ADMIN) {
       return { data: [], total: 0 };
     }
 
-    const where: Prisma.UserWhereInput = {
-      deletedAt: null,
-      role: filters?.role ? filters.role : { not: UserRole.SUPER_ADMIN },
-      ...(filters?.tenantId && { tenantId: filters.tenantId }),
-      ...(filters?.status && { status: filters.status }),
-      ...(filters?.scopeType && { scopeType: filters.scopeType }),
-      ...(filters?.scopeId && { scopeId: filters.scopeId }),
-      ...(filters?.search && {
+    const andConditions: Prisma.UserWhereInput[] = [
+      { deletedAt: null },
+      { role: filters?.role ? filters.role : { not: UserRole.SUPER_ADMIN } },
+    ];
+
+    if (filters?.tenantId) {
+      andConditions.push({ tenantId: filters.tenantId });
+    }
+
+    if (filters?.companyId) {
+      andConditions.push({
+        OR: [
+          { companyId: filters.companyId },
+          { tenant: { companyId: filters.companyId } },
+        ],
+      });
+    }
+
+    if (filters?.status) {
+      andConditions.push({ status: filters.status });
+    }
+
+    if (filters?.scopeType) {
+      andConditions.push({ scopeType: filters.scopeType });
+    }
+
+    if (filters?.scopeId) {
+      andConditions.push({ scopeId: filters.scopeId });
+    }
+
+    if (filters?.search) {
+      andConditions.push({
         OR: [
           { name: { contains: filters.search, mode: 'insensitive' } },
           { email: { contains: filters.search, mode: 'insensitive' } },
         ],
-      }),
+      });
+    }
+
+    const where: Prisma.UserWhereInput = {
+      AND: andConditions,
     };
 
     const [data, total] = await Promise.all([

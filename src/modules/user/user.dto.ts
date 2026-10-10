@@ -87,6 +87,7 @@ export const userQuerySchema = z.object({
   roleId: optionalSochiotInt,
   siteId: optionalSochiotInt,
   tenantId: strictCuidString.optional(),
+  companyId: strictCuidString.optional(),
   scopeType: z.nativeEnum(ScopeType).optional(),
   scopeId: z.string().optional(),
   status: z.nativeEnum(UserStatus).optional(),

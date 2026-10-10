@@ -4,6 +4,7 @@ import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { TenantAreaService } from '../tenant-area/tenant-area.service';
 import { AssetService } from '../asset/asset.service';
+import { CompanyService } from '../company/company.service';
 import { CreateUserInput, UpdateUserInput } from './user.dto';
 import {
   NotFoundError,
@@ -37,6 +38,7 @@ const tenantService = new TenantService();
 const zoneService = new ZoneService();
 const areaService = new TenantAreaService();
 const assetService = new AssetService();
+const companyService = new CompanyService();
 
 /**
  * Sanitize user object to remove sensitive auth fields before returning in API response
@@ -282,12 +284,14 @@ export class UserService {
       scopeType?: ScopeType;
       scopeId?: string;
       tenantId?: string;
+      companyId?: string;
     },
     executor?: BMSUser
   ) {
     const skip = (page - 1) * pageSize;
     const isSuperAdmin = executor ? isSuperAdminUser(executor) : false;
     const effectiveTenantId = (!isSuperAdmin && executor?.tenantId) ? executor.tenantId : filters?.tenantId;
+    const effectiveCompanyId = (!isSuperAdmin && !executor?.tenantId && executor?.companyId) ? executor.companyId : filters?.companyId;
 
     // If siteId is provided, filter by scope
     let result;
@@ -296,6 +300,7 @@ export class UserService {
       result = await this.repository.findAll(skip, pageSize, {
         ...filters,
         ...(effectiveTenantId && { tenantId: effectiveTenantId }),
+        ...(effectiveCompanyId && { companyId: effectiveCompanyId }),
         scopeType: ScopeType.SITE,
         scopeId: String(siteId),
       });
@@ -303,6 +308,7 @@ export class UserService {
       result = await this.repository.findAll(skip, pageSize, {
         ...filters,
         ...(effectiveTenantId && { tenantId: effectiveTenantId }),
+        ...(effectiveCompanyId && { companyId: effectiveCompanyId }),
       });
     }
 
@@ -678,10 +684,16 @@ export class UserService {
       );
     }
 
-    // 2. Strict Tenant Parity: Non-superadmins can only access/manage users within their own tenant organization
+    // 2. Strict Organization Parity: Non-superadmins can only access/manage users within their own organization
     if (executor.tenantId && targetUser.tenantId && executor.tenantId !== targetUser.tenantId) {
       throw new ForbiddenError(
         `Access denied: You cannot ${operation} users belonging to another tenant organization`,
+        'CROSS_TENANT_ACCESS_DENIED'
+      );
+    }
+    if (executor.companyId && targetUser.companyId && executor.companyId !== targetUser.companyId) {
+      throw new ForbiddenError(
+        `Access denied: You cannot ${operation} users belonging to another company organization`,
         'CROSS_TENANT_ACCESS_DENIED'
       );
     }
@@ -737,7 +749,7 @@ export class UserService {
   }
 
   /**
-   * Validate scope exists and belongs to caller's tenant
+   * Validate scope exists and belongs to caller's organization
    */
   private async validateScope(scopeType: ScopeType, scopeId: string, caller?: BMSUser): Promise<void> {
     const isSuperAdmin = caller && (
@@ -748,8 +760,16 @@ export class UserService {
     );
 
     const callerTenantId = caller?.tenantId;
+    const callerCompanyId = caller?.companyId;
 
     switch (scopeType) {
+      case ScopeType.COMPANY: {
+        const company = await companyService.findById(scopeId);
+        if (!isSuperAdmin && callerCompanyId && company.id !== callerCompanyId) {
+          throw new ForbiddenError('Cannot assign scope outside your company', 'FORBIDDEN_SCOPE_ASSIGNMENT');
+        }
+        break;
+      }
       case ScopeType.TENANT: {
         const tenant = await tenantService.findById(scopeId);
         if (!isSuperAdmin && callerTenantId && tenant.id !== callerTenantId) {

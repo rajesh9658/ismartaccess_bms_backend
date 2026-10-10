@@ -77,11 +77,14 @@ export class AccessScopeResolver {
     }
 
     const tenantId = user.tenantId;
+    const companyId = user.companyId;
 
-    // 2. Unrestricted user (locationRestricted = false): all active sites in tenant
+    // 2. Unrestricted user (locationRestricted = false): all active sites in tenant or company
     if (!user.locationRestricted) {
       const activeSites = tenantId
         ? await userLocationMappingRepository.getActiveSiteIdsByTenant(tenantId)
+        : companyId
+        ? await userLocationMappingRepository.getActiveSiteIdsByCompany(companyId)
         : [];
       return {
         all: false,
@@ -93,7 +96,7 @@ export class AccessScopeResolver {
     }
 
     // 3. Restricted user (locationRestricted = true)
-    if (!tenantId) {
+    if (!tenantId && !companyId) {
       return {
         all: false,
         operationalSiteIds: [],
@@ -125,20 +128,10 @@ export class AccessScopeResolver {
     let hasGranularGrants = false;
 
     for (const m of mappings) {
-      // (a) Company grant -> active sites in user's tenant under company
+      // (a) Company grant -> active sites in user's tenant or company
       if (m.companyId) {
-        const sIds = await userLocationMappingRepository.getActiveSiteIdsByCompany(m.companyId, tenantId);
-        sIds.forEach((id) => {
-          operationalSites.add(id);
-          navSites.add(id);
-        });
-        hasSiteLevelGrants = true;
-      }
-
-      // (b) Tenant grant -> all active sites in user's tenant
-      if (m.tenantId) {
-        if (m.tenantId === tenantId) {
-          const sIds = await userLocationMappingRepository.getActiveSiteIdsByTenant(tenantId);
+        if (!companyId || m.companyId === companyId) {
+          const sIds = await userLocationMappingRepository.getActiveSiteIdsByCompany(m.companyId, tenantId);
           sIds.forEach((id) => {
             operationalSites.add(id);
             navSites.add(id);
@@ -147,9 +140,21 @@ export class AccessScopeResolver {
         }
       }
 
-      // (c) Zone grant -> active sites in zone within user's tenant
+      // (b) Tenant grant -> active sites in tenant
+      if (m.tenantId) {
+        if (!tenantId || m.tenantId === tenantId) {
+          const sIds = await userLocationMappingRepository.getActiveSiteIdsByTenant(m.tenantId);
+          sIds.forEach((id) => {
+            operationalSites.add(id);
+            navSites.add(id);
+          });
+          hasSiteLevelGrants = true;
+        }
+      }
+
+      // (c) Zone grant -> active sites in zone within user's tenant or company
       if (m.zoneId) {
-        const sIds = await userLocationMappingRepository.getActiveSiteIdsByZone(m.zoneId, tenantId);
+        const sIds = await userLocationMappingRepository.getActiveSiteIdsByZone(m.zoneId, tenantId, companyId);
         sIds.forEach((id) => {
           operationalSites.add(id);
           navSites.add(id);
@@ -157,9 +162,9 @@ export class AccessScopeResolver {
         hasSiteLevelGrants = true;
       }
 
-      // (d) TenantArea grant -> active sites in tenantArea within user's tenant
+      // (d) TenantArea grant -> active sites in tenantArea within user's tenant or company
       if (m.tenantAreaId) {
-        const sIds = await userLocationMappingRepository.getActiveSiteIdsByTenantArea(m.tenantAreaId, tenantId);
+        const sIds = await userLocationMappingRepository.getActiveSiteIdsByTenantArea(m.tenantAreaId, tenantId, companyId);
         sIds.forEach((id) => {
           operationalSites.add(id);
           navSites.add(id);
@@ -167,9 +172,9 @@ export class AccessScopeResolver {
         hasSiteLevelGrants = true;
       }
 
-      // (e) Site grant -> specific active site within user's tenant
+      // (e) Site grant -> specific active site within user's tenant or company
       if (m.siteId !== null && m.siteId !== undefined) {
-        const s = await userLocationMappingRepository.getActiveSite(m.siteId, tenantId);
+        const s = await userLocationMappingRepository.getActiveSite(m.siteId, tenantId, companyId);
         if (s) {
           operationalSites.add(s.id);
           navSites.add(s.id);
@@ -179,7 +184,7 @@ export class AccessScopeResolver {
 
       // (f) Physical Area grant -> expands into attached devices
       if (m.areaId !== null && m.areaId !== undefined) {
-        const areaContext = await userLocationMappingRepository.getPhysicalAreaContext(m.areaId, tenantId);
+        const areaContext = await userLocationMappingRepository.getPhysicalAreaContext(m.areaId, tenantId, companyId);
         if (areaContext) {
           navSites.add(areaContext.siteId);
           areaContext.deviceIds.forEach((d) => accessibleDevices.add(d));
@@ -189,7 +194,7 @@ export class AccessScopeResolver {
 
       // (g) Asset grant -> expands recursively into descendants & attached devices
       if (m.assetId) {
-        const assetContext = await userLocationMappingRepository.getAssetWithDescendantsAndDevices(m.assetId, tenantId);
+        const assetContext = await userLocationMappingRepository.getAssetWithDescendantsAndDevices(m.assetId, tenantId, companyId);
         if (assetContext) {
           navSites.add(assetContext.siteId);
           assetContext.assetIds.forEach((id) => accessibleAssets.add(id));
@@ -200,7 +205,7 @@ export class AccessScopeResolver {
 
       // (h) Device grant -> specific active device
       if (m.deviceId !== null && m.deviceId !== undefined) {
-        const devContext = await userLocationMappingRepository.getDeviceContext(m.deviceId, tenantId);
+        const devContext = await userLocationMappingRepository.getDeviceContext(m.deviceId, tenantId, companyId);
         if (devContext) {
           accessibleDevices.add(devContext.id);
           if (devContext.siteId) navSites.add(devContext.siteId);
@@ -260,8 +265,9 @@ export class AccessScopeResolver {
     }
 
     const tenantId = user.tenantId;
-    if (!tenantId) {
-      throw new ForbiddenError('Tenant context required to access resources', 'TENANT_REQUIRED');
+    const companyId = user.companyId;
+    if (!tenantId && !companyId) {
+      throw new ForbiddenError('Organization context required to access resources', 'TENANT_REQUIRED');
     }
 
     const scope = await this.resolve(user.id);
@@ -276,7 +282,7 @@ export class AccessScopeResolver {
 
     switch (resource.type) {
       case 'site': {
-        const site = await userLocationMappingRepository.getActiveSite(resource.id, tenantId);
+        const site = await userLocationMappingRepository.getActiveSite(resource.id, tenantId, companyId);
         if (!site) {
           throw new NotFoundError(`Site ${resource.id} not found in your organization`, 'SITE_NOT_FOUND');
         }
@@ -292,7 +298,7 @@ export class AccessScopeResolver {
       }
 
       case 'device': {
-        const dev = await userLocationMappingRepository.getDeviceContext(resource.id, tenantId);
+        const dev = await userLocationMappingRepository.getDeviceContext(resource.id, tenantId, companyId);
         if (!dev) {
           throw new NotFoundError(`Device ${resource.id} not found in your organization`, 'DEVICE_NOT_FOUND');
         }
@@ -316,7 +322,7 @@ export class AccessScopeResolver {
       }
 
       case 'asset': {
-        const asset = await userLocationMappingRepository.getAssetWithDescendantsAndDevices(resource.id, tenantId);
+        const asset = await userLocationMappingRepository.getAssetWithDescendantsAndDevices(resource.id, tenantId, companyId);
         if (!asset) {
           throw new NotFoundError(`Asset ${resource.id} not found in your organization`, 'ASSET_NOT_FOUND');
         }
@@ -340,7 +346,7 @@ export class AccessScopeResolver {
       }
 
       case 'area': {
-        const area = await userLocationMappingRepository.getPhysicalAreaContext(resource.id, tenantId);
+        const area = await userLocationMappingRepository.getPhysicalAreaContext(resource.id, tenantId, companyId);
         if (!area) {
           throw new NotFoundError(`Area ${resource.id} not found in your organization`, 'AREA_NOT_FOUND');
         }
@@ -355,11 +361,13 @@ export class AccessScopeResolver {
       }
 
       case 'zone': {
-        const sitesInZone = await userLocationMappingRepository.getActiveSiteIdsByZone(resource.id, tenantId);
+        const sitesInZone = await userLocationMappingRepository.getActiveSiteIdsByZone(resource.id, tenantId, companyId);
         if (sitesInZone.length === 0) {
-          // If zone has no sites yet, confirm zone exists under tenant
+          // If zone has no sites yet, confirm zone exists under tenant/company
           const ancestors = await userLocationMappingRepository.getEntityAncestors('zone', resource.id);
-          if (!ancestors.tenantIds?.includes(tenantId)) {
+          const tenantMatch = tenantId && ancestors.tenantIds?.includes(tenantId);
+          const companyMatch = companyId && ancestors.companyIds?.includes(companyId);
+          if (!tenantMatch && !companyMatch) {
             throw new NotFoundError(`Zone ${resource.id} not found in your organization`, 'ZONE_NOT_FOUND');
           }
         } else if (scope.operationalSiteIds !== null) {
@@ -375,10 +383,12 @@ export class AccessScopeResolver {
       }
 
       case 'tenantArea': {
-        const sitesInArea = await userLocationMappingRepository.getActiveSiteIdsByTenantArea(resource.id, tenantId);
+        const sitesInArea = await userLocationMappingRepository.getActiveSiteIdsByTenantArea(resource.id, tenantId, companyId);
         if (sitesInArea.length === 0) {
           const ancestors = await userLocationMappingRepository.getEntityAncestors('tenantArea', resource.id);
-          if (!ancestors.tenantIds?.includes(tenantId)) {
+          const tenantMatch = tenantId && ancestors.tenantIds?.includes(tenantId);
+          const companyMatch = companyId && ancestors.companyIds?.includes(companyId);
+          if (!tenantMatch && !companyMatch) {
             throw new NotFoundError(`Tenant area ${resource.id} not found in your organization`, 'AREA_NOT_FOUND');
           }
         } else if (scope.operationalSiteIds !== null) {

@@ -685,6 +685,7 @@ export class SiteRepository {
   async findAccessibleSites(
     params: {
       tenantIds?: string[];
+      companyIds?: string[];
       zoneIds?: string[];
       areaIds?: string[];
       siteIds?: number[];
@@ -694,6 +695,9 @@ export class SiteRepository {
   ) {
     const orConditions: Prisma.SiteWhereInput[] = [];
 
+    if (params.companyIds && params.companyIds.length > 0) {
+      orConditions.push({ tenant: { companyId: { in: params.companyIds } } });
+    }
     if (params.tenantIds && params.tenantIds.length > 0) {
       orConditions.push({ tenantId: { in: params.tenantIds } });
     }
