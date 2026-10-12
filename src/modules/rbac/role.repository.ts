@@ -15,6 +15,12 @@ export class RoleRepository {
         name: { not: 'SUPER_ADMIN' },
       },
       include: {
+        company: {
+          select: { id: true, name: true, code: true },
+        },
+        tenant: {
+          select: { id: true, name: true },
+        },
         rolePermissions: {
           include: { permission: true },
         },
@@ -38,6 +44,12 @@ export class RoleRepository {
     return client.role.findFirst({
       where: { id: roleId, isDeleted: false },
       include: {
+        company: {
+          select: { id: true, name: true, code: true },
+        },
+        tenant: {
+          select: { id: true, name: true },
+        },
         rolePermissions: {
           include: { permission: true },
         },

@@ -164,6 +164,9 @@ export class RoleAssignmentGuard {
 
       if (predefined) {
         resolvedRoleId = predefined.id;
+        if (Object.values(UserRole).includes(predefined.name as UserRole)) {
+          resolvedRole = predefined.name as UserRole;
+        }
 
         // Implies-expanded subset check for enum role branch
         if (executor && !isSuper) {
@@ -182,6 +185,26 @@ export class RoleAssignmentGuard {
               'ROLE_ESCALATION_FORBIDDEN'
             );
           }
+        }
+      } else {
+        // Look up custom role by name in target tenant or company scope
+        const customRole = await roleRepository.findByNameAndScope(targetRole, {
+          tenantId: targetTenantId,
+          companyId: targetCompanyId,
+        });
+
+        if (customRole) {
+          return this.validateAndResolveRoleAssignment(
+            executor,
+            undefined,
+            customRole.id,
+            targetTenantId,
+            targetCompanyId
+          );
+        } else if (Object.values(UserRole).includes(targetRole as UserRole)) {
+          resolvedRole = targetRole as UserRole;
+        } else {
+          throw new NotFoundError(`Role '${targetRole}' not found`, 'ROLE_NOT_FOUND');
         }
       }
     }

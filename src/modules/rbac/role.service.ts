@@ -41,21 +41,64 @@ export class RoleService {
    */
   async getRoles(caller: BMSUser, tenantIdQuery?: string, companyIdQuery?: string) {
     const isSuper = isSuperAdminUser(caller);
-    const effectiveTenantId = isSuper
-      ? tenantIdQuery || caller.tenantId
-      : caller.tenantId;
-    const effectiveCompanyId = isSuper
-      ? companyIdQuery || caller.companyId
-      : caller.companyId;
+
+    // 1. SuperAdmin with no explicit filters sees ALL roles (predefined + all company + all tenant roles)
+    if (isSuper && !tenantIdQuery && !companyIdQuery) {
+      const roles = await roleRepository.findRoles({
+        isDeleted: false,
+        name: { not: 'SUPER_ADMIN' },
+      });
+
+      return roles
+        .filter((r) => r.name !== 'SUPER_ADMIN' && r.name.toUpperCase() !== 'SUPER_ADMIN')
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          description: r.description,
+          isPredefined: r.isPredefined,
+          tenantId: r.tenantId,
+          companyId: r.companyId,
+          companyName: (r as any).company?.name || null,
+          tenantName: (r as any).tenant?.name || null,
+          permissions: r.rolePermissions.map((rp) => rp.permission.code),
+          userCount: r._count.users,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        }));
+    }
+
+    // 2. Scoped query: determine effective tenant and company scopes
+    const targetTenantId = isSuper ? tenantIdQuery : (tenantIdQuery || caller.tenantId);
+    let targetCompanyId = isSuper ? companyIdQuery : (companyIdQuery || caller.companyId);
+
+    // If caller or query has a tenant scope, automatically resolve that tenant's parent company
+    if (!targetCompanyId && targetTenantId) {
+      const tenant = await tenantRepository.findById(targetTenantId, false);
+      if (tenant?.companyId) {
+        targetCompanyId = tenant.companyId;
+      }
+    }
+
+    const orConditions: any[] = [
+      { tenantId: null, companyId: null }, // System predefined roles
+    ];
+
+    if (targetCompanyId) {
+      orConditions.push({ companyId: targetCompanyId, tenantId: null });
+      // If querying by company without a specific tenant, also include all roles belonging to that company's tenants
+      if (!targetTenantId) {
+        orConditions.push({ tenant: { companyId: targetCompanyId } });
+      }
+    }
+
+    if (targetTenantId) {
+      orConditions.push({ tenantId: targetTenantId });
+    }
 
     const where: any = {
       isDeleted: false,
       name: { not: 'SUPER_ADMIN' },
-      OR: [
-        { tenantId: null, companyId: null }, // System predefined roles
-        ...(effectiveCompanyId ? [{ companyId: effectiveCompanyId, tenantId: null }] : []),
-        ...(effectiveTenantId ? [{ tenantId: effectiveTenantId }] : []),
-      ],
+      OR: orConditions,
     };
 
     const roles = await roleRepository.findRoles(where);
@@ -63,17 +106,19 @@ export class RoleService {
     return roles
       .filter((r) => r.name !== 'SUPER_ADMIN' && r.name.toUpperCase() !== 'SUPER_ADMIN')
       .map((r) => ({
-      id: r.id,
-      name: r.name,
-      description: r.description,
-      isPredefined: r.isPredefined,
-      tenantId: r.tenantId,
-      companyId: r.companyId,
-      permissions: r.rolePermissions.map((rp) => rp.permission.code),
-      userCount: r._count.users,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-    }));
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        isPredefined: r.isPredefined,
+        tenantId: r.tenantId,
+        companyId: r.companyId,
+        companyName: (r as any).company?.name || null,
+        tenantName: (r as any).tenant?.name || null,
+        permissions: r.rolePermissions.map((rp) => rp.permission.code),
+        userCount: r._count.users,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      }));
   }
 
   /**
@@ -89,7 +134,14 @@ export class RoleService {
     // Boundary check: system predefined roles are visible to all; company/tenant scoped roles require caller matching
     if (!isSuperAdminUser(caller)) {
       if (role.companyId !== null && role.tenantId === null) {
-        if (caller.companyId !== role.companyId) {
+        let hasCompanyAccess = caller.companyId === role.companyId;
+        if (!hasCompanyAccess && caller.tenantId) {
+          const tenant = await tenantRepository.findById(caller.tenantId, false);
+          if (tenant?.companyId === role.companyId) {
+            hasCompanyAccess = true;
+          }
+        }
+        if (!hasCompanyAccess) {
           throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
         }
       } else if (role.tenantId !== null) {
@@ -106,6 +158,8 @@ export class RoleService {
       isPredefined: role.isPredefined,
       tenantId: role.tenantId,
       companyId: role.companyId,
+      companyName: (role as any).company?.name || null,
+      tenantName: (role as any).tenant?.name || null,
       permissions: role.rolePermissions.map((rp) => rp.permission.code),
       userCount: role._count.users,
       createdAt: role.createdAt,

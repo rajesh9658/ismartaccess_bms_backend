@@ -7,7 +7,7 @@ import { UserRole, ScopeType, UserStatus } from '../../generated/prisma/client';
 export const createInvitationSchema = z.object({
   email: z.string().email('Valid email address is required').toLowerCase().trim(),
   name: z.string().trim().min(1, 'Name cannot be empty').optional(),
-  role: z.nativeEnum(UserRole).default(UserRole.OPERATOR),
+  role: z.union([z.nativeEnum(UserRole), z.string()]).default(UserRole.OPERATOR),
   roleId: z.string().optional(),
   roleType: z.string().optional(),
   tenantId: z.string().optional(),

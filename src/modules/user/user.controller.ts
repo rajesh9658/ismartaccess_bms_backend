@@ -43,7 +43,7 @@ export class UserController {
    */
   static getAll = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { page, pageSize } = parsePagination(req.query);
-    const { search, role, status, scopeType, scopeId, siteId: querySiteId, enabled, tenantId, companyId } = userQuerySchema.parse(req.query);
+    const { search, role, roleId, status, scopeType, scopeId, siteId: querySiteId, enabled, tenantId, companyId } = userQuerySchema.parse(req.query);
     
     const isSuperAdmin = isSuperAdminUser(req.user);
     const siteId = isSuperAdmin && querySiteId === undefined ? undefined : (querySiteId || req.siteId);
@@ -54,7 +54,8 @@ export class UserController {
       pageSize,
       {
         search,
-        role,
+        role: role as string | undefined,
+        roleId: roleId !== undefined ? String(roleId) : undefined,
         status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
         scopeType,
         scopeId,
@@ -189,7 +190,7 @@ export class UserController {
     }
 
     const { page, pageSize } = parsePagination(req.query);
-    const { search, role, status, enabled } = userQuerySchema.parse(req.query);
+    const { search, role, roleId, status, enabled } = userQuerySchema.parse(req.query);
     
     const { data, total } = await userService.getUsers(
       siteId,
@@ -197,7 +198,8 @@ export class UserController {
       pageSize,
       {
         search,
-        role,
+        role: role as string | undefined,
+        roleId: roleId !== undefined ? String(roleId) : undefined,
         status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
       }
     );
@@ -263,7 +265,7 @@ export class UserController {
           CHUNK_SIZE,
           {
             search,
-            role,
+            role: role as string | undefined,
             status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
             scopeType,
             scopeId,
@@ -308,7 +310,7 @@ export class UserController {
       1000,
       {
         search,
-        role,
+        role: role as string | undefined,
         status: status || (enabled !== undefined ? (enabled ? UserStatus.ACTIVE : UserStatus.INACTIVE) : undefined),
         scopeType,
         scopeId,

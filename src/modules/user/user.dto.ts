@@ -44,7 +44,7 @@ export const createUserSchema = z.object({
   employeeId: z.string().optional().nullable(),
   
   // Role & Scoping
-  role: z.nativeEnum(UserRole).default(UserRole.VIEWER),
+  role: z.union([z.nativeEnum(UserRole), z.string()]).default(UserRole.VIEWER),
   roleType: z.string().optional(),
   permissions: z.any().optional(),
   scopeType: z.nativeEnum(ScopeType).optional(),
@@ -86,8 +86,8 @@ export const bulkImportSchema = z.object({
 // User query params
 export const userQuerySchema = z.object({
   search: z.string().optional(),
-  role: z.nativeEnum(UserRole).optional(),
-  roleId: optionalSochiotInt,
+  role: z.union([z.nativeEnum(UserRole), z.string()]).optional(),
+  roleId: z.union([optionalSochiotInt, z.string()]).optional(),
   siteId: optionalSochiotInt,
   tenantId: strictCuidString.optional(),
   companyId: strictCuidString.optional(),

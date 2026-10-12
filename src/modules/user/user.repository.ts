@@ -139,7 +139,8 @@ export class UserRepository {
     take: number,
     filters?: {
       search?: string;
-      role?: UserRole;
+      role?: string;
+      roleId?: string;
       status?: UserStatus;
       scopeType?: ScopeType;
       scopeId?: string;
@@ -153,8 +154,21 @@ export class UserRepository {
 
     const andConditions: Prisma.UserWhereInput[] = [
       { deletedAt: null },
-      { role: filters?.role ? filters.role : { not: UserRole.SUPER_ADMIN } },
     ];
+
+    if (filters?.role) {
+      if (Object.values(UserRole).includes(filters.role as UserRole)) {
+        andConditions.push({ role: filters.role as UserRole });
+      } else {
+        andConditions.push({ assignedRole: { name: filters.role } });
+      }
+    } else {
+      andConditions.push({ role: { not: UserRole.SUPER_ADMIN } });
+    }
+
+    if (filters?.roleId) {
+      andConditions.push({ roleId: String(filters.roleId) });
+    }
 
     if (filters?.tenantId) {
       andConditions.push({ tenantId: filters.tenantId });
@@ -526,7 +540,7 @@ export class UserRepository {
           select: { id: true, name: true, email: true, companyId: true, status: true },
         },
         assignedRole: {
-          select: { id: true, name: true, description: true, isPredefined: true, tenantId: true },
+          select: { id: true, name: true, description: true, isPredefined: true, tenantId: true, companyId: true },
         },
         locationMappings: {
           select: {

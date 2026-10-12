@@ -282,7 +282,8 @@ export class UserService {
     pageSize: number,
     filters?: {
       search?: string;
-      role?: UserRole;
+      role?: string;
+      roleId?: string;
       status?: UserStatus;
       scopeType?: ScopeType;
       scopeId?: string;
@@ -430,7 +431,9 @@ export class UserService {
     }
 
     // Privilege escalation prevention & role resolution
-    let resolvedRole = data.role;
+    let resolvedRole: UserRole | undefined = (data.role && Object.values(UserRole).includes(data.role as UserRole))
+      ? (data.role as UserRole)
+      : undefined;
     let resolvedRoleId = (data as any).bmsRoleId || (typeof (data as any).roleId === 'string' ? (data as any).roleId : undefined);
 
     if (data.role || resolvedRoleId) {
@@ -522,7 +525,7 @@ export class UserService {
         phone: data.phone ?? undefined,
         employeeId: data.employeeId ?? undefined,
         ...(passwordHash && { passwordHash }),
-        role: resolvedRole,
+        ...(resolvedRole !== undefined && { role: resolvedRole }),
         ...(resolvedRoleId !== undefined && { roleId: resolvedRoleId }),
         scopeType: data.scopeType,
         scopeId: data.scopeId,
@@ -893,6 +896,7 @@ export class UserService {
         description: dbUser.assignedRole.description,
         isPredefined: dbUser.assignedRole.isPredefined,
         tenantId: dbUser.assignedRole.tenantId,
+        companyId: dbUser.assignedRole.companyId,
       };
     } else if (dbUser?.roleId) {
       const roleRecord = await roleRepository.findById(dbUser.roleId);
@@ -903,6 +907,7 @@ export class UserService {
           description: roleRecord.description,
           isPredefined: roleRecord.isPredefined,
           tenantId: roleRecord.tenantId,
+          companyId: roleRecord.companyId,
         };
       }
     }
