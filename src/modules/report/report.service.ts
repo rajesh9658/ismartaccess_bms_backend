@@ -168,33 +168,69 @@ export class ReportService {
     let dgCostTotal = 0;
     const dgSessionsList = [];
     
-    for (const deviceId of deviceIds) {
-      const device = await prisma.device.findUnique({
-        where: { id: deviceId },
-        include: {
-          profile: true,
-          energyGroup: true,
+    // 1. Batch fetch all devices with profiles and energy groups
+    const devices = await prisma.device.findMany({
+      where: { id: { in: deviceIds } },
+      include: {
+        profile: true,
+        energyGroup: true,
+      },
+    });
+
+    // 2. Batch fetch all daily snapshots for these devices in the report period
+    const stringDeviceIds = deviceIds.map((id) => String(id));
+    const allSnapshots = await prisma.telemetrySnapshot.findMany({
+      where: {
+        deviceId: { in: stringDeviceIds },
+        interval: SnapshotInterval.DAILY,
+        windowStart: { gte: report.periodStart, lte: report.periodEnd },
+      },
+      orderBy: { windowStart: 'asc' },
+    });
+
+    // Map snapshots by `${deviceId}_${fieldKey}`
+    const snapshotMap = new Map<string, typeof allSnapshots>();
+    for (const s of allSnapshots) {
+      const key = `${s.deviceId}_${s.fieldKey}`;
+      let list = snapshotMap.get(key);
+      if (!list) {
+        list = [];
+        snapshotMap.set(key, list);
+      }
+      list.push(s);
+    }
+
+    // 3. Batch fetch DG sessions for generator devices
+    const generatorIds = devices.filter((d) => d.category === 'GENERATOR').map((d) => d.id);
+    const dgSessionsByDevice = new Map<number, any[]>();
+    if (generatorIds.length > 0) {
+      const allDgSessions = await prisma.dgSession.findMany({
+        where: {
+          deviceId: { in: generatorIds },
+          stoppedAt: { not: null },
+          startedAt: { gte: report.periodStart, lte: report.periodEnd },
         },
       });
-      
-      if (!device) continue;
-      
+      for (const sess of allDgSessions) {
+        let list = dgSessionsByDevice.get(sess.deviceId);
+        if (!list) {
+          list = [];
+          dgSessionsByDevice.set(sess.deviceId, list);
+        }
+        list.push(sess);
+      }
+    }
+
+    for (const device of devices) {
+      const deviceId = device.id;
       const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
       const fields = [];
       
       for (const [fieldKey, fieldDef] of Object.entries(fieldMappings)) {
         if (!fieldDef.graphable) continue;
         
-        // Query telemetry snapshots
-        const snapshots = await prisma.telemetrySnapshot.findMany({
-          where: {
-            deviceId: String(deviceId),
-            fieldKey,
-            interval: SnapshotInterval.DAILY,
-            windowStart: { gte: report.periodStart, lte: report.periodEnd },
-          },
-          orderBy: { windowStart: 'asc' },
-        });
+        // Fast in-memory lookup from pre-fetched snapshots
+        const snapshots = snapshotMap.get(`${deviceId}_${fieldKey}`) || [];
         
         if (snapshots.length === 0) continue;
         
@@ -248,15 +284,9 @@ export class ReportService {
         });
       }
       
-      // DG session accumulation
+      // DG session accumulation from batch map
       if (device.category === 'GENERATOR') {
-        const dgSessions = await prisma.dgSession.findMany({
-          where: {
-            deviceId,
-            stoppedAt: { not: null },
-            startedAt: { gte: report.periodStart, lte: report.periodEnd },
-          },
-        });
+        const dgSessions = dgSessionsByDevice.get(deviceId) || [];
         
         for (const session of dgSessions) {
           dgRuntimeTotal += session.runtimeMinutes || 0;

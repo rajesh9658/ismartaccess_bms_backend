@@ -1355,15 +1355,35 @@ export class DeviceService {
         });
 
         // Step 3: Query MongoDB for recent events matching these moduleIds
+        // Cache event count in Redis for 60s to prevent full historical index scans on every poll
+        const countCacheKey = redisKey('site_events_count', String(siteId));
+        let cachedTotal: number | null = null;
+        try {
+            const countStr = await redis.get(countCacheKey);
+            if (countStr !== null) {
+                cachedTotal = parseInt(countStr, 10);
+            }
+        } catch {
+            // Ignore Redis cache read error
+        }
 
-        const [data, total] = await Promise.all([
-            DeviceEventModel.find({ module_id: { $in: allModuleIds } })
-                .sort({ createdAt: -1 })
-                .limit(100)
-                .lean()
-                .exec(),
-            DeviceEventModel.countDocuments({ module_id: { $in: allModuleIds } }),
-        ]);
+        const dataPromise = DeviceEventModel.find({ module_id: { $in: allModuleIds } })
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean()
+            .exec();
+
+        const totalPromise = cachedTotal !== null
+            ? Promise.resolve(cachedTotal)
+            : DeviceEventModel.countDocuments({ module_id: { $in: allModuleIds } })
+                .then(async (cnt) => {
+                    try {
+                        await redis.set(countCacheKey, String(cnt), 'EX', 60);
+                    } catch {}
+                    return cnt;
+                });
+
+        const [data, total] = await Promise.all([dataPromise, totalPromise]);
 
         return { data, total };
     }

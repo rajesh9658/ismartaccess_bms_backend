@@ -32,7 +32,8 @@ export class SiteController {
     const token = req.token;
     let meResponse: any = null;
 
-    if (token) {
+    // Only query external legacy auth engine if req.user is not available from middleware
+    if (!req.user && token) {
       try {
         meResponse = await apiRequest<any>('GET', '/api/auth-engine/user/me', null, { token });
       } catch (error) {

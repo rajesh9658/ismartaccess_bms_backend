@@ -107,6 +107,8 @@ model DgSession {
   updatedAt          DateTime  @updatedAt
 
   @@index([deviceId])
+  @@index([deviceId, stoppedAt])
   @@index([siteId, startedAt])
+  @@index([stoppedAt, startedAt])
   @@map("dg_sessions")
 }

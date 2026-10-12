@@ -11,6 +11,7 @@ import { errorHandler } from './common/middleware/errorHandler';
 import { notFoundHandler } from './common/middleware/notFound';
 import cookieParser from 'cookie-parser';
 import { corsOptions } from './config/cors';
+import { httpCompression } from './common/middleware/compression';
 
 // Import routes
 import siteRoutes from './modules/site/site.routes';
@@ -54,6 +55,9 @@ export function createApp() {
   
   // CORS configuration
   app.use(cors(corsOptions));
+  
+  // HTTP response compression (Brotli with Gzip fallback, 1KB threshold)
+  app.use(httpCompression);
   
   // Logging
   app.use(morgan('combined', {

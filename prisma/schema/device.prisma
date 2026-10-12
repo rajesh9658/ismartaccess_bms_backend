@@ -81,9 +81,12 @@ model Device {
   userLocationMappings UserLocationMapping[]
 
   @@index([siteId])
+  @@index([siteId, isActive])
   @@index([areaId])
   @@index([buildingId])
   @@index([assetId])
+  @@index([assetId, isActive])
+  @@index([energyGroupId])
   @@index([bmsDeviceId])
   @@map("devices")
 }

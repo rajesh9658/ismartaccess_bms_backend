@@ -234,7 +234,9 @@ model Asset {
   // tickets           Ticket[]
 
   @@index([siteId])
+  @@index([siteId, deletedAt])
   @@index([parentId])
+  @@index([parentId, deletedAt])
   @@index([assetType])
   @@index([depth])
   @@index([path])

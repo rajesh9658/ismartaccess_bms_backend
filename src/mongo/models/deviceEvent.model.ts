@@ -42,6 +42,9 @@ const deviceEventSchema = new mongoose.Schema(
 // Indexes for efficient querying — queries now use generated_at (device timestamp)
 deviceEventSchema.index({ module_id: 1, generated_at: -1 });
 deviceEventSchema.index({ generated_at: -1 });
+// Indexes for recent events and queries sorting by createdAt
+deviceEventSchema.index({ module_id: 1, createdAt: -1 });
+deviceEventSchema.index({ createdAt: -1 });
 // Index for auto-resync: find recent memory-card events quickly
 deviceEventSchema.index({ eventSync: 1, created_at_timestamp: -1 });
 

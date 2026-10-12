@@ -311,28 +311,21 @@ export class TelemetryService {
     
     const { energyGroups, snapshots } = await this.repository.getEnergySummary(siteId, from, to);
     
-    // Build snapshot map for quick lookup
-    const snapshotMap = new Map<string, number>();
+    // Aggregate totals directly by deviceId in O(N) single pass
+    const deviceTotals = new Map<string, number>();
     for (const snapshot of snapshots) {
       const val = snapshot.delta !== null && snapshot.delta !== undefined ? snapshot.delta : snapshot.sumValue;
       if (val !== null && val !== undefined) {
-        const key = `${snapshot.deviceId}_${snapshot.windowStart.toISOString().split('T')[0]}`;
-        const existing = snapshotMap.get(key) || 0;
-        snapshotMap.set(key, existing + val);
+        const devId = String(snapshot.deviceId);
+        deviceTotals.set(devId, (deviceTotals.get(devId) || 0) + val);
       }
     }
     
-    // Calculate totals per device and per group
+    // Calculate totals per device and per group using O(1) map lookups
     const groups = (energyGroups as any[]).map((group: any) => {
       let groupTotal = 0;
       const groupDevices = (group.devices || []).map((device: any) => {
-        // Sum all snapshots for this device in the period
-        let deviceTotal = 0;
-        for (const [key, value] of snapshotMap.entries()) {
-          if (key.startsWith(`${device.id}_`)) {
-            deviceTotal += value;
-          }
-        }
+        const deviceTotal = deviceTotals.get(String(device.id)) || 0;
         groupTotal += deviceTotal;
         return {
           deviceId: device.id,
