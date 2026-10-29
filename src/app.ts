@@ -40,6 +40,8 @@ import authRoutes from './modules/identity/auth.routes';
 import { roleRoutes, permissionRoutes } from './modules/rbac/role.routes';
 import locationRoutes from './modules/location/location.routes';
 import invitationRoutes from './modules/invitation/invitation.routes';
+import tagRoutes from './modules/tag/tag.routes';
+import deviceTemplateRoutes from './modules/device-template/device-template.routes';
 
 /**
  * Express application factory
@@ -90,6 +92,8 @@ export function createApp() {
   apiRouter.use('/locations', locationRoutes);
   apiRouter.use('/companies', companyRoutes);
   apiRouter.use('/tenants', tenantRoutes);
+  apiRouter.use('/tags', tagRoutes);
+  apiRouter.use('/device-templates', deviceTemplateRoutes);
   apiRouter.use('/users', userRoutes);
   apiRouter.use('/sites', siteRoutes);
   apiRouter.use('/sites/:siteId/buildings', buildingRoutes);

@@ -1,0 +1,100 @@
+model TagDefinition {
+  id         String        @id @default(cuid())
+  key        String        @unique
+  label      String
+  unit       String?
+  dataType   FieldDataType
+  category   TagCategory
+  isActive   Boolean       @default(true)
+  needsAudit Boolean       @default(false)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  aliases      TagAlias[]
+  templateTags DeviceTemplateTag[]
+  registerMaps DeviceRegisterMap[]
+
+  @@map("tag_definitions")
+}
+
+model TagAlias {
+  id              String        @id @default(cuid())
+  tagId           String
+  tag             TagDefinition @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  /// Note: alias is globally unique across all active tags (enforced by @@unique([alias]))
+  alias           String        @unique
+  templateCode    String?
+  sourceParameter String?
+  needsAudit      Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([tagId])
+  @@index([templateCode])
+  @@map("tag_aliases")
+}
+
+model DeviceTemplate {
+  id             String           @id @default(cuid())
+  tenantId       String?
+  tenant         Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parentId       String?
+  parent         DeviceTemplate?  @relation("TemplateLineage", fields: [parentId], references: [id], onDelete: SetNull)
+  children       DeviceTemplate[] @relation("TemplateLineage")
+  name           String
+  code           String
+  description    String?
+  deviceCategory DeviceCategory
+  version        Int              @default(1)
+  isSystem       Boolean          @default(false)
+  isActive       Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  templateTags DeviceTemplateTag[]
+  registerMaps DeviceRegisterMap[]
+  devices      Device[]
+
+  @@index([tenantId])
+  @@index([parentId])
+  @@index([deviceCategory])
+  @@map("device_templates")
+}
+
+model DeviceTemplateTag {
+  id            String         @id @default(cuid())
+  templateId    String
+  template      DeviceTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  tagId         String
+  tag           TagDefinition  @relation(fields: [tagId], references: [id], onDelete: Restrict)
+  labelOverride String?
+  required      Boolean        @default(false)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([templateId, tagId])
+  @@index([templateId])
+  @@index([tagId])
+  @@map("device_template_tags")
+}
+
+model DeviceRegisterMap {
+  id              String          @id @default(cuid())
+  templateId      String?
+  template        DeviceTemplate? @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  deviceId        Int?
+  device          Device?         @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  tagId           String
+  tag             TagDefinition   @relation(fields: [tagId], references: [id], onDelete: Restrict)
+  registerAddress String
+  scaleFactor     Float?          @default(1.0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([templateId])
+  @@index([deviceId])
+  @@index([tagId])
+  @@index([registerAddress])
+  @@map("device_register_maps")
+}

@@ -37,9 +37,32 @@ export class TelemetryService {
     from: Date,
     to: Date,
     settingId?: number,
-    settingIds?: number[]
+    settingIds?: number[],
+    limit = 2000
   ) {
-    const device = await deviceService.findById(siteId, deviceId);
+    // Lean device fetch — only id, name, and the setting fields we actually use.
+    // The full deviceService.findById() joins profile/area/building/asset/rules and
+    // all settings without projection, adding ~5-7 unnecessary round-trips.
+    const device = await prisma.device.findFirst({
+      where: { id: deviceId, siteId, isActive: true },
+      select: {
+        id: true,
+        name: true,
+        settings: {
+          select: {
+            id: true,
+            sochiotFieldName: true,
+            displayName: true,
+            unit: true,
+            dataType: true,
+            isCumulative: true,
+            isActive: true,
+            isTelemetry: true,
+            isCommand: true,
+          },
+        },
+      },
+    });
     if (!device) {
       throw new NotFoundError(`Device with id ${deviceId} not found in site ${siteId}`, 'DEVICE_NOT_FOUND');
     }
@@ -71,7 +94,9 @@ export class TelemetryService {
         interval,
         from,
         to,
-        resolvedSettingId
+        resolvedSettingId,
+        undefined,
+        limit
       );
       
       return {
@@ -125,7 +150,8 @@ export class TelemetryService {
       from,
       to,
       undefined,
-      targetSettingIds.length > 0 ? targetSettingIds : undefined
+      targetSettingIds.length > 0 ? targetSettingIds : undefined,
+      limit
     );
 
     // Group snapshots by settingId with fallback to fieldKey

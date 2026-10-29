@@ -35,6 +35,9 @@ model Device {
   displayOrder      Int      @default(0)
   sochiotTemplateId Int?
   templateName      String?
+  deviceTemplateId  String?
+  deviceTemplate    DeviceTemplate? @relation(fields: [deviceTemplateId], references: [id], onDelete: SetNull)
+  templateVersion   Int?
   sochiotMeta       Json?
   thresholdConfig   Json?
   roomNo            Int?     @default(0)
@@ -79,6 +82,7 @@ model Device {
   reportItems          ReportDevice[]
   dgSessions           DgSession[]
   userLocationMappings UserLocationMapping[]
+  registerMaps         DeviceRegisterMap[]
 
   @@index([siteId])
   @@index([siteId, isActive])
@@ -88,6 +92,7 @@ model Device {
   @@index([assetId, isActive])
   @@index([energyGroupId])
   @@index([bmsDeviceId])
+  @@index([deviceTemplateId])
   @@map("devices")
 }
 

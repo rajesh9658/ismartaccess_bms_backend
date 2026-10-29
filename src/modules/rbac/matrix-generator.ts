@@ -30,6 +30,8 @@ import authRoutes from '../identity/auth.routes';
 import { roleRoutes, permissionRoutes } from './role.routes';
 import locationRoutes from '../location/location.routes';
 import invitationRoutes from '../invitation/invitation.routes';
+import tagRoutes from '../tag/tag.routes';
+import deviceTemplateRoutes from '../device-template/device-template.routes';
 
 export const MOUNTED_ROUTERS: Array<{ mount: string; router: any }> = [
   { mount: '/api/v1/auth', router: authRoutes },
@@ -37,6 +39,8 @@ export const MOUNTED_ROUTERS: Array<{ mount: string; router: any }> = [
   { mount: '/api/v1/roles', router: roleRoutes },
   { mount: '/api/v1/permissions', router: permissionRoutes },
   { mount: '/api/v1/tenants', router: tenantRoutes },
+  { mount: '/api/v1/tags', router: tagRoutes },
+  { mount: '/api/v1/device-templates', router: deviceTemplateRoutes },
   { mount: '/api/v1/companies', router: companyRoutes },
   { mount: '/api/v1/locations', router: locationRoutes },
   { mount: '/api/v1/sites', router: siteRoutes },

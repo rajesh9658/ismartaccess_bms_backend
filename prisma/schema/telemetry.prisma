@@ -28,6 +28,7 @@ model TelemetrySnapshot {
   @@unique([deviceId, fieldKey, interval, windowStart])
   @@index([siteId, interval, windowStart])
   @@index([deviceId, interval, windowStart])
+  @@index([deviceId, settingId, interval, windowStart])  // fast path: single-field chart queries
   @@index([settingId, interval, windowStart])
   @@index([sochiotDeviceId, interval, windowStart])
   @@map("telemetry_snapshots")

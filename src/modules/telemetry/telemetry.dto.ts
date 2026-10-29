@@ -13,6 +13,7 @@ export const snapshotQuerySchema = z.object({
   interval: z.nativeEnum(SnapshotInterval).default(SnapshotInterval.HOURLY),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
+  limit: z.coerce.number().int().min(1).max(5000).default(2000),
 });
 
 // Energy summary query params

@@ -353,3 +353,13 @@ enum SiteFeature {
   HVAC             @map("HVAC")
   AC               @map("AC")
 }
+
+enum TagCategory {
+  ELECTRICAL
+  ENGINE
+  WATER
+  ENVIRONMENT
+  HVAC
+  EQUIPMENT
+  OTHER
+}

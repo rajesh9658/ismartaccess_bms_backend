@@ -5,6 +5,29 @@ import { SnapshotInterval } from '../../generated/prisma/client';
  * Telemetry repository - data access layer
  * Reads aggregated telemetry snapshots
  */
+/** Fields returned to callers — omits audit/alarm-sub-counts never used in responses */
+const SNAPSHOT_SELECT = {
+  id: true,
+  siteId: true,
+  deviceId: true,
+  fieldKey: true,
+  settingId: true,
+  interval: true,
+  windowStart: true,
+  windowEnd: true,
+  avgValue: true,
+  minValue: true,
+  maxValue: true,
+  firstValue: true,
+  lastValue: true,
+  delta: true,
+  sumValue: true,
+  readingCount: true,
+  alarmState: true,
+  alarmCount: true,
+  // normalCount / maintenanceCount / sensorFaultCount / createdAt / updatedAt intentionally excluded
+} as const;
+
 export class TelemetryRepository {
   async getSnapshots(
     deviceId: number,
@@ -13,29 +36,41 @@ export class TelemetryRepository {
     from?: Date,
     to?: Date,
     settingId?: number,
-    settingIds?: number[]
+    settingIds?: number[],
+    limit = 2000
   ) {
+    const timeFilter = from && to ? { windowStart: { gte: from, lte: to } } : {};
+    const base = { deviceId: String(deviceId), interval, ...timeFilter };
+
+    // Fast path: single settingId — DB can use compound index (deviceId, interval, windowStart, settingId)
+    // without falling back to a heap scan on an OR clause.
+    if (settingId && !settingIds?.length && !fieldKey) {
+      return prisma.telemetrySnapshot.findMany({
+        select: SNAPSHOT_SELECT,
+        where: { ...base, settingId },
+        orderBy: { windowStart: 'asc' },
+        take: limit,
+      });
+    }
+
+    // Multi-setting or fieldKey path
     const orClauses: any[] = [];
     if (settingIds && settingIds.length > 0) {
       orClauses.push({ settingId: { in: settingIds } });
-    } else if (settingId) {
-      orClauses.push({ settingId });
     }
     if (fieldKey) {
       orClauses.push({ fieldKey });
     }
 
-    const snapshots = await prisma.telemetrySnapshot.findMany({
+    return prisma.telemetrySnapshot.findMany({
+      select: SNAPSHOT_SELECT,
       where: {
-        deviceId: String(deviceId),
-        interval,
-        ...(from && to ? { windowStart: { gte: from, lte: to } } : {}),
+        ...base,
         ...(orClauses.length > 0 ? { OR: orClauses } : {}),
       },
       orderBy: { windowStart: 'asc' },
+      take: limit,
     });
-    
-    return snapshots;
   }
 
   async getAreaSummary(areaId: number) {

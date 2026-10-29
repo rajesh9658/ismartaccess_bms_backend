@@ -68,6 +68,27 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     description: 'Create, update, and delete hardware device profiles and registers',
     implies: ['device:read'],
   },
+  {
+    code: 'tag:read',
+    name: 'Read Tag Dictionary',
+    category: 'device',
+    description: 'View canonical tag dictionary, categories, and alias mappings',
+    implies: [],
+  },
+  {
+    code: 'template:read',
+    name: 'Read Device Templates',
+    category: 'device',
+    description: 'View system and tenant device templates and tag bindings',
+    implies: ['tag:read'],
+  },
+  {
+    code: 'template:manage',
+    name: 'Manage Device Templates',
+    category: 'device',
+    description: 'Create, clone, edit, and manage tags on tenant device templates',
+    implies: ['template:read', 'tag:read'],
+  },
 
   // Ticketing
   {
@@ -533,6 +554,9 @@ export const PREDEFINED_ROLES_CONFIG: Record<
       'zone:manage',
       'area:manage',
       'profile:manage',
+      'tag:read',
+      'template:read',
+      'template:manage',
       'device:read',
       'device:write',
       'device:control',

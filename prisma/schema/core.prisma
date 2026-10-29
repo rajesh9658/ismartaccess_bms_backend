@@ -57,6 +57,7 @@ model Tenant {
   users                User[]
   roles                Role[]
   userLocationMappings UserLocationMapping[]
+  deviceTemplates      DeviceTemplate[]
 
   @@index([companyId])
   @@map("tenants")
