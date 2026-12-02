@@ -1,4 +1,5 @@
 import axios, { AxiosRequestConfig, Method } from 'axios';
+import { requestPathForLog } from './log-redaction';
 import logger from './logger';
 import { env } from '../../config/env';
 import { redis, redisKey } from '../../config/redis';
@@ -190,13 +191,18 @@ export async function apiRequest<T = any>(
     return response.data;
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      logger.error(`API Gateway request failed: ${method} ${path}`, {
+      logger.error('API Gateway request failed', {
+        method,
+        path: requestPathForLog(path),
         status: error.response?.status,
-        errorDetails: error.response?.data?.message || error.response?.data || error.message,
+        code: error.code,
       });
       
       if (error.response?.status === 401) {
         throw new Error('UNAUTHORIZED');
+      }
+      if (path === '/api/auth-engine/login') {
+        throw new Error('Sochiot service login request failed');
       }
       throw new Error(error.response?.data?.message || error.message);
     }
@@ -430,7 +436,7 @@ export async function getSochiotToken(): Promise<string> {
     throw new Error('Sochiot superadmin credentials (email and password) are not configured in environment variables');
   }
 
-  logger.info('Requesting fresh Sochiot service token', { email });
+  logger.info('Requesting fresh Sochiot service token');
   const response = await apiRequest<{ token?: string; accessToken?: string; data?: { token?: string; accessToken?: string } }>(
     'POST',
     '/api/auth-engine/login',

@@ -67,16 +67,28 @@ export class RoleService {
         }));
     }
 
-    // 2. Scoped query: determine effective tenant and company scopes
-    const targetTenantId = isSuper ? tenantIdQuery : (tenantIdQuery || caller.tenantId);
-    let targetCompanyId = isSuper ? companyIdQuery : (companyIdQuery || caller.companyId);
+    if (!isSuper && (
+      (tenantIdQuery && (caller.tenantId ? tenantIdQuery !== caller.tenantId : !caller.companyId)) ||
+      (companyIdQuery && !caller.tenantId && companyIdQuery !== caller.companyId)
+    )) {
+      throw new ForbiddenError('Role filters are outside your organization', 'FORBIDDEN_ROLE_SCOPE');
+    }
 
-    // If caller or query has a tenant scope, automatically resolve that tenant's parent company
-    if (!targetCompanyId && targetTenantId) {
+    const targetTenantId = tenantIdQuery || (isSuper ? undefined : caller.tenantId);
+    let targetCompanyId = companyIdQuery || (isSuper ? undefined : caller.companyId);
+
+    if (targetTenantId) {
       const tenant = await tenantRepository.findById(targetTenantId, false);
-      if (tenant?.companyId) {
-        targetCompanyId = tenant.companyId;
+      if (!tenant) {
+        throw new NotFoundError('Role filter tenant not found', 'TENANT_NOT_FOUND');
       }
+      if (!isSuper && caller.companyId && caller.companyId !== tenant.companyId) {
+        throw new ForbiddenError('Role filters are outside your organization', 'FORBIDDEN_ROLE_SCOPE');
+      }
+      if (companyIdQuery && companyIdQuery !== tenant.companyId) {
+        throw new ForbiddenError('Role filters are outside the selected organization', 'FORBIDDEN_ROLE_SCOPE');
+      }
+      targetCompanyId = tenant.companyId ?? undefined;
     }
 
     const orConditions: any[] = [
@@ -92,7 +104,10 @@ export class RoleService {
     }
 
     if (targetTenantId) {
-      orConditions.push({ tenantId: targetTenantId });
+      orConditions.push({
+        tenantId: targetTenantId,
+        ...(targetCompanyId ? { tenant: { companyId: targetCompanyId } } : {}),
+      });
     }
 
     const where: any = {

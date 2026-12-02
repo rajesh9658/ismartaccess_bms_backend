@@ -1,6 +1,7 @@
 //src/modules/raw-telemetry/raw-telemetry.service.ts
 import { RawTelemetryRepository } from './raw-telemetry.repository';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
+import { isTelemetrySourceId } from '../../mongo/telemetry-source';
 import { SiteService } from '../site/site.service';
 import { DeviceService } from '../device/device.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
@@ -35,8 +36,10 @@ export class RawTelemetryService {
     const start = windowStart || new Date(now.getTime() - 15 * 60 * 1000);
     const end = windowEnd || now;
 
-    // Get device modules
-    const deviceModules = await this.repository.getDeviceModules(deviceId);
+    const locationId = await this.repository.getTelemetryLocationId(siteId);
+    if (!isTelemetrySourceId(locationId)) return { processed: 0, skipped: 0, errors: 0 };
+
+    const deviceModules = await this.repository.getDeviceModules(deviceId, siteId);
 
     if (deviceModules.length === 0) {
       logger.info(`No modules found for device ${deviceId}`);
@@ -64,6 +67,8 @@ export class RawTelemetryService {
     for (const dm of deviceModules) {
       try {
         const exists = await this.repository.rawTelemetryExists(
+          siteId,
+          dm.deviceId,
           dm.moduleId,
           start,
           end
@@ -77,6 +82,7 @@ export class RawTelemetryService {
 
         console.log(`[Resync Device Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
         const events = await DeviceEventModel.find({
+          location_id: locationId,
           module_id: dm.moduleId,
           generated_at: { $gte: start.getTime(), $lte: end.getTime() },
         } as any)
@@ -86,18 +92,9 @@ export class RawTelemetryService {
         console.log(`[Resync Device Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
 
         if (events.length === 0) {
-          // Check if there are any events for this module at all in MongoDB
-          const totalEventsCount = await DeviceEventModel.countDocuments({ module_id: dm.moduleId } as any);
-          if (totalEventsCount > 0) {
-            console.log(`[Resync Device Debug] Info: Found ${totalEventsCount} total events in MongoDB for module_id ${dm.moduleId}, but 0 in the requested range [${start.toISOString()} - ${end.toISOString()}]`);
-          } else {
-            console.log(`[Resync Device Debug] Info: Found 0 total events in MongoDB for module_id ${dm.moduleId}`);
-          }
           skipped++;
           continue;
         }
-
-        console.log(`[Resync Device Debug] Sample event data from MongoDB for module_id ${dm.moduleId}:`, JSON.stringify(events[0]).substring(0, 300));
 
         const transformedEvents = events.map((event: any) => {
           const fieldKeys = Object.keys(event).filter(key => 
@@ -122,8 +119,8 @@ export class RawTelemetryService {
         });
 
         batchData.push({
-          siteId: dm.siteId,
-          deviceId: dm.deviceId||null,
+          siteId,
+          deviceId: dm.deviceId,
           moduleId: dm.moduleId,
           data: {
             moduleId: dm.moduleId,
@@ -180,6 +177,9 @@ export class RawTelemetryService {
     const start = windowStart || new Date(now.getTime() - 15 * 60 * 1000);
     const end = windowEnd || now;
 
+    const locationId = await this.repository.getTelemetryLocationId(siteId);
+    if (!isTelemetrySourceId(locationId)) return { processed: 0, skipped: 0, errors: 0 };
+
     const deviceModules = await this.repository.getDevicesWithModules(siteId);
 
     if (deviceModules.length === 0) {
@@ -207,6 +207,8 @@ export class RawTelemetryService {
     for (const dm of deviceModules) {
       try {
         const exists = await this.repository.rawTelemetryExists(
+          siteId,
+          dm.deviceId,
           dm.moduleId,
           start,
           end
@@ -220,6 +222,7 @@ export class RawTelemetryService {
 
         console.log(`[Resync Site Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
         const events = await DeviceEventModel.find({
+          location_id: locationId,
           module_id: dm.moduleId,
           generated_at: { $gte: start.getTime(), $lte: end.getTime() },
         } as any)
@@ -229,18 +232,9 @@ export class RawTelemetryService {
         console.log(`[Resync Site Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
 
         if (events.length === 0) {
-          // Check if there are any events for this module at all in MongoDB
-          const totalEventsCount = await DeviceEventModel.countDocuments({ module_id: dm.moduleId } as any);
-          if (totalEventsCount > 0) {
-            console.log(`[Resync Site Debug] Info: Found ${totalEventsCount} total events in MongoDB for module_id ${dm.moduleId}, but 0 in the requested range [${start.toISOString()} - ${end.toISOString()}]`);
-          } else {
-            console.log(`[Resync Site Debug] Info: Found 0 total events in MongoDB for module_id ${dm.moduleId}`);
-          }
           skipped++;
           continue;
         }
-
-        console.log(`[Resync Site Debug] Sample event data from MongoDB for module_id ${dm.moduleId}:`, JSON.stringify(events[0]).substring(0, 300));
 
         const transformedEvents = events.map((event: any) => {
           const fieldKeys = Object.keys(event).filter(key => 
@@ -265,7 +259,7 @@ export class RawTelemetryService {
         });
 
         batchData.push({
-          siteId: dm.siteId,
+          siteId,
           deviceId: dm.deviceId,
           moduleId: dm.moduleId,
           data: {
@@ -428,6 +422,9 @@ export class RawTelemetryService {
     // Validate site and device exist
     await siteService.findById(siteId);
     await deviceService.findById(siteId, deviceId);
+    if (!isTelemetrySourceId(await this.repository.getTelemetryLocationId(siteId))) {
+      return { message: 'No upstream location configured for this site', processed: 0, deleted: 0, totalModules: 0 };
+    }
 
     const now = new Date();
     const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
@@ -458,8 +455,23 @@ export class RawTelemetryService {
     });
     console.log(`[Resync Device Debug] Starting resync for device ${deviceId}. range: [${fromDate.toISOString()} - ${toDate.toISOString()}]`);
 
-    // STEP 1: Delete existing raw telemetry for this device in the date range
+    let deviceModules = await this.repository.getDeviceModules(deviceId, siteId);
+    if (excludeModuleIds.length > 0) {
+      const excludeSet = new Set(excludeModuleIds);
+      deviceModules = deviceModules.filter(dm => !excludeSet.has(dm.moduleId));
+    }
+    if (deviceModules.length === 0) {
+      return {
+        message: 'No modules found for this device',
+        processed: 0,
+        deleted: 0,
+        totalModules: 0,
+      };
+    }
+
+    // Delete the current device's data only after a valid source is found.
     const deleted = await this.repository.deleteDeviceRawTelemetry(
+      siteId,
       deviceId,
       fromDate,
       toDate
@@ -469,23 +481,6 @@ export class RawTelemetryService {
       siteId,
       deletedCount: deleted.count,
     });
-
-    // STEP 2: Get device modules
-    let deviceModules = await this.repository.getDeviceModules(deviceId);
-
-    if (excludeModuleIds.length > 0) {
-      const excludeSet = new Set(excludeModuleIds);
-      deviceModules = deviceModules.filter((dm: any) => !excludeSet.has(dm.moduleId));
-    }
-
-    if (deviceModules.length === 0) {
-      return {
-        message: 'No modules found for this device',
-        processed: 0,
-        deleted: deleted.count,
-        totalModules: 0,
-      };
-    }
 
     // STEP 3: Process each module in 15-minute intervals
     const batchSize = 15 * 60 * 1000;
@@ -587,7 +582,7 @@ export class RawTelemetryService {
     
     if (deviceId) {
       await deviceService.findById(siteId, deviceId);
-      return this.repository.getDeviceModules(deviceId);
+      return this.repository.getDeviceModules(deviceId, siteId);
     }
     
     return this.repository.getDevicesWithModules(siteId);

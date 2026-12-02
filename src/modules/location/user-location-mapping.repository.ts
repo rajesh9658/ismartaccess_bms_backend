@@ -147,11 +147,17 @@ export class UserLocationMappingRepository {
   /**
    * Get physical Area context (siteId and attached active device IDs)
    */
-  async getPhysicalAreaContext(areaId: number, tenantId?: string | null, companyId?: string | null): Promise<{ siteId: number; deviceIds: number[] } | null> {
+  async getPhysicalAreaContext(
+    areaId: number,
+    tenantId?: string | null,
+    companyId?: string | null,
+    options?: { siteId?: number; includeInactive?: boolean },
+  ): Promise<{ siteId: number; deviceIds: number[] } | null> {
     const area = await prisma.area.findFirst({
       where: {
         id: areaId,
-        isActive: true,
+        ...(options?.siteId !== undefined ? { siteId: options.siteId } : {}),
+        ...(options?.includeInactive ? {} : { isActive: true }),
         site: {
           ...(tenantId ? { tenantId } : {}),
           ...(companyId ? { tenant: { companyId } } : {}),
@@ -172,6 +178,13 @@ export class UserLocationMappingRepository {
       siteId: area.siteId,
       deviceIds: area.devices.map((d) => d.id),
     };
+  }
+
+  async getTenantAreaContext(areaId: string) {
+    return prisma.tenantArea.findUnique({
+      where: { id: areaId },
+      select: { tenantId: true, zoneId: true, tenant: { select: { companyId: true } } },
+    });
   }
 
   /**

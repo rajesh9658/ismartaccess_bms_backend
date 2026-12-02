@@ -143,6 +143,13 @@ async function runRoleCrudSelfChecks() {
       tenant1Caller
     );
 
+    const tenant1Roles = await roleService.getRoles(tenant1Caller, TEST_TENANT_1);
+    assert(tenant1Roles.some(role => role.id === roleInT1.id), 'Caller can list roles in their own tenant');
+    await assert.rejects(
+      roleService.getRoles(tenant2Caller, TEST_TENANT_1),
+      { code: 'FORBIDDEN_ROLE_SCOPE' },
+    );
+
     // Read cross-tenant role -> 404 ROLE_NOT_FOUND
     try {
       await roleService.getRoleById(roleInT1.id, tenant2Caller);
@@ -350,6 +357,26 @@ async function runRoleCrudSelfChecks() {
       const compRolesList = await roleService.getRoles(superAdminCaller, undefined, testCompany.id);
       assert(compRolesList.some(r => r.id === compRole1.id), 'Company role 1 found in getRoles');
       assert(compRolesList.some(r => r.id === compRole2.id), 'Company role 2 found in getRoles');
+
+      const companyCaller: BMSUser = {
+        ...regularAdminCaller,
+        tenantId: undefined,
+        companyId: testCompany.id,
+      };
+      const ownCompanyRoles = await roleService.getRoles(companyCaller, undefined, testCompany.id);
+      assert(ownCompanyRoles.some(role => role.id === compRole1.id), 'Caller can list roles in their own company');
+      await assert.rejects(
+        roleService.getRoles(companyCaller, TEST_TENANT_1),
+        { code: 'FORBIDDEN_ROLE_SCOPE' },
+      );
+      await assert.rejects(
+        roleService.getRoles(companyCaller, undefined, 'foreign-company'),
+        { code: 'FORBIDDEN_ROLE_SCOPE' },
+      );
+      await assert.rejects(
+        roleService.getRoles(superAdminCaller, TEST_TENANT_1, testCompany.id),
+        { code: 'FORBIDDEN_ROLE_SCOPE' },
+      );
 
       // Clean up company roles
       await roleService.deleteRole(compRole1.id, superAdminCaller);

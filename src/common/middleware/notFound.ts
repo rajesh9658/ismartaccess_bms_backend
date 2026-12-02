@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { NotFoundError } from '../errors/HttpErrors';
+import { requestPathForLog } from '../utils/log-redaction';
 
 /**
  * 404 handler for unmatched routes
@@ -15,7 +16,7 @@ export function notFoundHandler(
   next: NextFunction
 ): void {
   const error = new NotFoundError(
-    `Cannot ${req.method} ${req.originalUrl} - Resource not found`,
+    `Cannot ${req.method} ${requestPathForLog(req.originalUrl || req.url)} - Resource not found`,
     'ROUTE_NOT_FOUND'
   );
   next(error);

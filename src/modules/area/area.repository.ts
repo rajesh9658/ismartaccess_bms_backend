@@ -24,7 +24,8 @@ export class AreaRepository {
       functionalSystem?: FunctionalSystem;
       buildingId?: number;
       isActive?: boolean;
-    }
+    },
+    deviceIds: number[] | null = null,
   ) {
     const where = {
       siteId,
@@ -45,7 +46,7 @@ export class AreaRepository {
             select: { id: true, name: true },
           },
           devices: {
-            where: { isActive: true },
+            where: { siteId, isActive: true, ...(deviceIds !== null ? { id: { in: deviceIds } } : {}) },
             select: { id: true, name: true, category: true },
           },
         },
@@ -56,7 +57,7 @@ export class AreaRepository {
     return { data, total };
   }
 
-  async findById(siteId: number, areaId: number) {
+  async findById(siteId: number, areaId: number, deviceIds: number[] | null = null) {
     return prisma.area.findFirst({
       where: {
         id: areaId,
@@ -67,7 +68,7 @@ export class AreaRepository {
           select: { id: true, name: true },
         },
         devices: {
-          where: { isActive: true },
+          where: { siteId, isActive: true, ...(deviceIds !== null ? { id: { in: deviceIds } } : {}) },
           include: {
             profile: {
               select: { name: true, fieldMappings: true },

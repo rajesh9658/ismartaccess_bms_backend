@@ -3,7 +3,7 @@ import { SiteController } from './site.controller';
 import { DeviceController } from '../device/device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
-import { requireSiteAccess, requireTenantAccess, requireZoneAccess, requireAreaAccess } from '../../common/middleware/requireScopeAccess';
+import { requireSiteAccess, requireTenantAccess, requireZoneAccess, requireTenantAreaAccess } from '../../common/middleware/requireScopeAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();
@@ -41,7 +41,7 @@ router.get(
  */
 router.get(
   '/areas/:areaId/sites',
-  requireAreaAccess(),
+  requireTenantAreaAccess(),
   catchAsync(SiteController.getByArea)
 );
 

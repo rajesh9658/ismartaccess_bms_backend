@@ -1,7 +1,9 @@
 import { SnapshotInterval, AlarmState } from '../generated/prisma/client';
+import type { DeviceSetting } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
 import { env } from '../config/env';
 import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
+import { isTelemetrySourceId, telemetrySourceKey } from '../mongo/telemetry-source';
 import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import logger from '../common/utils/logger';
 import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
@@ -63,6 +65,31 @@ interface RollupStats {
   errors: Array<{ deviceId: number; fieldKey: string; error: string }>;
 }
 
+interface RollupField {
+  deviceId: number;
+  siteId: number;
+  locationId: number;
+  moduleId: number;
+  sochiotDeviceId: number | null;
+  fieldKey: string;
+  fieldDef: DeviceSetting;
+}
+
+function* rollupModuleGroups(pairs: RollupField[]) {
+  const byLocation = new Map<number, Set<number>>();
+  for (const { locationId, moduleId } of pairs) {
+    const ids = byLocation.get(locationId) ?? new Set<number>();
+    ids.add(moduleId);
+    byLocation.set(locationId, ids);
+  }
+  for (const [locationId, ids] of byLocation) {
+    const modules = [...ids];
+    for (let offset = 0; offset < modules.length; offset += 200) {
+      yield { location_id: locationId, module_id: { $in: modules.slice(offset, offset + 200) } };
+    }
+  }
+}
+
 /**
  * Get all active devices with their profiles and graphable fields
  */
@@ -70,6 +97,7 @@ export async function getActiveDevicesWithGraphableFields() {
   const devices = await prisma.device.findMany({
     where: {
       isActive: true,
+      site: { isActive: true, sochiotLocationId: { gt: 0 } },
       profile: {
         isActive: true,
       },
@@ -77,7 +105,7 @@ export async function getActiveDevicesWithGraphableFields() {
     include: {
       profile: true,
       site: {
-        select: { id: true, name: true },
+        select: { id: true, sochiotLocationId: true },
       },
       settings: {
         where: {
@@ -91,16 +119,11 @@ export async function getActiveDevicesWithGraphableFields() {
   });
 
   // Extract graphable fields per device
-  const deviceFieldPairs: Array<{
-    deviceId: number;
-    siteId: number;
-    sochiotDeviceId?: number | null;
-    fieldKey: string;
-    fieldDef: any;
-  }> = [];
+  const deviceFieldPairs: RollupField[] = [];
 
   for (const device of devices) {
-    if (!device.settings) continue;
+    const site = device.site;
+    if (!site || !isTelemetrySourceId(site.sochiotLocationId)) continue;
     const sochiotDeviceId = (device.sochiotDeviceIds as number[])?.[0]
       ?? (device.sochiotMeta as any)?.deviceId
       ?? null;
@@ -111,11 +134,14 @@ export async function getActiveDevicesWithGraphableFields() {
         setting.graphable === true &&
         setting.isTelemetry === true &&
         setting.isCommand === false &&
-        setting.sochiotFieldName
+        setting.sochiotFieldName &&
+        isTelemetrySourceId(setting.moduleId)
       ) {
         deviceFieldPairs.push({
           deviceId: device.id,
-          siteId: device.siteId || 0,
+          siteId: site.id,
+          locationId: site.sochiotLocationId,
+          moduleId: setting.moduleId,
           sochiotDeviceId,
           fieldKey: setting.sochiotFieldName,
           fieldDef: setting,
@@ -523,7 +549,7 @@ export async function runTelemetryRollup(
   customStart?: Date,
   customEnd?: Date,
   targetDeviceId?: number,
-  preFetchedPairs?: any[]
+  preFetchedPairs?: RollupField[]
 ): Promise<RollupStats> {
   const startTime = Date.now();
   const stats: RollupStats = {
@@ -573,33 +599,18 @@ export async function runTelemetryRollup(
       logger.info(`Deleted ${deleted.count} existing telemetry snapshots for interval ${interval} in window`);
     }
 
-    // Extract all unique moduleIds from the pairs
-    const moduleIds = Array.from(
-      new Set(
-        deviceFieldPairs
-          .map(pair => pair.fieldDef?.moduleId)
-          .filter((id): id is number => typeof id === 'number')
-      )
-    );
-
-    // Fetch events chunked by module (200 modules per query to prevent unbounded heap allocation)
-    const MODULE_BATCH_SIZE = 200;
-    const eventsByModule = new Map<number, any[]>();
-    for (let i = 0; i < moduleIds.length; i += MODULE_BATCH_SIZE) {
-      const chunk = moduleIds.slice(i, i + MODULE_BATCH_SIZE);
+    const eventsBySource = new Map<string, any[]>();
+    for (const source of rollupModuleGroups(deviceFieldPairs)) {
       const chunkEvents = await DeviceEventModel.find({
-        module_id: { $in: chunk },
+        ...source,
         generated_at: { $gte: windowStart.getTime(), $lt: windowEnd.getTime() },
-      } as any).lean();
+      }).lean();
 
       for (const event of chunkEvents) {
-        const mId = (event as any).module_id;
-        if (mId !== undefined && mId !== null) {
-          if (!eventsByModule.has(mId)) {
-            eventsByModule.set(mId, []);
-          }
-          eventsByModule.get(mId)!.push(event);
-        }
+        const key = telemetrySourceKey(event.location_id, event.module_id);
+        const events = eventsBySource.get(key) ?? [];
+        events.push(event);
+        eventsBySource.set(key, events);
       }
     }
 
@@ -640,8 +651,7 @@ export async function runTelemetryRollup(
       const chunk = deviceFieldPairs.slice(i, i + CONCURRENCY_LIMIT);
       const chunkResults = await Promise.allSettled(
         chunk.map(pair => {
-          const moduleId = pair.fieldDef?.moduleId;
-          const moduleEvents = moduleId ? (eventsByModule.get(moduleId) || []) : [];
+          const moduleEvents = eventsBySource.get(telemetrySourceKey(pair.locationId, pair.moduleId)) ?? [];
           const prevSnap = previousSnapshotMap.get(`${pair.deviceId}_${pair.fieldKey}`) || null;
           return rollupDeviceField(
             pair.deviceId,
@@ -748,34 +758,33 @@ export async function checkAndAutoResync(): Promise<void> {
 
   try {
     const lateArrivalThreshold = 15 * 60 * 1000;
-    const memoryCardEvents = await DeviceEventModel.find({
-      created_at_timestamp: { $gte: recentCutoff },
-      $or: [
-        { eventSync: 1 },
-        { generated_at: { $lt: now - lateArrivalThreshold } },
-      ],
-    } as any)
-      .select({ generated_at: 1, module_id: 1, _id: 0 })
-      .lean();
-
-    if (memoryCardEvents.length === 0) {
-      logger.debug('Auto-resync: no recent memory-card events found');
-      return;
-    }
-
-    // Compute the time range spanned by these events' generated_at
+    const activePairs = await getActiveDevicesWithGraphableFields();
+    const lateSources = new Set<string>();
+    let eventCount = 0;
     let minGenerated = Infinity;
     let maxGenerated = -Infinity;
-    for (const evt of memoryCardEvents) {
-      const ga = (evt as any).generated_at;
-      if (typeof ga === 'number' && ga > 0) {
-        if (ga < minGenerated) minGenerated = ga;
-        if (ga > maxGenerated) maxGenerated = ga;
+    for (const source of rollupModuleGroups(activePairs)) {
+      const events = await DeviceEventModel.find({
+        ...source,
+        created_at_timestamp: { $gte: recentCutoff },
+        $or: [
+          { eventSync: 1 },
+          { generated_at: { $lt: now - lateArrivalThreshold } },
+        ],
+      }).select({ generated_at: 1, location_id: 1, module_id: 1, _id: 0 }).lean();
+
+      for (const event of events) {
+        const generated = event.generated_at;
+        if (!isTelemetrySourceId(generated)) continue;
+        lateSources.add(telemetrySourceKey(event.location_id, event.module_id));
+        minGenerated = Math.min(minGenerated, generated);
+        maxGenerated = Math.max(maxGenerated, generated);
+        eventCount++;
       }
     }
 
-    if (minGenerated === Infinity) {
-      logger.warn('Auto-resync: memory-card events found but none had valid generated_at');
+    if (eventCount === 0) {
+      logger.debug('Auto-resync: no mapped late events found');
       return;
     }
 
@@ -795,9 +804,12 @@ export async function checkAndAutoResync(): Promise<void> {
     rangeEndIST.setUTCMinutes(Math.ceil(rangeEndIST.getUTCMinutes() / 15) * 15, 0, 0);
     const alignedEnd = toUTC(rangeEndIST);
 
-    logger.info(`Auto-resync: re-rolling ${memoryCardEvents.length} memory-card events covering ${alignedStart.toISOString()} - ${alignedEnd.toISOString()}`);
+    logger.info(`Auto-resync: re-rolling ${eventCount} mapped late events covering ${alignedStart.toISOString()} - ${alignedEnd.toISOString()}`);
 
-    const deviceFieldPairs = await getActiveDevicesWithGraphableFields();
+    const affectedDevices = new Set(activePairs
+      .filter(pair => lateSources.has(telemetrySourceKey(pair.locationId, pair.moduleId)))
+      .map(pair => pair.deviceId));
+    const deviceFieldPairs = activePairs.filter(pair => affectedDevices.has(pair.deviceId));
 
     // Re-rollup 15-min windows
     const batchMs = 15 * 60 * 1000;

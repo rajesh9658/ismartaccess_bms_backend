@@ -1,20 +1,31 @@
 import { Server as SocketServer, Socket } from 'socket.io';
 import { Server as HttpServer } from 'http';
-import jwt from 'jsonwebtoken';
 import { corsOptions } from '../config/cors';
-import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import logger from '../common/utils/logger';
 import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
 import { userLocationMappingRepository } from '../modules/location/user-location-mapping.repository';
 
-/**
- * JWT payload structure from Spring Boot auth service
- */
-interface JwtPayload {
-  sub: string;      // userId
-  username: string; // email
-  roles: string[];  // ["ROLE_ADMIN", "ROLE_USER"]
+import { JwtService } from '../modules/identity/application/jwt.service';
+import { permissionResolver } from '../modules/rbac/permission-resolver';
+import type { AccessScope } from '../modules/rbac/access-scope-resolver';
+import type { UserLocationContext } from '../modules/location/user-location-mapping.repository';
+
+const SESSION_RECHECK_MS = 30_000;
+
+interface RoomTarget {
+  type: 'site' | 'area' | 'device';
+  id: number;
+}
+
+interface SocketSession {
+  token: string;
+  expiresAt: number;
+  subscriptions: Map<string, RoomTarget>;
+}
+
+function roomKey(target: RoomTarget): string {
+  return target.type + ':' + target.id;
 }
 
 /**
@@ -28,9 +39,10 @@ interface JwtPayload {
  */
 export class SocketGateway {
   private io: SocketServer;
-  private socketRooms: Map<string, Set<string>> = new Map(); // socketId -> Set of room names
+  private readonly sessions = new WeakMap<Socket, SocketSession>();
+  private readonly jwtService = new JwtService();
 
-  constructor(server: HttpServer) {
+  constructor(server: HttpServer, private readonly sessionRecheckMs = SESSION_RECHECK_MS) {
     this.io = new SocketServer(server, {
       cors: corsOptions,
       adapter: undefined,
@@ -50,262 +62,232 @@ export class SocketGateway {
     logger.info('✅ Socket.IO Redis adapter configured');
   }
 
-  /**
-   * Authentication middleware for Socket.IO
-   */
   private setupMiddleware(): void {
-    this.io.use(async (socket: Socket, next: (err?: Error) => void) => {
+    this.io.use(async (socket, next) => {
+      const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+      if (typeof token !== 'string' || !token) {
+        next(new Error('UNAUTHORIZED: No token provided'));
+        return;
+      }
       try {
-        const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-        
-        if (!token || typeof token !== 'string') {
-          logger.warn(`Socket rejected: No token`, { socketId: socket.id });
-          return next(new Error('UNAUTHORIZED: No token provided'));
-        }
-
-        let payload: JwtPayload;
-        try {
-          payload = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
-        } catch (err) {
-          logger.warn(`Socket rejected: Invalid token`, { socketId: socket.id });
-          return next(new Error('UNAUTHORIZED: Invalid token'));
-        }
-
-        if (!payload.sub || !payload.username) {
-          return next(new Error('UNAUTHORIZED: Invalid token payload'));
-        }
-
-        const roles = (payload.roles || []).map(role => 
-          role.startsWith('ROLE_') ? role.substring(5) : role
-        );
-
-        const userContext = await userLocationMappingRepository.getUserLocationContext(payload.sub);
-
-        socket.data.userId = payload.sub;
-        socket.data.userEmail = payload.username;
-        socket.data.roles = roles;
-        socket.data.tenantId = userContext?.tenantId ?? null;
-        socket.data.user = userContext;
-        
-        // Initialize room tracking for this socket
-        this.socketRooms.set(socket.id, new Set());
-        
-        logger.debug(`Socket authenticated: ${payload.username}`, { socketId: socket.id });
+        const { user, expiresAt } = await this.validateSession(token);
+        this.sessions.set(socket, { token, expiresAt, subscriptions: new Map() });
+        socket.data.userId = user.id;
         next();
-        
-      } catch (error) {
-        logger.error(`Socket auth error`, { socketId: socket.id, error });
+      } catch {
         next(new Error('UNAUTHORIZED: Authentication failed'));
       }
     });
   }
 
-  /**
-   * Setup socket event handlers
-   */
+  private async validateSession(token: string) {
+    const claims = this.jwtService.verifyAccessToken(token);
+    if (!claims || typeof claims.sub !== 'string' || !claims.sub || !Number.isFinite(claims.exp)) {
+      throw new Error('Invalid access token');
+    }
+    if (await this.jwtService.isTokenRevoked(token)) {
+      throw new Error('Access token revoked');
+    }
+
+    const user = await userLocationMappingRepository.getUserLocationContext(claims.sub);
+    if (!user || user.status !== 'ACTIVE' || user.deletedAt !== null) {
+      throw new Error('Inactive account');
+    }
+    if (user.role !== 'SUPER_ADMIN') {
+      const permissions = await permissionResolver.resolve(user.id);
+      if (!permissions.some(code => code === 'device:read' || code === 'device:*' || code === '*')) {
+        throw new Error('Missing device read permission');
+      }
+    }
+
+    const expiresAt = Number(claims.exp) * 1000;
+    if (Date.now() >= expiresAt) throw new Error('Access token expired');
+    return { user, expiresAt };
+  }
+
   private setupEventHandlers(): void {
-    this.io.on('connection', (socket: Socket) => {
-      logger.info(`Socket connected: ${socket.id}`, { userId: socket.data.userId });
+    this.io.on('connection', socket => {
+      const session = this.sessions.get(socket);
+      if (!session) {
+        socket.disconnect(true);
+        return;
+      }
 
-      // Subscribe to room
-      socket.on('subscribe', async (payload: any) => {
-        await this.handleSubscribe(socket, payload);
-      });
+      let checking = false;
+      const check = setInterval(async () => {
+        if (checking) return;
+        checking = true;
+        try {
+          const { user } = await this.validateSession(session.token);
+          if (session.subscriptions.size === 0) return;
+          const scope = await this.resolveScope(user);
+          for (const target of session.subscriptions.values()) {
+            if (!await this.canSubscribe(user, scope, target)) {
+              socket.disconnect(true);
+              break;
+            }
+          }
+        } catch {
+          socket.disconnect(true);
+        } finally {
+          checking = false;
+        }
+      }, this.sessionRecheckMs).unref();
+      const expiry = setTimeout(
+        () => socket.disconnect(true),
+        Math.min(Math.max(0, session.expiresAt - Date.now()), 2_147_483_647),
+      ).unref();
 
-      // Unsubscribe from room
-      socket.on('unsubscribe', (payload: any) => {
-        this.handleUnsubscribe(socket, payload);
-      });
-
-      // Get rooms (debug)
-      socket.on('getRooms', () => {
-        const rooms = Array.from(this.socketRooms.get(socket.id) || []);
-        socket.emit('rooms', { rooms });
-      });
-
-      // Disconnect
+      socket.on('subscribe', (payload: unknown) => this.handleSubscribe(socket, session, payload));
+      socket.on('unsubscribe', (payload: unknown) => this.handleUnsubscribe(socket, session, payload));
+      socket.on('getRooms', () => socket.emit('rooms', { rooms: [...session.subscriptions.keys()] }));
       socket.on('disconnect', () => {
-        this.socketRooms.delete(socket.id);
-        logger.info(`Socket disconnected: ${socket.id}`, { userId: socket.data.userId });
+        clearInterval(check);
+        clearTimeout(expiry);
+        this.sessions.delete(socket);
       });
-
-      // Error handling
-      socket.on('error', (error) => {
-        logger.error(`Socket error: ${socket.id}`, { error, userId: socket.data.userId });
+      socket.on('error', error => {
+        logger.error('Socket error', { socketId: socket.id, userId: socket.data.userId, error });
       });
     });
   }
 
-  /**
-   * Handle subscription to a room
-   */
-  private async handleSubscribe(socket: Socket, payload: any): Promise<void> {
+  private getRoomName(payload: unknown): string | undefined {
+    const room = typeof payload === 'string'
+      ? payload
+      : (payload as { room?: unknown } | null | undefined)?.room;
+    return typeof room === 'string' && room.length > 0 ? room : undefined;
+  }
+
+  private async resolveScope(user: UserLocationContext): Promise<AccessScope | null> {
+    if (user.role === 'SUPER_ADMIN') return null;
+    const scope = await accessScopeResolver.resolve(user.id);
+    if ((!user.companyId && !user.tenantId) || scope.all) {
+      throw new Error('Invalid organization scope');
+    }
+    return scope;
+  }
+
+  private async resolveTarget(room: string, user: UserLocationContext, scope: AccessScope | null): Promise<RoomTarget | null> {
+    const match = /^(site|area|device):(.+)$/.exec(room);
+    if (!match) return null;
+
+    const type = match[1] as RoomTarget['type'];
+    const identifier = match[2];
+    if (/^\d+$/.test(identifier)) {
+      const id = Number(identifier);
+      return id > 0 && id <= 2_147_483_647 ? { type, id } : null;
+    }
+    if (type !== 'site') return null;
+
+    // Resolve display names inside the current organization. Ambiguous names require an ID.
+    const sites = await prisma.site.findMany({
+      where: {
+        name: identifier,
+        isActive: true,
+        ...(scope && user.tenantId ? { tenantId: user.tenantId } : {}),
+        ...(scope && user.companyId ? { tenant: { companyId: user.companyId } } : {}),
+      },
+      select: { id: true },
+      take: 2,
+    });
+    return sites.length === 1 ? { type, id: sites[0].id } : null;
+  }
+
+  private async canSubscribe(user: UserLocationContext, scope: AccessScope | null, target: RoomTarget): Promise<boolean> {
+    const tenantId = scope ? user.tenantId : null;
+    const companyId = scope ? user.companyId : null;
+    const allowsSite = (id: number) => !scope ||
+      scope.operationalSiteIds === null || scope.operationalSiteIds.includes(id);
+
+    if (target.type === 'device') {
+      const device = await userLocationMappingRepository.getDeviceContext(target.id, tenantId, companyId);
+      if (!device) return false;
+      if (scope?.deviceIds != null) return scope.deviceIds.includes(device.id);
+      return !scope || (device.siteId !== null && allowsSite(device.siteId));
+    }
+
+    // Site and area rooms carry data for every device inside them.
+    if (scope && (scope.deviceIds !== null || scope.assetIds !== null)) return false;
+    if (target.type === 'area') {
+      const area = await userLocationMappingRepository.getPhysicalAreaContext(target.id, tenantId, companyId);
+      return !!area && allowsSite(area.siteId);
+    }
+    if (!allowsSite(target.id)) return false;
+    return !!await userLocationMappingRepository.getActiveSite(target.id, tenantId, companyId);
+  }
+
+  private async handleSubscribe(socket: Socket, session: SocketSession, payload: unknown): Promise<void> {
+    const room = this.getRoomName(payload);
+    if (!room) {
+      socket.emit('error', { message: 'Invalid subscription payload' });
+      return;
+    }
+
+    let user: UserLocationContext;
     try {
-      // Support both { room: 'site:Name' } and plain string
-      const room = typeof payload === 'string' ? payload : payload?.room;
-      
-      logger.info(`Subscribe request: ${socket.id} -> ${room}`);
+      ({ user } = await this.validateSession(session.token));
+    } catch {
+      socket.disconnect(true);
+      return;
+    }
 
-      if (!room || typeof room !== 'string') {
-        socket.emit('error', { message: 'Invalid subscription payload' });
-        return;
-      }
-
-      // Parse room type: site:name, area:id, device:id
-      const match = room.match(/^(site|area|device):(.+)$/);
-      if (!match) {
-        socket.emit('error', { 
-          message: 'Invalid room format. Use "site:{name}", "area:{id}" or "device:{id}"' 
-        });
-        return;
-      }
-
-      const [, type, identifier] = match;
-      const userId = socket.data.userId;
-
-      // Validate access via AccessScopeResolver
-      let hasAccess = false;
-      const isSuperAdmin = socket.data.roles?.includes('SUPER_ADMIN');
-
-      if (isSuperAdmin) {
-        hasAccess = true;
-      } else {
-        const scope = await accessScopeResolver.resolve(userId);
-
-        if (type === 'site') {
-          const isNumeric = !isNaN(Number(identifier));
-          const site = await prisma.site.findFirst({
-            where: isNumeric ? { id: Number(identifier) } : { name: identifier },
-            select: { id: true, name: true, tenantId: true },
-          });
-          if (!site) {
-            socket.emit('error', { message: `Site "${identifier}" not found` });
-            return;
-          }
-          // Cross-tenant denied
-          if (socket.data.tenantId && site.tenantId !== socket.data.tenantId) {
-            socket.emit('error', { message: 'Access denied: Cross-tenant access forbidden' });
-            logger.warn(`Cross-tenant access denied: ${userId} -> ${room}`);
-            return;
-          }
-          // Site rooms reject device-restricted users (no filtering option)
-          if (scope.deviceIds !== null) {
-            hasAccess = false;
-          } else if (scope.operationalSiteIds !== null) {
-            hasAccess = scope.operationalSiteIds.includes(site.id);
-          } else {
-            hasAccess = true;
-          }
-        } else if (type === 'area') {
-          const areaId = parseInt(identifier);
-          if (isNaN(areaId)) {
-            socket.emit('error', { message: `Invalid area ID ${identifier}` });
-            return;
-          }
-          const area = await prisma.area.findUnique({
-            where: { id: areaId },
-            select: { siteId: true, name: true, site: { select: { tenantId: true } } },
-          });
-          if (!area) {
-            socket.emit('error', { message: `Area ${identifier} not found` });
-            return;
-          }
-          // Cross-tenant denied
-          if (socket.data.tenantId && area.site?.tenantId !== socket.data.tenantId) {
-            socket.emit('error', { message: 'Access denied: Cross-tenant access forbidden' });
-            logger.warn(`Cross-tenant access denied: ${userId} -> ${room}`);
-            return;
-          }
-          // Area rooms reject device-restricted users
-          if (scope.deviceIds !== null) {
-            hasAccess = false;
-          } else if (scope.operationalSiteIds !== null) {
-            hasAccess = Boolean(area.siteId && scope.operationalSiteIds.includes(area.siteId));
-          } else {
-            hasAccess = true;
-          }
-        } else if (type === 'device') {
-          const devId = parseInt(identifier);
-          if (isNaN(devId)) {
-            socket.emit('error', { message: `Invalid device ID ${identifier}` });
-            return;
-          }
-          try {
-            const userObj = {
-              id: userId,
-              tenantId: socket.data.tenantId,
-              role: 'USER',
-              roles: socket.data.roles || [],
-              locationRestricted: socket.data.user?.locationRestricted ?? true,
-            };
-            await accessScopeResolver.assertAccess(userObj as any, { type: 'device', id: devId });
-            hasAccess = true;
-          } catch (err: any) {
-            hasAccess = false;
-            logger.warn(`Device room access rejected by resolver: ${userId} -> ${room}: ${err?.message}`);
-          }
-        }
-      }
-
-      if (!hasAccess) {
+    try {
+      const scope = await this.resolveScope(user);
+      const target = await this.resolveTarget(room, user, scope);
+      if (!target || !await this.canSubscribe(user, scope, target)) {
         socket.emit('error', { message: 'Access denied' });
-        logger.warn(`Access denied: ${userId} -> ${room}`);
         return;
       }
 
-      // Join the room
-      socket.join(room);
-      
-      // Track room for this socket
-      const socketRooms = this.socketRooms.get(socket.id);
-      if (socketRooms) {
-        socketRooms.add(room);
+      const snapshot = await this.getSnapshot(target, scope ? user : null);
+      if (!socket.connected || Date.now() >= session.expiresAt) return;
+      const previous = session.subscriptions.get(room);
+      session.subscriptions.set(room, target);
+      if (previous) this.leaveUnusedRoom(socket, session, previous);
+      await socket.join(roomKey(target));
+      if (!socket.connected || Date.now() >= session.expiresAt) {
+        await socket.leave(roomKey(target));
+        return;
       }
 
       socket.emit('subscribed', { room, timestamp: new Date().toISOString() });
-
-      // Send snapshot
-      const snapshot = await this.getSnapshot(type, identifier);
-      if (snapshot) {
-        socket.emit('snapshot', { room, data: snapshot });
-      }
-
-      logger.info(`✅ Subscribed: ${userId} -> ${room}`);
-
+      if (snapshot) socket.emit('snapshot', { room, data: snapshot });
     } catch (error) {
-      logger.error(`Subscribe error: ${socket.id}`, { error });
+      logger.error('Socket subscription failed', { socketId: socket.id, error });
       socket.emit('error', { message: 'Failed to subscribe' });
     }
   }
 
-  /**
-   * Handle unsubscription
-   */
-  private handleUnsubscribe(socket: Socket, payload: any): void {
-    const room = typeof payload === 'string' ? payload : payload?.room;
+  private handleUnsubscribe(socket: Socket, session: SocketSession, payload: unknown): void {
+    const room = this.getRoomName(payload);
     if (!room) return;
-
-    socket.leave(room);
-    
-    const socketRooms = this.socketRooms.get(socket.id);
-    if (socketRooms) {
-      socketRooms.delete(room);
-    }
-    
+    const target = session.subscriptions.get(room);
+    session.subscriptions.delete(room);
+    if (target) this.leaveUnusedRoom(socket, session, target);
     socket.emit('unsubscribed', { room, timestamp: new Date().toISOString() });
-    logger.debug(`Unsubscribed: ${socket.data.userId} -> ${room}`);
   }
 
-
+  private leaveUnusedRoom(socket: Socket, session: SocketSession, target: RoomTarget): void {
+    const key = roomKey(target);
+    if (![...session.subscriptions.values()].some(subscription => roomKey(subscription) === key)) {
+      void socket.leave(key);
+    }
+  }
 
   /**
    * Get snapshot for site, area, or device
    */
-  private async getSnapshot(type: string, identifier: string): Promise<any> {
+  private async getSnapshot({ type, id }: RoomTarget, owner: UserLocationContext | null): Promise<any> {
+    const siteScope = {
+      isActive: true,
+      ...(owner?.tenantId ? { tenantId: owner.tenantId } : {}),
+      ...(owner?.companyId ? { tenant: { companyId: owner.companyId } } : {}),
+    };
     try {
       if (type === 'site') {
         const site = await prisma.site.findFirst({
-          where: { name: identifier },
+          where: { id, ...siteScope },
           include: {
             devices: {
               where: { isActive: true },
@@ -323,7 +305,7 @@ export class SocketGateway {
 
         const devices = site.devices.map((device: any) => {
           const liveFields = device.liveFields as Record<string, any> || {};
-          const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+          const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
           const primaryFieldKey = Object.keys(fieldMappings)[0];
           const primaryField = liveFields[primaryFieldKey];
           
@@ -348,7 +330,7 @@ export class SocketGateway {
         
       } else if (type === 'area') {
         const area = await prisma.area.findUnique({
-          where: { id: parseInt(identifier) },
+          where: { id, isActive: true, site: siteScope },
           include: {
             devices: {
               where: { isActive: true },
@@ -364,9 +346,9 @@ export class SocketGateway {
         const now = new Date();
         const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
 
-        const devices = area.devices.map((device: any) => {
+        const devices = area.devices.filter(device => device.siteId === area.siteId).map((device: any) => {
           const liveFields = device.liveFields as Record<string, any> || {};
-          const fieldMappings = device.profile.fieldMappings as Record<string, any>;
+          const fieldMappings = (device.profile?.fieldMappings || {}) as Record<string, any>;
           const primaryFieldKey = Object.keys(fieldMappings)[0];
           const primaryField = liveFields[primaryFieldKey];
           
@@ -401,7 +383,7 @@ export class SocketGateway {
         
       } else if (type === 'device') {
         const device = await prisma.device.findUnique({
-          where: { id: parseInt(identifier) },
+          where: { id, isActive: true, ...(owner ? { site: siteScope } : {}) },
           include: {
             profile: { select: { fieldMappings: true, defaultThresholds: true } },
           },
@@ -435,7 +417,7 @@ export class SocketGateway {
 
       return null;
     } catch (error) {
-      logger.error(`Snapshot error`, { type, identifier, error });
+      logger.error(`Snapshot error`, { type, id, error });
       return null;
     }
   }
@@ -452,7 +434,7 @@ export class SocketGateway {
   emitTelemetry(
     deviceId: number, 
     areaId: number | null, 
-    siteName: string | null, 
+    siteId: number | null,
     data: {
       fieldKey: string;
       numericValue: number | null;
@@ -478,8 +460,8 @@ export class SocketGateway {
     }
     
     // 3. Site room
-    if (siteName) {
-      rooms.push(`site:${siteName}`);
+    if (siteId) {
+      rooms.push(`site:${siteId}`);
     }
 
     // Emit to all rooms
@@ -500,7 +482,7 @@ export class SocketGateway {
   emitAlarm(
     deviceId: number, 
     areaId: number | null, 
-    siteName: string | null, 
+    siteId: number | null,
     deviceName: string, 
     data: {
       fieldKey: string;
@@ -528,8 +510,8 @@ export class SocketGateway {
     }
     
     // 3. Site room
-    if (siteName) {
-      rooms.push(`site:${siteName}`);
+    if (siteId) {
+      rooms.push(`site:${siteId}`);
     }
 
     // Emit to all rooms

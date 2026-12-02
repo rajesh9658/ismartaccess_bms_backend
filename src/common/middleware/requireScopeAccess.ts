@@ -3,22 +3,21 @@ import { ForbiddenError, BadRequestError } from '../errors/HttpErrors';
 import { isSuperAdminUser } from '../utils/api-client';
 import { AuthenticatedRequest } from './authenticate';
 import logger from '../utils/logger';
+import { requestPathForLog } from '../utils/log-redaction';
 import { accessScopeResolver } from '../../modules/rbac/access-scope-resolver';
 import { userLocationMappingRepository } from '../../modules/location/user-location-mapping.repository';
 
 /**
  * requireSiteAccess() — scope-aware site guard (Step 4).
  *
- * Uses operationalSiteIds ONLY (never navSiteIds or legacy zoneLocations/scopeType).
- * Tree/nav endpoints that need navSiteIds must read the scope directly from
- * accessScopeResolver.resolve().
+ * Checks active site ownership and operational grants. Read routes can opt in
+ * to navigation grants for device- or asset-restricted users.
  *
  * Behaviour:
  *   - SuperAdmin passes unconditionally.
  *   - No siteId param → pass (global list endpoints filter in service layer).
- *   - Unrestricted user (scope.all or operationalSiteIds===null) → pass.
- *   - Restricted user → siteId must be in operationalSiteIds; else 403.
- *   - Restricted user with empty operationalSiteIds → 403 always.
+ *   - Organization-wide access is limited to active sites in the caller's organization.
+ *   - Restricted users need a site grant or an explicitly allowed navigation grant.
  */
 export function requireSiteAccess(options?: { allowNavSite?: boolean }) {
   const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
@@ -31,34 +30,30 @@ export function requireSiteAccess(options?: { allowNavSite?: boolean }) {
     if (rawSiteId === undefined || rawSiteId === null || rawSiteId === '') return next();
 
     const siteId = Number(rawSiteId);
-    if (isNaN(siteId) || siteId <= 0) {
+    if (!Number.isSafeInteger(siteId) || siteId <= 0) {
       return next(new BadRequestError(`Invalid siteId '${rawSiteId}'`, 'INVALID_SITE_ID'));
     }
 
     try {
       const scope = await accessScopeResolver.resolve(user.id);
 
-      if (scope.all || scope.operationalSiteIds === null) {
-        (req as AuthenticatedRequest).siteId = siteId;
-        return next();
-      }
+      const hasOperationalGrant = scope.operationalSiteIds === null || scope.operationalSiteIds.includes(siteId);
+      const hasNavigationGrant = options?.allowNavSite &&
+        (scope.deviceIds !== null || scope.assetIds !== null) &&
+        scope.navSiteIds.includes(siteId);
 
-      if (scope.operationalSiteIds.includes(siteId)) {
-        (req as AuthenticatedRequest).siteId = siteId;
-        return next();
-      }
-
-      if (options?.allowNavSite && (scope.deviceIds !== null || scope.assetIds !== null)) {
-        if (scope.navSiteIds.includes(siteId)) {
+      if ((user.tenantId || user.companyId) && (hasOperationalGrant || hasNavigationGrant)) {
+        const site = await userLocationMappingRepository.getActiveSite(siteId, user.tenantId, user.companyId);
+        if (site) {
           (req as AuthenticatedRequest).siteId = siteId;
           return next();
         }
       }
 
-      logger.warn('BOLA blocked: site not in operationalSiteIds', {
+      logger.warn('Site access denied', {
         userId: user.id,
         siteId,
-        url: req.originalUrl,
+        path: requestPathForLog(req.originalUrl || req.url || '/'),
         options,
         navSiteIds: scope.navSiteIds,
         deviceIds: scope.deviceIds,
@@ -97,27 +92,79 @@ export function requireZoneAccess() {
   return guard;
 }
 
-/**
- * requireAreaAccess() — scope-aware tenant area guard
- */
-export function requireAreaAccess() {
+export function requirePhysicalAreaAccess(options?: { includeInactive?: boolean }) {
   const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     const user = (req as AuthenticatedRequest).user;
     if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
-    if (isSuperAdminUser(user)) return next();
 
-    const rawAreaId = req.params.areaId ?? (req.query.areaId as string) ?? req.body?.areaId;
-    if (!rawAreaId) return next();
-    const areaId = String(rawAreaId);
+    const areaId = Number(req.params.areaId);
+    const siteId = Number(req.params.siteId);
+    if (!Number.isInteger(areaId) || areaId <= 0 || areaId > 2_147_483_647) {
+      return next(new BadRequestError('A valid physical area ID is required', 'INVALID_AREA_ID'));
+    }
+    if (!Number.isInteger(siteId) || siteId <= 0 || siteId > 2_147_483_647) {
+      return next(new BadRequestError('A valid site ID is required', 'INVALID_SITE_ID'));
+    }
+
+    const isSuperAdmin = isSuperAdminUser(user);
+    if (!isSuperAdmin && !user.tenantId && !user.companyId) {
+      return next(new ForbiddenError('Organization context required to access resources', 'TENANT_REQUIRED'));
+    }
 
     try {
+      const area = await userLocationMappingRepository.getPhysicalAreaContext(
+        areaId,
+        isSuperAdmin ? undefined : user.tenantId,
+        isSuperAdmin ? undefined : user.companyId,
+        { siteId, includeInactive: options?.includeInactive },
+      );
+      if (!area) {
+        return next(new ForbiddenError('Area does not belong to the requested site', 'FORBIDDEN_AREA_ACCESS'));
+      }
+      if (!isSuperAdmin) {
+        const scope = await accessScopeResolver.resolve(user.id);
+        if (scope.operationalSiteIds !== null && !scope.operationalSiteIds.includes(siteId)) {
+          return next(new ForbiddenError('Area is outside your operational scope', 'AREA_ACCESS_DENIED'));
+        }
+      }
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+  (guard as any).scopeGuard = 'physicalArea';
+  return guard;
+}
+
+export function requireTenantAreaAccess() {
+  const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    const user = (req as AuthenticatedRequest).user;
+    if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
+    const { areaId, tenantId, zoneId } = req.params;
+    if (typeof areaId !== 'string' || !areaId.trim()) {
+      return next(new BadRequestError('A tenant area ID is required', 'INVALID_AREA_ID'));
+    }
+
+    try {
+      const area = await userLocationMappingRepository.getTenantAreaContext(areaId);
+      const isSuperAdmin = isSuperAdminUser(user);
+      if (!area ||
+          (tenantId && tenantId !== area.tenantId) ||
+          (zoneId && zoneId !== area.zoneId) ||
+          (!isSuperAdmin && (
+            (!user.tenantId && !user.companyId) ||
+            (user.tenantId && user.tenantId !== area.tenantId) ||
+            (user.companyId && user.companyId !== area.tenant.companyId)
+          ))) {
+        return next(new ForbiddenError('Tenant area is outside the requested scope', 'FORBIDDEN_TENANT_AREA_ACCESS'));
+      }
       await accessScopeResolver.assertAccess(user, { type: 'tenantArea', id: areaId });
       return next();
     } catch (err) {
       return next(err);
     }
   };
-  (guard as any).scopeGuard = 'area';
+  (guard as any).scopeGuard = 'tenantArea';
   return guard;
 }
 

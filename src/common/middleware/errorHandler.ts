@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { AppError } from '../errors/AppError';
 import logger from '../utils/logger';
 import { sendError } from '../utils/response';
+import { requestPathForLog } from '../utils/log-redaction';
 
 /**
  * Global Express error handling middleware
@@ -15,7 +16,7 @@ export function errorHandler(
 ): void {
   const logContext = {
     method: req.method,
-    url: req.url,
+    path: requestPathForLog(req.originalUrl || req.url),
     ip: req.ip,
     userId: (req as any).user?.id,
   };
@@ -46,7 +47,7 @@ export function errorHandler(
 
   // Handle Prisma Validation Errors (e.g. invalid arguments or types in Prisma queries)
   if (err.name === 'PrismaClientValidationError' || err.constructor?.name === 'PrismaClientValidationError') {
-    logger.warn(`[PRISMA_VALIDATION_ERROR] ${err.message}`, { ...logContext });
+    logger.warn('[PRISMA_VALIDATION_ERROR] Invalid database query arguments', logContext);
 
     const lines = err.message.split('\n');
     const argumentErrorLines = lines.filter(l => l.includes('Argument') || l.includes('Unknown argument') || l.includes('Expected') || l.includes('provided'));
@@ -69,8 +70,8 @@ export function errorHandler(
 
   // Handle Prisma Known Request Errors (e.g. P2002, P2025, P2003)
   if (err.name === 'PrismaClientKnownRequestError' || (err as any).code?.startsWith?.('P')) {
-    logger.warn(`[PRISMA_KNOWN_ERROR] ${err.message}`, { ...logContext });
     const prismaErr = err as any;
+    logger.warn('[PRISMA_KNOWN_ERROR] Database request failed', { ...logContext, databaseCode: prismaErr.code });
     let statusCode = 400;
     let code = 'DATABASE_ERROR';
     let message = prismaErr.message;

@@ -22,14 +22,16 @@ export async function connectMongo(): Promise<void> {
 
   try {
     await mongoose.connect(env.MONGODB_URI, {
-      // READ ONLY configuration - prevent accidental writes
       readPreference: 'secondaryPreferred',
+      // The event owner manages collections and indexes. The database principal enforces read access.
+      autoCreate: false,
+      autoIndex: false,
       maxPoolSize: 50,
       minPoolSize: 5,
     });
 
     isConnected = true;
-    logger.info('✅ MongoDB (isa_db) connected successfully - READ ONLY mode');
+    logger.info('Connected to upstream MongoDB');
   } catch (error) {
     logger.error('❌ MongoDB connection failed:', error);
     throw error;

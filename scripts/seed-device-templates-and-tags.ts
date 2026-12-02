@@ -7,9 +7,9 @@ import * as path from 'path';
 // Load environment (.env by default, or .env.test if --test is specified)
 const isTestMode = process.argv.includes('--test') || process.argv.includes('test');
 if (isTestMode) {
-  dotenv.config({ path: path.resolve(process.cwd(), '.env.test'), override: true });
+  dotenv.config({ path: path.resolve(process.cwd(), '.env.test') });
 } else {
-  dotenv.config({ path: path.resolve(process.cwd(), '.env'), override: true });
+  dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 }
 
 const dbUrl = process.env.DATABASE_URL;

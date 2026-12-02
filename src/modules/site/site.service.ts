@@ -8,6 +8,7 @@ import { CompanyService } from '../company/company.service';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
+import { userLocationMappingRepository } from '../location/user-location-mapping.repository';
 import { isSuperAdminUser, BMSUser } from '../../common/utils/api-client';
 
 const tenantService = new TenantService();
@@ -267,6 +268,9 @@ export class SiteService {
   async create(data: CreateSiteInput, userId?: string, user?: any) {
     // Check for duplicate sochiotLocationId if provided
     if (data.sochiotLocationId) {
+      if (!isSuperAdminUser(user)) {
+        throw new ForbiddenError('Only SuperAdmin can assign an upstream site location', 'SITE_SOURCE_MAPPING_FORBIDDEN');
+      }
       const existing = await this.repository.findBySochiotLocationId(data.sochiotLocationId);
       if (existing) {
         throw new ConflictError(
@@ -416,9 +420,13 @@ export class SiteService {
   /**
    * Update site by ID
    */
-  async update(id: number, data: UpdateSiteInput, userId?: string) {
-    // Verify site exists (include inactive sites so admin can re-enable)
-    const site = await this.findById(id, true);
+  async update(id: number, data: UpdateSiteInput, user: BMSUser) {
+    // Read the current ancestry from PostgreSQL for the update predicate.
+    const site = await this.repository.findById(id);
+    if (!site) {
+      throw new NotFoundError(`Site with id ${id} not found`, 'SITE_NOT_FOUND');
+    }
+    await accessScopeResolver.assertAccess(user, { type: 'site', id });
 
     // Sync status string ('ACTIVE' | 'INACTIVE') with isActive boolean if provided
     const updatePayload = { ...data };
@@ -426,35 +434,57 @@ export class SiteService {
       updatePayload.isActive = (updatePayload as any).status === 'ACTIVE' || (updatePayload as any).status === 'ENABLED';
     }
 
-    // If updating sochiotLocationId, check for duplicate
-    if (updatePayload.sochiotLocationId && updatePayload.sochiotLocationId !== site.sochiotLocationId) {
-      const existing = await this.repository.findBySochiotLocationId(updatePayload.sochiotLocationId);
-      if (existing && existing.id !== id) {
-        throw new ConflictError(
-          `Site with sochiotLocationId ${updatePayload.sochiotLocationId} already exists`,
-          'DUPLICATE_SOCHIOT_LOCATION'
-        );
+    const locationId = updatePayload.sochiotLocationId;
+    if (locationId !== undefined && locationId !== site.sochiotLocationId) {
+      if (!isSuperAdminUser(user)) {
+        throw new ForbiddenError('Only SuperAdmin can change an upstream site location', 'SITE_SOURCE_MAPPING_FORBIDDEN');
+      }
+      if (locationId !== null) {
+        const existing = await this.repository.findBySochiotLocationId(locationId);
+        if (existing && existing.id !== id) {
+          throw new ConflictError(
+            `Site with sochiotLocationId ${locationId} already exists`,
+            'DUPLICATE_SOCHIOT_LOCATION'
+          );
+        }
       }
     }
 
-    // Validate hierarchy if updating
-    if (updatePayload.tenantId) {
-      await tenantService.findById(updatePayload.tenantId);
-    }
-    if (updatePayload.zoneId) {
-      await zoneService.findById(updatePayload.zoneId);
-    }
-    if (updatePayload.areaId) {
-      await areaService.findById(updatePayload.areaId);
+    const tenantId = data.tenantId === undefined ? site.tenantId : data.tenantId;
+    const zoneId = data.zoneId === undefined ? site.zoneId : data.zoneId;
+    const areaId = data.areaId === undefined ? site.areaId : data.areaId;
+    const hierarchyChanged = tenantId !== site.tenantId || zoneId !== site.zoneId || areaId !== site.areaId;
+
+    let previousScopeUsers: string[] = [];
+    if (hierarchyChanged) {
+      const isSuperAdmin = isSuperAdminUser(user);
+      if (tenantId !== site.tenantId && !isSuperAdmin) {
+        throw new ForbiddenError('Only SuperAdmin can change a site tenant', 'SITE_TRANSFER_FORBIDDEN');
+      }
+      if (!isSuperAdmin && zoneId !== site.zoneId && zoneId) {
+        await accessScopeResolver.assertAccess(user, { type: 'zone', id: zoneId });
+      }
+      if (!isSuperAdmin && areaId !== site.areaId && areaId) {
+        await accessScopeResolver.assertAccess(user, { type: 'tenantArea', id: areaId });
+      }
+      if ((zoneId && !tenantId) || (areaId && !zoneId)) {
+        throw new BadRequestError('A site zone requires a tenant and a site area requires a zone', 'INVALID_HIERARCHY');
+      }
+
+      await this.validateHierarchyAndAccess(tenantId, zoneId, areaId);
+      const previousAncestors = await userLocationMappingRepository.getEntityAncestors('site', id);
+      previousScopeUsers = await userLocationMappingRepository.findAffectedUserIdsByEntities(previousAncestors);
     }
 
-    const updated = await this.repository.update(id, updatePayload);
+    const updated = await this.repository.update(id, updatePayload, site);
 
-    // Invalidate cache
-    await this.invalidateCache(id);
+    await Promise.all([
+      this.invalidateCache(id),
+      ...previousScopeUsers.map(userId => accessScopeResolver.invalidateUser(userId)),
+    ]);
 
     logger.info(`Site updated: ${updated.name} (${updated.id})`, {
-      userId,
+      userId: user.id,
       changes: Object.keys(data),
     });
 

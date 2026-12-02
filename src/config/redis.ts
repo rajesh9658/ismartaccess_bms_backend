@@ -11,6 +11,12 @@ export const redis = new Redis({
   host: env.REDIS_HOST,
   port: env.REDIS_PORT,
   db: env.REDIS_DB ?? 0,
+  username: env.REDIS_USERNAME || undefined,
+  password: env.REDIS_PASSWORD || undefined,
+  tls: env.REDIS_TLS ? {
+    rejectUnauthorized: true,
+    ...(env.REDIS_TLS_SERVER_NAME ? { servername: env.REDIS_TLS_SERVER_NAME } : {}),
+  } : undefined,
   retryStrategy: (times) => {
     const delay = Math.min(times * 50, 2000);
     logger.warn(`Redis reconnecting in ${delay}ms (attempt ${times})`);

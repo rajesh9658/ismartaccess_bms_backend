@@ -1,6 +1,7 @@
 import { UserRole, ScopeType, AccessLevel, UserStatus, DeviceCategory } from '../src/generated/prisma/client';
 import { prisma } from '../src/config/prisma';
 import { PasswordService } from '../src/modules/identity/application/password.service';
+import logger from '../src/common/utils/logger';
 
 const passwordService = new PasswordService();
 
@@ -8,7 +9,7 @@ const passwordService = new PasswordService();
  * Seed script for BMS Platform
  * 
  * Creates:
- * 1. Super Admin user (sa@ismartaccess.com / I0t3ch)
+ * 1. SuperAdmin specified by SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD
  * 2. Organization/Tenant (sochiot)
  * 3. Zone (Noida)
  * 4. Area (Sector 63)
@@ -30,15 +31,20 @@ async function main() {
   // ============================================================
   console.log('\n📝 Creating Super Admin...');
 
-  const adminPassword = await hashPassword('I0t3ch');
+  const adminEmail = process.env.SUPERADMIN_EMAIL?.trim();
+  const adminPassword = process.env.SUPERADMIN_PASSWORD;
+  if (!adminEmail || !adminPassword) {
+    throw new Error('Set SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD before running the seed');
+  }
+  const adminPasswordHash = await hashPassword(adminPassword);
 
   const superAdmin = await prisma.user.upsert({
-    where: { email: 'sa@ismartaccess.com' },
+    where: { email: adminEmail },
     update: {},
     create: {
       name: 'Super Admin',
-      email: 'sa@ismartaccess.com',
-      passwordHash: adminPassword,
+      email: adminEmail,
+      passwordHash: adminPasswordHash,
       role: UserRole.SUPER_ADMIN,
       scopeType: ScopeType.TENANT,
       scopeId: 'system',
@@ -609,7 +615,7 @@ async function main() {
     {
       name: 'Admin User',
       email: 'admin@sochiot.com',
-      password: 'Admin@123',
+      password: process.env.SEED_ADMIN_PASSWORD,
       role: UserRole.ADMIN,
       features: {
         dashboard: true,
@@ -624,7 +630,7 @@ async function main() {
     {
       name: 'Manager User',
       email: 'manager@sochiot.com',
-      password: 'Manager@123',
+      password: process.env.SEED_MANAGER_PASSWORD,
       role: UserRole.MANAGER,
       features: {
         dashboard: true,
@@ -639,7 +645,7 @@ async function main() {
     {
       name: 'Operator User',
       email: 'operator@sochiot.com',
-      password: 'Operator@123',
+      password: process.env.SEED_OPERATOR_PASSWORD,
       role: UserRole.OPERATOR,
       features: {
         dashboard: true,
@@ -654,7 +660,7 @@ async function main() {
     {
       name: 'Viewer User',
       email: 'viewer@sochiot.com',
-      password: 'Viewer@123',
+      password: process.env.SEED_VIEWER_PASSWORD,
       role: UserRole.VIEWER,
       features: {
         dashboard: true,
@@ -669,6 +675,7 @@ async function main() {
   ];
 
   for (const userData of users) {
+    if (!userData.password) continue;
     const existing = await prisma.user.findUnique({
       where: { email: userData.email },
     });
@@ -704,7 +711,6 @@ async function main() {
   console.log('='.repeat(60));
 
   console.log('\n📊 Summary:');
-  console.log(`  • Super Admin: sa@ismartaccess.com / I0t3ch`);
   console.log(`  • Tenant: ${tenant.name}`);
   console.log(`  • Zone: ${zone.name}`);
   console.log(`  • Area: ${area.name}`);
@@ -713,15 +719,6 @@ async function main() {
   console.log(`  • Device: ${device.name} (${device.bmsDeviceId})`);
   console.log(`  • Device Settings: ${settingsData.length}`);
   console.log(`  • Device Widgets: ${widgets.length}`);
-  console.log(`  • Users: ${users.length + 1} (including Super Admin)`);
-
-  console.log('\n🔑 Login Credentials:');
-  console.log(`  • Super Admin: sa@ismartaccess.com / I0t3ch`);
-  console.log(`  • Admin: admin@sochiot.com / Admin@123`);
-  console.log(`  • Manager: manager@sochiot.com / Manager@123`);
-  console.log(`  • Operator: operator@sochiot.com / Operator@123`);
-  console.log(`  • Viewer: viewer@sochiot.com / Viewer@123`);
-
   console.log('\n📟 Device Details:');
   console.log(`  • Device ID: ${device.id}`);
   console.log(`  • BMS Device ID: ${device.bmsDeviceId}`);
@@ -733,7 +730,7 @@ async function main() {
 
 main()
   .catch((e) => {
-    console.error('\n❌ Seeding failed:', e);
+    logger.error('Seeding failed', { error: e });
     process.exit(1);
   })
   .finally(async () => {

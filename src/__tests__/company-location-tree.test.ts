@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { LocationService } from '../modules/location/location.service';
+import { SiteService } from '../modules/site/site.service';
 import { prisma } from '../config/prisma';
 import { BMSUser } from '../common/utils/api-client';
 import { AssetType, UserRole } from '../generated/prisma/client';
@@ -549,7 +550,45 @@ async function runCompanyLocationTreeTests() {
     assert(!restrictedSerialized.includes(siteB.name), 'Unpermitted site B must NOT be included');
     console.log('✅ Passed: Granular location scoping strictly limits visible branches');
 
-    console.log('\n🎉 ALL 11 COMPANY LOCATION TREE ARCHITECTURE TESTS PASSED!\n');
+    const siteService = new SiteService();
+    await assert.rejects(
+      siteService.update(siteA.id, { tenantId: tenantB.id }, tenantAdminCallerA),
+      { code: 'SITE_TRANSFER_FORBIDDEN' },
+    );
+    await assert.rejects(
+      siteService.update(siteA.id, { tenantId: tenantB.id }, superAdminCaller),
+      { code: 'INVALID_HIERARCHY' },
+    );
+    await assert.rejects(
+      siteService.update(siteA.id, { zoneId: null }, superAdminCaller),
+      { code: 'INVALID_HIERARCHY' },
+    );
+    await assert.rejects(
+      siteService.update(siteB.id, { name: 'Forbidden update' }, tenantAdminCallerA),
+      { code: 'SITE_NOT_FOUND' },
+    );
+    const newName = `Updated facility Alpha ${timestamp}`;
+    await siteService.update(siteA.id, { name: newName }, tenantAdminCallerA);
+    assert.strictEqual(
+      (await prisma.site.findUniqueOrThrow({ where: { id: siteA.id } })).name,
+      newName,
+      'Same-tenant metadata edits still work',
+    );
+    const source = { where: { id: siteB.id } };
+    await siteService.update(siteB.id, {
+      tenantId: tenantA.id,
+      zoneId: zoneA.id,
+      areaId: tenantAreaA.id,
+    }, superAdminCaller);
+    const transferred = await prisma.site.findUniqueOrThrow(source);
+    assert.deepStrictEqual(
+      [transferred.tenantId, transferred.zoneId, transferred.areaId],
+      [tenantA.id, zoneA.id, tenantAreaA.id],
+      'SuperAdmin can transfer a site with a consistent hierarchy',
+    );
+    console.log('✅ Passed: Site updates enforce source access and destination hierarchy');
+
+    console.log('\n🎉 All company location tree and site hierarchy tests passed!\n');
   } finally {
     // =========================================================================
     // CLEANUP TEST FIXTURES IN REVERSE ORDER

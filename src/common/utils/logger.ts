@@ -1,5 +1,6 @@
 import winston from 'winston';
 import { env } from '../../config/env';
+import { redactLogValue } from './log-redaction';
 
 /**
  * Winston logger configuration
@@ -24,17 +25,13 @@ const logFormat = winston.format.combine(
     const meta: Record<string, any> = {};
     for (const [key, val] of Object.entries(info)) {
       if (['timestamp', 'level', 'message', 'stack'].includes(key)) continue;
-      if (val instanceof Error) {
-        const { message: errMsg, name: errName, stack: errStack, ...restErr } = val as any;
-        meta[key] = { message: errMsg, name: errName, stack: errStack, ...restErr };
-      } else {
-        meta[key] = val;
-      }
+      meta[key] = val;
     }
 
-    const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(meta)}` : '';
-    const stackStr = stack ? `\n${stack}` : '';
-    const msgStr = typeof message === 'object' ? JSON.stringify(message) : (message ?? '');
+    const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(redactLogValue(meta))}` : '';
+    const stackStr = stack ? `\n${redactLogValue(stack)}` : '';
+    const cleanMessage = redactLogValue(message);
+    const msgStr = typeof cleanMessage === 'object' ? JSON.stringify(cleanMessage) : (cleanMessage ?? '');
     return `${timestamp} [${level.toUpperCase()}]: ${msgStr}${metaStr}${stackStr}`;
   })
 );

@@ -73,12 +73,12 @@ export class TelemetryRepository {
     });
   }
 
-  async getAreaSummary(areaId: number) {
+  async getAreaSummary(siteId: number, areaId: number, deviceIds: number[] | null) {
     const area = await prisma.area.findUnique({
-      where: { id: areaId, isActive: true },
+      where: { id: areaId, siteId, isActive: true, site: { isActive: true } },
       include: {
         devices: {
-          where: { isActive: true },
+          where: { siteId, isActive: true, ...(deviceIds !== null ? { id: { in: deviceIds } } : {}) },
           include: {
             profile: {
               select: { fieldMappings: true },

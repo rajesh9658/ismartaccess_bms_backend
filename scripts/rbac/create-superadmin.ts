@@ -17,13 +17,17 @@ export async function createSuperAdmin() {
     process.exit(1);
   }
 
-  const emailArg = process.argv.find((a) => a.startsWith('--email='))?.split('=')[1];
-  const nameArg = process.argv.find((a) => a.startsWith('--name='))?.split('=')[1];
-  const passArg = process.argv.find((a) => a.startsWith('--password='))?.split('=')[1];
-
-  const email = emailArg || process.env.SUPERADMIN_EMAIL || 'superadmin@ismartaccess.com';
+  if (process.argv.some(arg => arg === '--password' || arg.startsWith('--password='))) {
+    throw new Error('Set SUPERADMIN_PASSWORD in the environment instead of passing it on the command line');
+  }
+  const emailArg = process.argv.find(arg => arg.startsWith('--email='))?.slice('--email='.length);
+  const nameArg = process.argv.find(arg => arg.startsWith('--name='))?.slice('--name='.length);
+  const email = (emailArg || process.env.SUPERADMIN_EMAIL)?.trim();
   const name = nameArg || process.env.SUPERADMIN_NAME || 'Super Administrator';
-  const password = passArg || process.env.SUPERADMIN_PASSWORD || 'SuperAdmin@12345!';
+  const password = process.env.SUPERADMIN_PASSWORD;
+  if (!email || !password) {
+    throw new Error('Supply a SuperAdmin email and set SUPERADMIN_PASSWORD before running bootstrap');
+  }
 
   logger.warn('SUPER_ADMIN bootstrap initiated', {
     env,
@@ -76,7 +80,6 @@ if (require.main === module) {
     })
     .catch(async (err) => {
       logger.error('Failed to create SUPER_ADMIN:', err);
-      console.error('Failed to create SUPER_ADMIN:', err);
       await prisma.$disconnect();
       process.exit(1);
     });

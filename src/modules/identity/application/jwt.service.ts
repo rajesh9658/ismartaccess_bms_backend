@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { createHash } from 'crypto';
 import { env } from '../../../config/env';
 import { redis, redisKey } from '../../../config/redis';
 import logger from '../../../common/utils/logger';
@@ -13,12 +14,17 @@ export interface JwtPayload {
   scopeId?: string;
   iss?: string;
   aud?: string;
+  exp?: number;
 }
 
 export interface TokenPair {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
+}
+
+export function accessTokenRevocationKey(token: string): string {
+  return redisKey('blacklist', 'sha256', createHash('sha256').update(token).digest('hex'));
 }
 
 export class JwtService {
@@ -149,9 +155,8 @@ export class JwtService {
    * Revoke a token (add to blacklist)
    */
   async revokeToken(token: string, ttl: number = 86400): Promise<void> {
-    const key = redisKey('blacklist', token);
-    await redis.set(key, '1', 'EX', ttl);
-    logger.debug('Token revoked', { tokenHash: token.substring(0, 20) });
+    await redis.set(accessTokenRevocationKey(token), '1', 'EX', ttl);
+    logger.debug('Access token revoked');
   }
 
   /**
@@ -159,13 +164,13 @@ export class JwtService {
    * Fails closed with 503 ServiceUnavailableError if Redis is unreachable
    */
   async isTokenRevoked(token: string): Promise<boolean> {
-    const key = redisKey('blacklist', token);
     try {
-      const exists = await redis.get(key);
-      return !!exists;
+      // Keep existing revocations effective while legacy entries expire.
+      const [hashed, legacy] = await redis.mget(accessTokenRevocationKey(token), redisKey('blacklist', token));
+      return Boolean(hashed || legacy);
     } catch (error) {
       logger.error('Redis error during token revocation check (failing closed)', {
-        error: error instanceof Error ? error.message : String(error),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
       });
       throw new ServiceUnavailableError(
         'Authentication service temporarily unavailable',

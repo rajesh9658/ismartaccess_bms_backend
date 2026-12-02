@@ -25,7 +25,6 @@ const adapter = new PrismaPg(pool);
 
 const prisma = new PrismaClient({
   adapter,
-  log: env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'], // Remove 'query' to reduce noise
 });
 
 // Handle connection events (don't exit on failure, just log and continue)

@@ -22,6 +22,7 @@ import { redis, redisKey } from '../../config/redis';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { getDeviceById, getDeviceDetails, BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
+import { isTelemetrySourceId } from '../../mongo/telemetry-source';
 import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
 import dayjs from 'dayjs';
 
@@ -1319,6 +1320,8 @@ export class DeviceService {
 
         // Step 1: Get all devices for this site with their settings and sochiotMeta
         const devices = await this.repository.findDevicesForRecentEvents(siteId);
+        const locationId = devices[0]?.site?.sochiotLocationId;
+        if (!isTelemetrySourceId(locationId)) return { data: [], total: 0 };
 
         // Step 2: Collect moduleIds from device settings
         const moduleIdSet = new Set<number>();
@@ -1342,7 +1345,7 @@ export class DeviceService {
             }
         }
 
-        const allModuleIds = Array.from(moduleIdSet);
+        const allModuleIds = Array.from(moduleIdSet).filter(isTelemetrySourceId);
 
         if (allModuleIds.length === 0) {
             logger.info(`No moduleIds found for site ${siteId}`);
@@ -1356,7 +1359,8 @@ export class DeviceService {
 
         // Step 3: Query MongoDB for recent events matching these moduleIds
         // Cache event count in Redis for 60s to prevent full historical index scans on every poll
-        const countCacheKey = redisKey('site_events_count', String(siteId));
+        const filter = { location_id: locationId, module_id: { $in: allModuleIds } };
+        const countCacheKey = redisKey('site_events_count', 'v2', String(siteId), String(locationId));
         let cachedTotal: number | null = null;
         try {
             const countStr = await redis.get(countCacheKey);
@@ -1367,7 +1371,7 @@ export class DeviceService {
             // Ignore Redis cache read error
         }
 
-        const dataPromise = DeviceEventModel.find({ module_id: { $in: allModuleIds } })
+        const dataPromise = DeviceEventModel.find(filter)
             .sort({ createdAt: -1 })
             .limit(100)
             .lean()
@@ -1375,7 +1379,7 @@ export class DeviceService {
 
         const totalPromise = cachedTotal !== null
             ? Promise.resolve(cachedTotal)
-            : DeviceEventModel.countDocuments({ module_id: { $in: allModuleIds } })
+            : DeviceEventModel.countDocuments(filter)
                 .then(async (cnt) => {
                     try {
                         await redis.set(countCacheKey, String(cnt), 'EX', 60);
@@ -1408,7 +1412,8 @@ export class DeviceService {
         }
 
         // Redis cache check after access authorization
-        const cacheKey = redisKey('dev_latest_events', `${siteId || 'all'}_${deviceIdOrSochiotId}`);
+        const locationId = device.site?.sochiotLocationId;
+        const cacheKey = redisKey('dev_latest_events', 'v2', String(device.siteId), String(device.id), String(locationId ?? 0));
         try {
             const cached = await redis.get(cacheKey);
             if (cached) {
@@ -1442,13 +1447,13 @@ export class DeviceService {
             }
         }
 
-        const moduleIds = Array.from(moduleIdSet);
+        const moduleIds = Array.from(moduleIdSet).filter(isTelemetrySourceId);
         const buildingName = device.building?.name || device.asset?.name || null;
-        const fallbackLocationId = device.site?.sochiotLocationId || 0;
+        const fallbackLocationId = isTelemetrySourceId(locationId) ? locationId : null;
 
-        // 3. Batch fetch latest event for each unique moduleId from MongoDB in parallel (leveraging { module_id: 1, createdAt: -1 } index)
+        // 3. Fetch each module's latest event inside the device site's source location.
         const eventMap = new Map<number, Record<string, any>>();
-        if (moduleIds.length > 0) {
+        if (fallbackLocationId !== null && moduleIds.length > 0) {
             let projection: Record<string, 1> | undefined;
             if (settings.length > 0) {
                 projection = { module_id: 1, createdAt: 1, generated_at: 1, module_type: 1 };
@@ -1461,7 +1466,7 @@ export class DeviceService {
 
             const eventDocs = await Promise.all(
                 moduleIds.map((mId) =>
-                    DeviceEventModel.findOne({ module_id: mId }, projection)
+                    DeviceEventModel.findOne({ location_id: fallbackLocationId, module_id: mId }, projection)
                         .sort({ createdAt: -1 })
                         .lean()
                         .exec()
@@ -1566,7 +1571,7 @@ export class DeviceService {
                     assetType: device.asset.assetType,
                 }
                 : null,
-            locationId: fallbackLocationId || null,
+            locationId: fallbackLocationId,
             lastEventTime: latestOverallTimestamp || null,
             lastEventTimeFormatted: latestOverallTimestamp ? dayjs(latestOverallTimestamp).format('DD MMM YYYY hh:mm a') : null,
             fields: parsedFields,
@@ -1577,15 +1582,6 @@ export class DeviceService {
         const CACHE_TTL = 30;
         try {
             await redis.set(cacheKey, JSON.stringify(resultData), 'EX', CACHE_TTL);
-            // Also cache by internal device ID and bmsDeviceId
-            if (device?.id) {
-                const altKeyId = redisKey('dev_latest_events', `${siteId || 'all'}_${device.id}`);
-                await redis.set(altKeyId, JSON.stringify(resultData), 'EX', CACHE_TTL);
-            }
-            if (device?.bmsDeviceId) {
-                const altKeyBms = redisKey('dev_latest_events', `${siteId || 'all'}_${device.bmsDeviceId}`);
-                await redis.set(altKeyBms, JSON.stringify(resultData), 'EX', CACHE_TTL);
-            }
         } catch (cacheErr) {
             logger.warn('Redis cache set error in getLatestDeviceEvents', { error: cacheErr });
         }

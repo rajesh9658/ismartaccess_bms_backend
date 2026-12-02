@@ -133,7 +133,7 @@ export class SiteController {
   static update = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const validated = updateSiteSchema.parse(req.body);
-    const site = await siteService.update(siteId, validated, req.user?.id);
+    const site = await siteService.update(siteId, validated, req.user);
     sendSuccess(res, site);
   });
 

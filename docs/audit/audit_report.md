@@ -291,7 +291,7 @@ Business logic is **generally well-centralized in service classes** (positive). 
 > - Real JWT secrets
 > - PostgreSQL password: `BmsDbSecPass_987x!`
 > - MongoDB credentials: `isaqaadmin:password@44.240.110.54`
-> - RabbitMQ credentials: `isab-qa-admin:I0t3ch@app.sochiot.com`
+> - RabbitMQ credentials: `isab-qa-admin:[redacted]@app.sochiot.com`
 > - SMTP Gmail app password: `uptvkrlklgkapduf`
 > - Hardware API key (full JWT)
 >
@@ -316,7 +316,7 @@ Business logic is **generally well-centralized in service classes** (positive). 
 >
 > [`.env.example` line 23](file:///c:/Users/hp/Desktop/sochiot%20folder/ismartaccess_bms_backend/.env.example):
 > ```
-> RABBITMQ_URL=amqp://isab-qa-admin:I0t3ch@isa-rabbitmq:5672/isab-qa
+> RABBITMQ_URL=amqp://isab-qa-admin:[redacted]@isa-rabbitmq:5672/isab-qa
 > ```
 
 > [!WARNING]

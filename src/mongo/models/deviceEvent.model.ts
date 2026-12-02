@@ -28,18 +28,15 @@ const deviceEventSchema = new mongoose.Schema(
     createdAt: { type: Date, default: Date.now },
   },
   {
-    // READ ONLY: Prevent mongoose from auto-creating _id
-    _id: true,
-    // Ensure we don't accidentally write
     autoCreate: false,
-    autoIndex: true,
+    autoIndex: false,
     // Disable strict query checks to allow querying dynamic/unmapped fields
     strict: false,
     strictQuery: false,
   }
 );
 
-// Indexes for efficient querying — queries now use generated_at (device timestamp)
+// Index declarations describe query needs for the upstream index owner.
 deviceEventSchema.index({ module_id: 1, generated_at: -1 });
 deviceEventSchema.index({ generated_at: -1 });
 // Indexes for recent events and queries sorting by createdAt

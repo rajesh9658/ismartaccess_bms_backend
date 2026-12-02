@@ -1014,6 +1014,7 @@ export class DeviceRepository {
         name: true,
         sochiotDeviceIds: true,
         sochiotMeta: true,
+        site: { select: { sochiotLocationId: true } },
         settings: {
           select: { moduleId: true },
         },

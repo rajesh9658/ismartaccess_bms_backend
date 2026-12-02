@@ -2,6 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import morgan from 'morgan';
+import { requestPathForLog } from './common/utils/log-redaction';
 import { Server as HttpServer } from 'http';
 import { Server as SocketServer } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
@@ -62,7 +63,8 @@ export function createApp() {
   app.use(httpCompression);
   
   // Logging
-  app.use(morgan('combined', {
+  morgan.token<express.Request, express.Response>('safe-path', req => requestPathForLog(req.originalUrl || req.url));
+  app.use(morgan(':remote-addr :method :safe-path :status :res[content-length] :response-time ms', {
     stream: {
       write: (message) => logger.info(message.trim()),
     },

@@ -61,24 +61,25 @@ export class AreaService {
       functionalSystem?: any;
       buildingId?: number;
       isActive?: boolean;
-    }
+    },
+    deviceIds: number[] | null = null,
   ) {
     await this.validateSite(siteId);
     const skip = (page - 1) * pageSize;
-    return this.repository.findAll(siteId, skip, pageSize, filters);
+    return this.repository.findAll(siteId, skip, pageSize, filters, deviceIds);
   }
 
-  async findById(siteId: number, areaId: number) {
+  async findById(siteId: number, areaId: number, deviceIds: number[] | null = null) {
     await this.validateSite(siteId);
-    const area = await this.repository.findById(siteId, areaId);
+    const area = await this.repository.findById(siteId, areaId, deviceIds);
     if (!area) {
       throw new NotFoundError(`Area with id ${areaId} not found in site ${siteId}`, 'AREA_NOT_FOUND');
     }
     return area;
   }
 
-  async update(siteId: number, areaId: number, data: UpdateAreaInput) {
-    await this.findById(siteId, areaId);
+  async update(siteId: number, areaId: number, data: UpdateAreaInput, deviceIds: number[] | null = null) {
+    const currentArea = await this.findById(siteId, areaId, deviceIds);
 
     // Validate building exists if updating buildingId
     if (data.buildingId) {
@@ -86,7 +87,6 @@ export class AreaService {
     }
 
     // Validate scope constraints if both scope and buildingId are being updated
-    const currentArea = await this.findById(siteId, areaId);
     const finalScope = data.scope ?? currentArea.scope;
     const finalBuildingId = data.buildingId !== undefined ? data.buildingId : currentArea.buildingId;
 
@@ -101,7 +101,7 @@ export class AreaService {
     if (result.count === 0) {
       throw new NotFoundError(`Area with id ${areaId} not found`, 'AREA_NOT_FOUND');
     }
-    return this.findById(siteId, areaId);
+    return this.findById(siteId, areaId, deviceIds);
   }
 
   async delete(siteId: number, areaId: number) {

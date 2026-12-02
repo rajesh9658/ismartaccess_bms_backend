@@ -1,7 +1,6 @@
 import { TelemetryRepository } from './telemetry.repository';
 import { DeviceService } from '../device/device.service';
 import { SiteService } from '../site/site.service';
-import { AreaService } from '../area/area.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
 import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../scheduler/telemetryRollup';
@@ -15,7 +14,6 @@ const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 const deviceService = new DeviceService();
 const siteService = new SiteService();
-const areaService = new AreaService();
 
 /**
  * Telemetry service - business logic layer
@@ -213,11 +211,8 @@ export class TelemetryService {
     };
   }
 
-  async getAreaSummary(siteId: number, areaId: number) {
-    // Verify area exists and belongs to site
-    await areaService.findById(siteId, areaId);
-    
-    const area = await this.repository.getAreaSummary(areaId);
+  async getAreaSummary(siteId: number, areaId: number, deviceIds: number[] | null = null) {
+    const area = await this.repository.getAreaSummary(siteId, areaId, deviceIds);
     if (!area) {
       throw new NotFoundError(`Area ${areaId} not found`, 'AREA_NOT_FOUND');
     }
@@ -428,13 +423,6 @@ export class TelemetryService {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
       daysDiff: Math.round(daysDiff * 10) / 10,
-    });
-
-    // Clean up any premature/future snapshots where windowEnd is beyond now
-    await prisma.telemetrySnapshot.deleteMany({
-      where: {
-        windowEnd: { gt: now },
-      },
     });
 
     // Pre-fetch device-field pairs once

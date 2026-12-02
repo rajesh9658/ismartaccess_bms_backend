@@ -1,4 +1,6 @@
 import { requireSiteAccess } from '../common/middleware/requireScopeAccess';
+import { accessScopeResolver, AccessScope } from '../modules/rbac/access-scope-resolver';
+import { userLocationMappingRepository } from '../modules/location/user-location-mapping.repository';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -90,6 +92,69 @@ async function runRequireSiteAccessTests() {
   };
   await middleware(negativeSiteReq, {} as any, (err?: any) => { err5 = err; });
   assert(err5 && err5.statusCode === 400 && err5.code === 'INVALID_SITE_ID', 'Negative siteId rejected with INVALID_SITE_ID');
+
+  const originalResolve = accessScopeResolver.resolve;
+  const originalGetActiveSite = userLocationMappingRepository.getActiveSite;
+  const ownedSite = { id: 10, tenantId: 'tenant-a' };
+  const foreignSite = { id: 20, tenantId: 'tenant-b' };
+  let scope: AccessScope = {
+    all: false,
+    operationalSiteIds: null,
+    navSiteIds: [ownedSite.id],
+    deviceIds: null,
+    assetIds: null,
+  };
+
+  accessScopeResolver.resolve = async () => scope;
+  userLocationMappingRepository.getActiveSite = async (id, tenantId, companyId) => {
+    const site = [ownedSite, foreignSite].find((candidate) => candidate.id === id);
+    if (!site) return null;
+    const ownerCompanyId = site.tenantId === 'tenant-a' ? 'company-a' : 'company-b';
+    if (tenantId && tenantId !== site.tenantId) return null;
+    if (companyId && companyId !== ownerCompanyId) return null;
+    return site;
+  };
+
+  const runGuard = async (
+    siteId: number,
+    organization: { tenantId?: string; companyId?: string },
+    guard = middleware,
+  ) => {
+    const req = {
+      user: { id: 'usr_regular', roles: ['VIEWER'], ...organization },
+      params: { siteId: String(siteId) },
+      siteId: undefined,
+    };
+    let error: { code?: string } | undefined;
+    await guard(req as any, {} as any, (err?: any) => { error = err; });
+    return { error, siteId: req.siteId };
+  };
+
+  try {
+    const tenant = { tenantId: 'tenant-a' };
+    const company = { companyId: 'company-a' };
+    const navGuard = requireSiteAccess({ allowNavSite: true });
+
+    assert((await runGuard(10, tenant)).siteId === 10, 'Tenant-wide user can access an active site in their tenant');
+    assert((await runGuard(20, tenant)).error?.code === 'FORBIDDEN_SITE_ACCESS', 'Tenant-wide user is denied a foreign site');
+    assert((await runGuard(10, company)).siteId === 10, 'Company-wide user can access an active site in their company');
+    assert((await runGuard(20, company)).error?.code === 'FORBIDDEN_SITE_ACCESS', 'Company-wide user is denied a foreign site');
+    assert((await runGuard(10, {})).error?.code === 'FORBIDDEN_SITE_ACCESS', 'User without an organization is denied');
+    assert((await runGuard(30, tenant)).error?.code === 'FORBIDDEN_SITE_ACCESS', 'Missing or inactive site is denied');
+    assert((await runGuard(10.5, tenant)).error?.code === 'INVALID_SITE_ID', 'Fractional site ID is denied');
+
+    scope = { ...scope, operationalSiteIds: [10, 20] };
+    assert((await runGuard(10, tenant)).siteId === 10, 'Site-level grant allows an owned site');
+    assert((await runGuard(20, tenant)).error?.code === 'FORBIDDEN_SITE_ACCESS', 'Stale operational grant does not allow a foreign site');
+
+    scope = { ...scope, operationalSiteIds: [], navSiteIds: [10, 20], deviceIds: [1] };
+    assert((await runGuard(10, tenant)).error?.code === 'FORBIDDEN_SITE_ACCESS', 'Navigation grant does not authorize an operational route');
+    assert((await runGuard(10, tenant, navGuard)).siteId === 10, 'Navigation opt-in allows an owned site');
+    assert((await runGuard(20, tenant, navGuard)).error?.code === 'FORBIDDEN_SITE_ACCESS', 'Stale navigation grant does not allow a foreign site');
+  } finally {
+    accessScopeResolver.resolve = originalResolve;
+    userLocationMappingRepository.getActiveSite = originalGetActiveSite;
+  }
 
   console.log('\n🎉 All requireSiteAccess self-checks passed successfully!');
   process.exit(0);

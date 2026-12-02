@@ -8,6 +8,7 @@
  *   - :reportId -> guarded by requireReportAccess()
  *   - :widgetId -> guarded by requireWidgetAccess()
  *   - :alarmId  -> guarded by requireAlarmAccess()
+ *   - :areaId   -> guarded by requirePhysicalAreaAccess() under a site, otherwise requireTenantAreaAccess()
  *   - :siteId   -> guarded by requireSiteAccess() or child resource guard
  *
  * Fails with non-zero exit code if any route parameter is missing its guard.
@@ -29,6 +30,18 @@ export function checkRouteGuards(routes: ExtractedRoute[]): RouteGuardViolation[
 
   for (const r of routes) {
     const guards = r.guardMiddlewares.map((g) => (g as any).scopeGuard || g.name || '');
+
+    if (r.path.includes(':areaId')) {
+      const physical = r.path.includes(':siteId');
+      if (!guards.includes(physical ? 'physicalArea' : 'tenantArea')) {
+        violations.push({
+          method: r.method,
+          path: r.path,
+          parameter: ':areaId',
+          requiredGuard: physical ? 'requirePhysicalAreaAccess' : 'requireTenantAreaAccess',
+        });
+      }
+    }
 
     if (r.path.includes(':deviceId')) {
       if (!guards.includes('device')) {
@@ -93,16 +106,7 @@ export function checkRouteGuards(routes: ExtractedRoute[]): RouteGuardViolation[
           requiredGuard: 'requireZoneAccess',
         });
       }
-    } else if (r.path.includes(':areaId')) {
-      if (!guards.includes('area')) {
-        violations.push({
-          method: r.method,
-          path: r.path,
-          parameter: ':areaId',
-          requiredGuard: 'requireAreaAccess',
-        });
-      }
-    } else if (r.path.includes(':siteId')) {
+    } else if (r.path.includes(':siteId') && !r.path.includes(':areaId')) {
       const hasAnyScopeGuard =
         guards.includes('site') ||
         guards.includes('device') ||
@@ -112,7 +116,7 @@ export function checkRouteGuards(routes: ExtractedRoute[]): RouteGuardViolation[
         guards.includes('widget') ||
         guards.includes('alarm') ||
         guards.includes('zone') ||
-        guards.includes('area');
+        guards.includes('physicalArea');
 
       if (!hasAnyScopeGuard) {
         violations.push({
@@ -160,15 +164,23 @@ export function runSelfTest(): boolean {
 
   const dummyGuard = () => {};
   (dummyGuard as any).scopeGuard = 'device';
+  const zoneGuard = Object.assign(() => {}, { scopeGuard: 'zone' });
+  const physicalAreaGuard = Object.assign(() => {}, { scopeGuard: 'physicalArea' });
+  const tenantAreaGuard = Object.assign(() => {}, { scopeGuard: 'tenantArea' });
 
   const mockRoutes: ExtractedRoute[] = [
     { method: 'GET', path: '/api/v1/sites/:siteId/devices/:deviceId', guardMiddlewares: [dummyGuard] },
     { method: 'POST', path: '/api/v1/sites/:siteId/devices/:deviceId/restart', guardMiddlewares: [] },
+    { method: 'GET', path: '/api/v1/sites/:siteId/areas/:areaId', guardMiddlewares: [tenantAreaGuard] },
+    { method: 'GET', path: '/api/v1/tenants/:tenantId/zones/:zoneId/areas/:areaId', guardMiddlewares: [zoneGuard, physicalAreaGuard] },
+    { method: 'GET', path: '/api/v1/sites/:siteId/telemetry/area/:areaId/summary', guardMiddlewares: [physicalAreaGuard] },
+    { method: 'GET', path: '/api/v1/areas/:areaId/sites', guardMiddlewares: [tenantAreaGuard] },
   ];
 
   const results = checkRouteGuards(mockRoutes);
-  if (results.length !== 1 || results[0].path !== '/api/v1/sites/:siteId/devices/:deviceId/restart') {
-    console.error('❌ Self-test failed: expected 1 violation on unprotected route, got:', results);
+  const expected = ['requireDeviceAccess', 'requirePhysicalAreaAccess', 'requireTenantAreaAccess'];
+  if (results.map(result => result.requiredGuard).join(',') !== expected.join(',')) {
+    console.error('❌ Self-test failed: missing or mismatched guard results:', results);
     return false;
   }
 

@@ -4,6 +4,8 @@ import { snapshotQuerySchema, energySummaryQuerySchema, resyncTelemetrySchema } 
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
+import { accessScopeResolver } from '../rbac/access-scope-resolver';
+import { isSuperAdminUser } from '../../common/utils/api-client';
 
 const telemetryService = new TelemetryService();
 
@@ -36,12 +38,13 @@ export class TelemetryController {
 
   /**
    * GET /api/v1/sites/:siteId/telemetry/area/:areaId/summary
-   * Get live values for all devices in area
+   * Get live values for authorized devices in the area
    */
-  static getAreaSummary = catchAsync(async (req: Request, res: Response) => {
+  static getAreaSummary = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const areaId = Number(req.params.areaId);
-    const summary = await telemetryService.getAreaSummary(siteId, areaId);
+    const deviceIds = isSuperAdminUser(req.user) ? null : (await accessScopeResolver.resolve(req.user.id)).deviceIds;
+    const summary = await telemetryService.getAreaSummary(siteId, areaId, deviceIds);
     sendSuccess(res, summary);
   });
 

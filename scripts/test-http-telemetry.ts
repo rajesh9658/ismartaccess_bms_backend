@@ -1,14 +1,8 @@
-import { JwtService } from '../src/modules/identity/application/jwt.service';
-
 async function run() {
-  const jwt = new JwtService();
-  const token = jwt.generateAccessToken({
-    sub: 'cmtjnz8q10000jsian26bpv1y',
-    email: 'sa@ismartaccess.com',
-    roles: ['SUPER_ADMIN'],
-    permissions: ['*'],
-    scopeType: 'GLOBAL'
-  });
+  const token = process.env.BMS_TEST_ACCESS_TOKEN;
+  if (!token?.trim()) {
+    throw new Error('Set BMS_TEST_ACCESS_TOKEN to an access token from the local test backend');
+  }
 
   console.log('Testing live HTTP GET device-wide snapshots on running backend:');
   const res = await fetch('http://localhost:3001/api/v1/sites/1/devices/3/telemetry/snapshots?interval=MIN_15&from=2026-08-01T00:00:00.000Z&to=2026-08-10T00:00:00.000Z', {

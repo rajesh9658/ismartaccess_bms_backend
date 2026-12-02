@@ -1,7 +1,9 @@
-import { JwtService } from '../modules/identity/application/jwt.service';
+import { accessTokenRevocationKey, JwtService } from '../modules/identity/application/jwt.service';
 import { PasswordService } from '../modules/identity/application/password.service';
 import { hasPermission, isSuperAdminUser, BMSUser } from '../common/utils/api-client';
 import jwt from 'jsonwebtoken';
+import { redis, redisKey } from '../config/redis';
+import { redactLogValue, requestPathForLog } from '../common/utils/log-redaction';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -136,6 +138,40 @@ async function runAuthSecurityTests() {
   const attemptedRolesToAssign = ['SUPER_ADMIN'];
   const canAssignSuperAdmin = isSuperAdminUser(tenant1Admin) && attemptedRolesToAssign.includes('SUPER_ADMIN');
   assert(canAssignSuperAdmin === false, 'Tenant Admin blocked from escalating privileges to SUPER_ADMIN');
+
+  console.log('\n--- Section 5: Credential logging and token revocation ---');
+  const marker = 'synthetic-value-that-must-not-appear';
+  const invitePath = requestPathForLog(`/api/v1/%69nvitations/${marker}/accept?token=${marker}`);
+  assert(invitePath === '/api/v1/%69nvitations/[redacted]', 'Invitation tokens and query strings are excluded from request paths');
+  assert(requestPathForLog('/health?key=fixture') === '/health', 'Safe paths preserve ordinary endpoints');
+  const event = {
+    token: marker,
+    nested: { apiKey: marker },
+    response: { unstructured: marker },
+    error: new Error(`Bearer ${marker} at postgres://fixture:${marker}@127.0.0.1/db`),
+    text: `{"password": "${marker}"}`,
+  };
+  assert(!JSON.stringify(redactLogValue(event)).includes(marker), 'Nested credentials and error strings are redacted');
+
+  const tokenForTest = 'synthetic-access-token';
+  const legacyKey = redisKey('blacklist', tokenForTest);
+  const hashedKey = accessTokenRevocationKey(tokenForTest);
+  const keys = new Map<string, string>();
+  Object.assign(redis, {
+    set: async (key: string, value: string, expiry: string, ttl: number) => {
+      assert(key === hashedKey && !key.includes(tokenForTest), 'New revocations store a hashed key only');
+      assert(expiry === 'EX' && ttl === 120, 'Revocation expiration is preserved');
+      keys.set(key, value);
+      return 'OK';
+    },
+    mget: async (...requested: string[]) => requested.map(key => keys.get(key) ?? null),
+  });
+  assert(!await jwtService.isTokenRevoked(tokenForTest), 'An absent revocation is treated as active');
+  keys.set(legacyKey, '1');
+  assert(await jwtService.isTokenRevoked(tokenForTest), 'Legacy revocations remain effective');
+  keys.delete(legacyKey);
+  await jwtService.revokeToken(tokenForTest, 120);
+  assert(await jwtService.isTokenRevoked(tokenForTest), 'Hashed revocations are checked');
 
   console.log('\n✨ All Authentication, RBAC, Multi-Tenant, and Security tests passed successfully!\n');
   process.exit(0);

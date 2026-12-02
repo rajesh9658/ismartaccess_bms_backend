@@ -1,7 +1,7 @@
 import { prisma } from '../../config/prisma';
 import { CreateSiteInput, UpdateSiteInput } from './site.dto';
 import { Prisma } from '../../generated/prisma/client';
-import type { Area, Building, Device } from '../../generated/prisma/client';
+import type { Area, Building, Device, Site } from '../../generated/prisma/client';
 
 type HierarchyDevice = Device;
 type HierarchyArea = Area & { devices: HierarchyDevice[] };
@@ -246,7 +246,11 @@ export class SiteRepository {
   /**
    * Update site by ID
    */
-  async update(id: number, data: UpdateSiteInput) {
+  async update(
+    id: number,
+    data: UpdateSiteInput,
+    source: Pick<Site, 'tenantId' | 'zoneId' | 'areaId' | 'sochiotLocationId'>,
+  ) {
     const updateData: Prisma.SiteUncheckedUpdateInput = {
       sochiotLocationId: data.sochiotLocationId as any,
       name: data.name,
@@ -284,7 +288,13 @@ export class SiteRepository {
     }
 
     return prisma.site.update({
-      where: { id },
+      where: {
+        id,
+        tenantId: source.tenantId,
+        zoneId: source.zoneId,
+        areaId: source.areaId,
+        AND: [{ sochiotLocationId: source.sochiotLocationId }],
+      },
       data: updateData,
       include: {
         tenant: true,

@@ -68,10 +68,9 @@ export async function startConsumer(): Promise<void> {
 
         try {
           const content = JSON.parse(msg.content.toString());
-          processDeviceEvent(content);
-          console.log('📩 MSG:', JSON.stringify(content, null, 2));
+          void processDeviceEvent(content);
         } catch {
-          console.log('📩 RAW:', msg.content.toString().substring(0, 500));
+          logger.warn('Discarded malformed RabbitMQ event');
         }
 
         safeAck(channel, msg);

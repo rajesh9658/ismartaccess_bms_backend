@@ -1,18 +1,18 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
-import fs from 'fs';
 import path from 'path';
 
-// Load base .env first
-dotenv.config();
-
-// Automatically load dedicated test environment overrides when running tests
 const isTestEnv =
   process.env.NODE_ENV === 'test' ||
-  process.argv.some((arg) => arg.includes('test') || arg.includes('__tests__'));
+  process.env.npm_lifecycle_event === 'test' ||
+  process.argv.includes('--test') ||
+  process.argv.slice(1).some(arg => /(?:^|[/\\])(?:__tests__[/\\]|test-[^/\\]+\.[cm]?[jt]s$)/.test(arg));
 
-if (isTestEnv && fs.existsSync(path.resolve(process.cwd(), '.env.test'))) {
-  dotenv.config({ path: path.resolve(process.cwd(), '.env.test'), override: true });
+if (isTestEnv) {
+  dotenv.config({ path: path.resolve(process.cwd(), '.env.test') });
+  process.env.NODE_ENV = 'test';
+} else {
+  dotenv.config();
 }
 
 /**
@@ -41,6 +41,10 @@ const envSchema = z.object({
   REDIS_HOST: z.string().default('localhost'),
   REDIS_PORT: z.string().default('6379').transform(Number),
   REDIS_DB: z.string().optional().default('0').transform(Number),
+  REDIS_USERNAME: z.string().optional(),
+  REDIS_PASSWORD: z.string().optional(),
+  REDIS_TLS: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  REDIS_TLS_SERVER_NAME: z.string().optional(),
 
   // RabbitMQ
   RABBITMQ_URL: z.string().min(1, 'RABBITMQ_URL is required'),

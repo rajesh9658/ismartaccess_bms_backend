@@ -1,11 +1,12 @@
 import assert from 'assert';
 import http from 'http';
 import { io as Client, Socket as ClientSocket } from 'socket.io-client';
-import jwt from 'jsonwebtoken';
 import { SocketGateway } from '../gateway/socket.gateway';
 import { prisma } from '../config/prisma';
+import { redis } from '../config/redis';
 import { env } from '../config/env';
 import { UserRole } from '../generated/prisma/client';
+import { accessTokenRevocationKey, JwtService } from '../modules/identity/application/jwt.service';
 
 async function runSocketScopeTests() {
   console.log('🧪 Starting Socket Scope & Tenant Isolation Tests...');
@@ -24,7 +25,7 @@ async function runSocketScopeTests() {
     data: { name: `Sock Site 1 ${ts}`, tenantId: tenant1.id, isActive: true },
   });
   const site2 = await prisma.site.create({
-    data: { name: `Sock Site 2 (Foreign) ${ts}`, tenantId: tenant2.id, isActive: true },
+    data: { name: site1.name, tenantId: tenant2.id, isActive: true },
   });
 
   const dev1 = await prisma.device.create({
@@ -63,26 +64,19 @@ async function runSocketScopeTests() {
     data: { userId: userMaintainer.id, deviceId: dev1.id },
   });
 
-  // Generate tokens
-  const adminToken = jwt.sign(
-    { sub: userAdmin.id, username: userAdmin.email, roles: ['ROLE_ADMIN'] },
-    env.JWT_SECRET,
-    { expiresIn: '1h' }
-  );
-
-  const maintainerToken = jwt.sign(
-    { sub: userMaintainer.id, username: userMaintainer.email, roles: ['ROLE_OPERATOR'] },
-    env.JWT_SECRET,
-    { expiresIn: '1h' }
-  );
+  const jwtService = new JwtService();
+  const adminTokens = jwtService.generateTokenPair(userAdmin.id, userAdmin.email, ['ADMIN'], []);
+  const maintainerToken = jwtService.generateTokenPair(
+    userMaintainer.id, userMaintainer.email, ['OPERATOR'], [],
+  ).accessToken;
 
   // 3. Instantiate SocketGateway on actual listening server
   const server = http.createServer();
-  new SocketGateway(server);
+  const gateway = new SocketGateway(server, 100);
 
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as any).port;
-  const serverUrl = `http://localhost:${port}`;
+  const serverUrl = `http://127.0.0.1:${port}`;
 
   function connectClient(token: string): Promise<ClientSocket> {
     return new Promise((resolve, reject) => {
@@ -90,9 +84,14 @@ async function runSocketScopeTests() {
         auth: { token },
         transports: ['websocket', 'polling'],
         forceNew: true,
+        reconnection: false,
+        timeout: 3000,
       });
       client.on('connect', () => resolve(client));
-      client.on('connect_error', (err) => reject(err));
+      client.on('connect_error', (err) => {
+        client.disconnect();
+        reject(err);
+      });
     });
   }
 
@@ -123,12 +122,27 @@ async function runSocketScopeTests() {
     });
   }
 
+  function waitForEvent(client: ClientSocket, event: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const onEvent = (data: unknown) => {
+        clearTimeout(timeout);
+        resolve(data);
+      };
+      const timeout = setTimeout(() => {
+        client.off(event, onEvent);
+        reject(new Error(`Timed out waiting for ${event}`));
+      }, 5000);
+      client.once(event, onEvent);
+    });
+  }
+
   let clientMaintainer: ClientSocket | null = null;
   let clientAdmin: ClientSocket | null = null;
 
   try {
     clientMaintainer = await connectClient(maintainerToken);
-    clientAdmin = await connectClient(adminToken);
+    clientAdmin = await connectClient(adminTokens.accessToken);
+    await assert.rejects(connectClient(adminTokens.refreshToken), /UNAUTHORIZED/);
 
     console.log('--- Test 1: Real Client: Site room rejects device-restricted user ---');
     const resMaintainerSite = await subscribeRoom(clientMaintainer, `site:${site1.id}`);
@@ -152,11 +166,52 @@ async function runSocketScopeTests() {
     assert.match(resAdminForeignSite.error?.message || '', /Access denied/i);
     console.log('✅ Cross-tenant room rejected:', resAdminForeignSite.error?.message);
 
+    const ownRoom = `site:${site1.id}`;
+    const legacyRoom = `site:${site1.name}`;
+    const snapshot = waitForEvent(clientAdmin, 'snapshot');
+    assert((await subscribeRoom(clientAdmin, legacyRoom)).success);
+    assert.strictEqual((await snapshot).data.siteId, site1.id);
+    assert.strictEqual(await gateway.getRoomClients(ownRoom), 1);
+    assert.strictEqual(await gateway.getRoomClients(`site:${site2.id}`), 0);
+
+    const event = waitForEvent(clientAdmin, 'device:event');
+    gateway.emitToRoom(ownRoom, 'device:event', { siteId: site1.id });
+    assert.deepStrictEqual(await event, { siteId: site1.id });
+    const unsubscribed = waitForEvent(clientAdmin, 'unsubscribed');
+    clientAdmin.emit('unsubscribe', legacyRoom);
+    await unsubscribed;
+    assert.strictEqual(await gateway.getRoomClients(ownRoom), 0);
+    assert((await subscribeRoom(clientAdmin, ownRoom)).success);
+
+    const adminDisconnected = waitForEvent(clientAdmin, 'disconnect');
+    await jwtService.revokeToken(adminTokens.accessToken);
+    await adminDisconnected;
+    await assert.rejects(connectClient(adminTokens.accessToken), /UNAUTHORIZED/);
+    assert.strictEqual(await gateway.getRoomClients(ownRoom), 0);
+
+    const maintainerDisconnected = waitForEvent(clientMaintainer, 'disconnect');
+    await prisma.user.update({ where: { id: userMaintainer.id }, data: { status: 'INACTIVE' } });
+    await maintainerDisconnected;
+    assert.strictEqual(await gateway.getRoomClients(`device:${dev1.id}`), 0);
+
+    const originalExpiry = env.JWT_ACCESS_EXPIRY;
+    env.JWT_ACCESS_EXPIRY = '3';
+    const shortLivedTokens = new JwtService().generateTokenPair(userAdmin.id, userAdmin.email, ['ADMIN'], []);
+    env.JWT_ACCESS_EXPIRY = originalExpiry;
+    const expiringClient = await connectClient(shortLivedTokens.accessToken);
+    try {
+      await waitForEvent(expiringClient, 'disconnect');
+      await assert.rejects(connectClient(shortLivedTokens.accessToken), /UNAUTHORIZED/);
+    } finally {
+      expiringClient.disconnect();
+    }
+
     console.log('✅ All Real Socket.IO Client Tests PASSED!');
   } finally {
     if (clientMaintainer) clientMaintainer.disconnect();
     if (clientAdmin) clientAdmin.disconnect();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await redis.del(accessTokenRevocationKey(adminTokens.accessToken));
 
     // Cleanup fixtures
     await prisma.userLocationMapping.deleteMany({
