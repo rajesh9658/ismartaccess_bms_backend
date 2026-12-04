@@ -1,6 +1,6 @@
 import { SnapshotInterval, DeviceCategory } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
-import { redis, redisKey } from '../config/redis';
+import { redisKey, safeRedisGet, safeRedisSet } from '../config/redis';
 import { ReportCalculatorFactory } from '../factories/report-calculator.factory';
 import { NotFoundError } from '../common/errors/HttpErrors';
 import logger from '../common/utils/logger';
@@ -24,15 +24,10 @@ export class ReportService {
     // Version the cache when report calculation semantics change.
     const cacheKey = redisKey('report', 'v4', type, String(deviceId), startStr, endStr, interval);
 
-    try {
-      // 1. Try to read from cache
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        logger.debug(`Cache hit for key: ${cacheKey}`);
-        return JSON.parse(cached);
-      }
-    } catch (err) {
-      logger.error('Failed to read from Redis cache:', err);
+    const cached = await safeRedisGet(cacheKey);
+    if (cached) {
+      logger.debug(`Cache hit for key: ${cacheKey}`);
+      return JSON.parse(cached);
     }
 
     // 2. Cache miss, fetch device and run calculator strategy
@@ -49,13 +44,7 @@ export class ReportService {
     const calculatedReport = await calculator.generate(deviceId, startDate, endDate, interval);
     const reportData = this.convertReportDatesToIST(calculatedReport);
 
-    try {
-      // 3. Save to cache with 15 minutes TTL
-      await redis.set(cacheKey, JSON.stringify(reportData), 'EX', 15 * 60);
-      logger.debug(`Cached report for key: ${cacheKey}`);
-    } catch (err) {
-      logger.error('Failed to write to Redis cache:', err);
-    }
+    await safeRedisSet(cacheKey, JSON.stringify(reportData), 15 * 60);
 
     return reportData;
   }

@@ -18,7 +18,7 @@ import { EnergyGroupService } from '../energy-group/energy-group.service';
 import { ActionSource } from '../../generated/prisma/client';
 import logger from '../../common/utils/logger';
 import { resolveThreshold } from '../../common/utils/thresholdResolver';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { getDeviceById, getDeviceDetails, BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
@@ -648,9 +648,7 @@ export class DeviceService {
 
         // Invalidate cache
         const ids = (device.sochiotDeviceIds as number[]) || [];
-        for (const id of ids) {
-            await redis.del(redisKey('dev', String(id)));
-        }
+        await safeRedisDel(...ids.map((id) => redisKey('dev', String(id))));
 
         logger.info(`Device settings updated`, { deviceId, settingsCount: data.settings.length });
 
@@ -816,7 +814,7 @@ export class DeviceService {
             ...((data.sochiotDeviceIds as number[]) || []),
         ]);
         for (const id of allIds) {
-            await redis.del(redisKey('dev', String(id)));
+            await safeRedisDel(redisKey('dev', String(id)));
         }
 
         logger.info(`Device updated`, { deviceId, changes: changes.join(', '), userId, siteId: resolvedSiteId });
@@ -846,9 +844,7 @@ export class DeviceService {
 
         // Invalidate cache
         const deleteIds = (device.sochiotDeviceIds as number[]) || [];
-        for (const id of deleteIds) {
-            await redis.del(redisKey('dev', String(id)));
-        }
+        await safeRedisDel(...deleteIds.map((id) => redisKey('dev', String(id))));
         await accessScopeResolver.evictAffectedUsers('device', deviceId);
 
         logger.info(`Device soft deleted`, { deviceId, deviceName: device.name, userId });
@@ -1017,9 +1013,7 @@ export class DeviceService {
 
             // Invalidate cache
             const syncIds = (device.sochiotDeviceIds as number[]) || [];
-            for (const id of syncIds) {
-                await redis.del(redisKey('dev', String(id)));
-            }
+            await safeRedisDel(...syncIds.map((id) => redisKey('dev', String(id))));
 
             logger.info(`Device ${deviceId} synced with config engine`, {
                 modulesCount: modulesData.length,
@@ -1225,9 +1219,7 @@ export class DeviceService {
 
         // Invalidate cache
         const thresholdIds = (device.sochiotDeviceIds as number[]) || [];
-        for (const id of thresholdIds) {
-            await redis.del(redisKey('dev', String(id)));
-        }
+        await safeRedisDel(...thresholdIds.map((id) => redisKey('dev', String(id))));
 
         logger.info(`Device thresholds updated`, { deviceId, changes: changes.length });
 
@@ -1250,7 +1242,7 @@ export class DeviceService {
 
     async getCachedDevice(sochiotDeviceId: number) {
         const cacheKey = redisKey('dev', String(sochiotDeviceId));
-        const cached = await redis.get(cacheKey);
+        const cached = await safeRedisGet(cacheKey);
 
         if (cached) {
             return JSON.parse(cached);
@@ -1258,7 +1250,7 @@ export class DeviceService {
 
         const device = await this.repository.findBySochiotDeviceId(sochiotDeviceId);
         if (device) {
-            await redis.set(cacheKey, JSON.stringify(device), 'EX', 60);
+            await safeRedisSet(cacheKey, JSON.stringify(device), 60);
         }
         return device;
     }
@@ -1362,13 +1354,9 @@ export class DeviceService {
         const filter = { module_id: { $in: allModuleIds } };
         const countCacheKey = redisKey('site_events_count', 'v3', String(siteId));
         let cachedTotal: number | null = null;
-        try {
-            const countStr = await redis.get(countCacheKey);
-            if (countStr !== null) {
-                cachedTotal = parseInt(countStr, 10);
-            }
-        } catch {
-            // Ignore Redis cache read error
+        const countStr = await safeRedisGet(countCacheKey);
+        if (countStr !== null) {
+            cachedTotal = parseInt(countStr, 10);
         }
 
         const dataPromise = DeviceEventModel.find(filter)
@@ -1381,9 +1369,7 @@ export class DeviceService {
             ? Promise.resolve(cachedTotal)
             : DeviceEventModel.countDocuments(filter)
                 .then(async (cnt) => {
-                    try {
-                        await redis.set(countCacheKey, String(cnt), 'EX', 60);
-                    } catch {}
+                    await safeRedisSet(countCacheKey, String(cnt), 60);
                     return cnt;
                 });
 
@@ -1413,13 +1399,9 @@ export class DeviceService {
 
         // Redis cache check after access authorization
         const cacheKey = redisKey('dev_latest_events', 'v4', String(device.siteId), String(device.id));
-        try {
-            const cached = await redis.get(cacheKey);
-            if (cached) {
-                return JSON.parse(cached);
-            }
-        } catch (cacheErr) {
-            logger.warn('Redis cache get error in getLatestDeviceEvents', { error: cacheErr });
+        const cached = await safeRedisGet(cacheKey);
+        if (cached) {
+            return JSON.parse(cached);
         }
 
         // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)
@@ -1576,11 +1558,7 @@ export class DeviceService {
 
         // Cache result in Redis for 30 seconds
         const CACHE_TTL = 30;
-        try {
-            await redis.set(cacheKey, JSON.stringify(resultData), 'EX', CACHE_TTL);
-        } catch (cacheErr) {
-            logger.warn('Redis cache set error in getLatestDeviceEvents', { error: cacheErr });
-        }
+        await safeRedisSet(cacheKey, JSON.stringify(resultData), CACHE_TTL);
 
         return resultData;
     }

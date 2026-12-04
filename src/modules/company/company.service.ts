@@ -2,7 +2,7 @@ import { CompanyRepository } from './company.repository';
 import { CreateCompanyInput, UpdateCompanyInput, createCompanySchema, updateCompanySchema } from './company.dto';
 import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import logger from '../../common/utils/logger';
 
 export class CompanyService {
@@ -63,7 +63,7 @@ export class CompanyService {
    */
   async findById(id: string) {
     const cacheKey = redisKey('company', id);
-    const cached = await redis.get(cacheKey);
+    const cached = await safeRedisGet(cacheKey);
 
     if (cached) {
       return JSON.parse(cached);
@@ -74,7 +74,7 @@ export class CompanyService {
       throw new NotFoundError(`Company with id ${id} not found`, 'COMPANY_NOT_FOUND');
     }
 
-    await redis.set(cacheKey, JSON.stringify(company), 'EX', 300);
+    await safeRedisSet(cacheKey, JSON.stringify(company), 300);
     return company;
   }
 
@@ -156,6 +156,6 @@ export class CompanyService {
   }
 
   private async invalidateCache(id: string) {
-    await redis.del(redisKey('company', id));
+    await safeRedisDel(redisKey('company', id));
   }
 }

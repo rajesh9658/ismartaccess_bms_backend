@@ -17,14 +17,27 @@ model Report {
   requestedByUserId String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
+  jobToken          String?
+  jobLeaseUntil     DateTime?
+  jobAttempts       Int               @default(0)
 
   devices ReportDevice[]
+  artifact ReportArtifact?
 
   @@index([siteId, reportType])
   @@index([siteId, scope])
   @@index([status])
+  @@index([status, jobLeaseUntil])
   @@index([periodStart, periodEnd])
   @@map("reports")
+}
+
+model ReportArtifact {
+  reportId Int    @id
+  report   Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  pdf      Bytes
+
+  @@map("report_artifacts")
 }
 
 model ReportDevice {

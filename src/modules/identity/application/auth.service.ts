@@ -2,6 +2,7 @@ import { UserRepository } from '../../user/user.repository';
 import { PasswordService } from './password.service';
 import { JwtService } from './jwt.service';
 import { RefreshTokenService } from './refresh-token.service';
+import { PasswordResetRepository } from '../infrastructure/repositories/credential.repository';
 import { rateLimiter } from '../infrastructure/rate-limiter.service';
 import { accountLockout } from '../infrastructure/account-lockout.service';
 import { cookieService } from '../infrastructure/cookie.service';
@@ -30,6 +31,7 @@ const userRepository = new UserRepository();
 const passwordService = new PasswordService();
 const jwtService = new JwtService();
 const refreshTokenService = new RefreshTokenService();
+const passwordResetRepository = new PasswordResetRepository();
 
 const DUMMY_HASH = '00000000000000000000000000000000:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000';
 
@@ -397,21 +399,7 @@ export class AuthService {
     const resetCode = passwordService.generateToken(6).toUpperCase();
     const expiresAt = new Date(Date.now() + 3600 * 1000); // 1 hour
 
-    // Invalidate any existing unused reset tokens for this user
-    await prisma.passwordReset.updateMany({
-      where: { userId: user.id, used: false },
-      data: { used: true, usedAt: new Date() },
-    });
-
-    // Save reset token (stored as hash for at-rest security)
-    await prisma.passwordReset.create({
-      data: {
-        userId: user.id,
-        token: tokenHash,
-        resetCode,
-        expiresAt,
-      },
-    });
+    if (!await passwordResetRepository.issue(user.id, tokenHash, resetCode, expiresAt)) return;
 
     // Build reset URL with unhashed token
     const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${token}`;
@@ -432,21 +420,13 @@ export class AuthService {
    */
   async resetPassword(input: ResetPasswordInput): Promise<void> {
     const tokenHash = passwordService.hashToken(input.token);
-    const reset = await prisma.passwordReset.findFirst({
-      where: {
-        OR: [
-          { token: tokenHash },
-          { token: input.token }, // backward-compatibility fallback
-        ],
-      },
-      include: { user: true },
-    });
+    const reset = await passwordResetRepository.findByToken(tokenHash, input.token);
 
     if (!reset || reset.used) {
       throw new BadRequestError('Invalid or used reset token', 'INVALID_RESET_TOKEN');
     }
 
-    if (reset.expiresAt < new Date()) {
+    if (reset.expiresAt <= new Date()) {
       throw new BadRequestError('Reset token has expired', 'RESET_TOKEN_EXPIRED');
     }
 
@@ -460,14 +440,9 @@ export class AuthService {
 
     const newHash = await passwordService.hash(input.newPassword);
 
-    await userRepository.update(reset.userId, { passwordHash: newHash });
-
-    await prisma.passwordReset.updateMany({
-      where: { userId: reset.userId, used: false },
-      data: { used: true, usedAt: new Date() },
-    });
-
-    await refreshTokenService.revokeAllForUser(reset.userId);
+    const result = await passwordResetRepository.consume(reset.id, reset.userId, newHash);
+    if (result === 'expired') throw new BadRequestError('Reset token has expired', 'RESET_TOKEN_EXPIRED');
+    if (result === 'invalid') throw new BadRequestError('Invalid or used reset token', 'INVALID_RESET_TOKEN');
 
     logger.info(`Password reset completed for user: ${reset.user.email}`);
   }

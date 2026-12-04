@@ -59,9 +59,7 @@ export class RefreshTokenService {
     const hash = this.hashToken(rawToken);
     
     // Find token by hash
-    const token = await prisma.refreshToken.findUnique({
-      where: { token: hash },
-    });
+    const token = await this.repository.findByToken(hash);
 
     if (!token) {
       return { valid: false, error: 'TOKEN_NOT_FOUND' };
@@ -73,7 +71,7 @@ export class RefreshTokenService {
     }
 
     // Check if expired
-    if (token.expiresAt < new Date()) {
+    if (token.expiresAt <= new Date()) {
       return { valid: false, error: 'TOKEN_EXPIRED' };
     }
 
@@ -104,9 +102,7 @@ export class RefreshTokenService {
     if (!validation.valid) {
       // Detect token reuse attempt (if token exists but is revoked/expired)
       const hash = this.hashToken(rawToken);
-      const existing = await prisma.refreshToken.findUnique({
-        where: { token: hash },
-      });
+      const existing = validation.error === 'TOKEN_REVOKED' ? await this.repository.findByToken(hash) : null;
 
       if (existing && existing.revoked) {
         // Token reuse detected! Revoke ALL tokens for this user
@@ -129,24 +125,19 @@ export class RefreshTokenService {
     const userId = validation.userId!;
     const oldTokenId = validation.tokenId!;
 
-    // 2. Revoke old token
-    await this.repository.revoke(oldTokenId);
-
-    // 3. Generate new token
+    // Consume the old token and persist the replacement in one transaction.
     const { raw: newRawToken, hash: newHash } = this.generate();
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-    // 4. Store new token hash
-    await this.repository.create(
-      userId,
-      newHash,
-      expiresAt,
-      userAgent,
-      ipAddress
+    const replaced = await this.repository.replaceActive(
+      { id: oldTokenId, userId }, { token: newHash, expiresAt, userAgent, ipAddress }
     );
+    if (!replaced) return { success: false, error: 'TOKEN_REVOKED' };
 
     // 5. Clean up old tokens (keep last 10)
-    await this.repository.cleanupOldTokens(userId, 10);
+    await this.repository.cleanupOldTokens(userId, 10).catch(error => {
+      logger.warn('Failed to clean up old refresh tokens after rotation', { userId, error });
+    });
 
     logger.debug('Refresh token rotated', {
       userId,

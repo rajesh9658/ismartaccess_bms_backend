@@ -13,6 +13,7 @@ import { notFoundHandler } from './common/middleware/notFound';
 import cookieParser from 'cookie-parser';
 import { corsOptions } from './config/cors';
 import { httpCompression } from './common/middleware/compression';
+import { getLivenessPayload, getReadinessStatus } from './common/utils/health';
 
 // Import routes
 import siteRoutes from './modules/site/site.routes';
@@ -77,15 +78,23 @@ export function createApp() {
     // Cookie parsing
   app.use(cookieParser());
   
-  // Health check endpoint
+  // Health (liveness) and readiness endpoints
   app.get('/health', (_req, res) => {
-    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+    res.status(200).json(getLivenessPayload());
   });
-  
+  app.get('/ready', async (_req, res) => {
+    const readiness = await getReadinessStatus();
+    res.status(readiness.httpStatus).json(readiness.body);
+  });
+
   // API routes
   const apiRouter = express.Router();
   apiRouter.get('/health', (_req, res) => {
-    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+    res.status(200).json(getLivenessPayload());
+  });
+  apiRouter.get('/ready', async (_req, res) => {
+    const readiness = await getReadinessStatus();
+    res.status(readiness.httpStatus).json(readiness.body);
   });
   apiRouter.use('/auth', authRoutes);
   apiRouter.use('/roles', roleRoutes);

@@ -1,15 +1,11 @@
 import PDFDocument from 'pdfkit';
-import fs from 'fs';
-import path from 'path';
-import { env } from '../../config/env';
-import logger from '../../common/utils/logger';
 
 /**
  * PDF Generator for Reports
  * Uses PDFKit to generate professional PDF reports
  */
 
-interface ReportData {
+export interface ReportData {
   meta: {
     title: string;
     period: { from: string; to: string };
@@ -64,24 +60,17 @@ interface ReportData {
 
 /**
  * Generate PDF report from JSON data
- * @param reportId - Report ID for filename
  * @param reportData - JSON data to render
- * @returns PDF file path
+ * @returns The rendered PDF bytes
  */
-export async function generatePDF(reportId: string, reportData: ReportData): Promise<string> {
+export async function generatePDF(reportData: ReportData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     try {
-      // Ensure output directory exists
-      const outputDir = env.REPORT_OUTPUT_DIR;
-      if (!fs.existsSync(outputDir)) {
-        fs.mkdirSync(outputDir, { recursive: true });
-      }
-      
-      const filePath = path.join(outputDir, `${reportId}.pdf`);
       const doc = new PDFDocument({ margin: 50, size: 'A4' });
-      const writeStream = fs.createWriteStream(filePath);
-      
-      doc.pipe(writeStream);
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+      doc.once('end', () => resolve(Buffer.concat(chunks)));
+      doc.once('error', reject);
       
       // Helper functions
       const addHeader = () => {
@@ -255,18 +244,7 @@ export async function generatePDF(reportId: string, reportData: ReportData): Pro
       }
       
       doc.end();
-      
-      writeStream.on('finish', () => {
-        logger.info(`PDF generated: ${filePath}`);
-        resolve(filePath);
-      });
-      
-      writeStream.on('error', (error) => {
-        reject(error);
-      });
-      
     } catch (error) {
-      logger.error('PDF generation failed', { error });
       reject(error);
     }
   });

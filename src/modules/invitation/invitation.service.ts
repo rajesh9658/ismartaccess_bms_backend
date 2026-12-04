@@ -111,6 +111,7 @@ export class InvitationService {
         tokenHash,
         expiresAt
       );
+      if (!result) throw new BadRequestError('The user no longer has a pending invitation', 'USER_ALREADY_ACTIVE');
       user = result.user;
       reset = result.reset;
     }
@@ -231,7 +232,9 @@ export class InvitationService {
       throw new BadRequestError('Cannot revoke invitation for active user', 'USER_ALREADY_ACTIVE');
     }
 
-    await this.repository.revokeInvitationAtomic(user.id);
+    if (!await this.repository.revokeInvitationAtomic(user.id)) {
+      throw new BadRequestError('Cannot revoke invitation for active user', 'USER_ALREADY_ACTIVE');
+    }
   }
 
   /**
@@ -330,6 +333,8 @@ export class InvitationService {
       throw new BadRequestError('Invitation token is invalid or already used', 'TOKEN_INVALID');
     }
 
-    await this.repository.declineInvitationAtomic(reset.id, reset.userId);
+    if (!await this.repository.declineInvitationAtomic(reset.id, reset.userId)) {
+      throw new BadRequestError('Invitation token is invalid or already used', 'TOKEN_INVALID');
+    }
   }
 }

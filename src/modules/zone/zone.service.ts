@@ -2,7 +2,7 @@ import { ZoneRepository } from './zone.repository';
 import { createZoneSchema, UpdateZoneInput } from './zone.dto';
 import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
@@ -78,7 +78,7 @@ export class ZoneService {
   async findById(zoneId: string) {
     // Check cache
     const cacheKey = redisKey('zone', zoneId);
-    const cached = await redis.get(cacheKey);
+    const cached = await safeRedisGet(cacheKey);
     
     if (cached) {
       return JSON.parse(cached);
@@ -90,7 +90,7 @@ export class ZoneService {
     }
 
     // Cache for 5 minutes
-    await redis.set(cacheKey, JSON.stringify(zone), 'EX', 300);
+    await safeRedisSet(cacheKey, JSON.stringify(zone), 300);
 
     return zone;
   }
@@ -208,7 +208,7 @@ export class ZoneService {
    * Invalidate zone cache
    */
   private async invalidateCache(zoneId: string) {
-    await redis.del(redisKey('zone', zoneId));
+    await safeRedisDel(redisKey('zone', zoneId));
     await accessScopeResolver.evictAffectedUsers('zone', zoneId);
   }
 }

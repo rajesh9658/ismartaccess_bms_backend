@@ -139,7 +139,7 @@ paths:
     post:
       tags: [Auth]
       summary: Refresh Access Token
-      description: Rotates refresh token and issues a new access token.
+      description: Rotates a refresh token once and issues a new access token. A competing request cannot rotate the same token a second time.
       security: []
       requestBody:
         required: false
@@ -268,7 +268,7 @@ paths:
     post:
       tags: [Auth]
       summary: Reset Password With Token
-      description: Resets password using the received reset token or code.
+      description: Uses a single-use reset token to change the password and revoke existing refresh tokens in one operation.
       security: []
       requestBody:
         required: true
@@ -293,6 +293,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessMessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
 
   /auth/me:
     get:
@@ -1002,16 +1004,28 @@ paths:
   /health:
     get:
       tags: [Health]
-      summary: Server Health Check
-      description: Returns server operational status and current timestamp. Public endpoint without authentication.
+      summary: Server Liveness Check
+      description: Returns process liveness status and current timestamp. Remains 200 during dependency outages. Public endpoint without authentication.
       security: []
       responses:
         '200':
-          description: Server is operational and accepting traffic
+          description: Process is alive
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthCheckResponse'
+
+  /ready:
+    get:
+      tags: [Health]
+      summary: Server Readiness Check
+      description: Checks bounded PostgreSQL, Redis, and MongoDB readiness and exposes scheduler/consumer/report workload status. Returns 503 during shutdown or critical dependency outages.
+      security: []
+      responses:
+        '200':
+          description: Ready or degraded with non-critical workload/Mongo issues
+        '503':
+          description: Shutting down or critical dependency (PostgreSQL/Redis) unavailable
 
   # ============================================================
   # E. INVITATIONS SERVICE
@@ -4510,6 +4524,7 @@ paths:
     post:
       tags: [Commands]
       summary: Send Command To Hardware Device
+      description: Persists a command record, correlates the upstream gateway call, and supports idempotent retries via Idempotency-Key. Ambiguous gateway timeouts or restarts are recorded as UNKNOWN rather than FAILED.
       parameters:
         - name: siteId
           in: path
@@ -4521,6 +4536,12 @@ paths:
           required: true
           schema:
             type: integer
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 128
       requestBody:
         required: true
         content:
@@ -5889,7 +5910,7 @@ components:
 
     CommandStatus:
       type: string
-      enum: [SENT, ACKNOWLEDGED, FAILED, TIMED_OUT]
+      enum: [SENT, ACKNOWLEDGED, FAILED, UNKNOWN]
 
     # --- RESPONSES ---
 
@@ -7893,14 +7914,21 @@ components:
 
     SendCommandRequest:
       type: object
-      required: [commandKey, value]
+      required: [fieldKey, commandValue]
       properties:
-        commandKey:
+        fieldKey:
           type: string
           example: "SET_RELAY_STATE"
-        value:
+        commandValue:
           type: string
           example: "ON"
+        idempotencyKey:
+          type: string
+          maxLength: 128
+          example: "cmd-req-123"
+        metadata:
+          type: object
+          additionalProperties: true
 
     SendNotificationRequest:
       type: object

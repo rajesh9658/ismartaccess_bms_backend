@@ -1,7 +1,31 @@
 import { prisma } from '../../../../config/prisma';
-import { RefreshToken } from '../../../../generated/prisma/client';
+import type { Prisma, RefreshToken } from '../../../../generated/prisma/client';
+
+// Credential transitions take the user lock before touching token rows.
+export async function lockCredentialUser(tx: Prisma.TransactionClient, userId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE
+  `;
+  return rows.length !== 0;
+}
 
 export class RefreshTokenRepository {
+  async replaceActive(oldToken: Pick<RefreshToken, 'id' | 'userId'>, replacement: Pick<RefreshToken, 'token' | 'expiresAt'> & { userAgent?: string; ipAddress?: string }) {
+    const { id, userId } = oldToken;
+    return prisma.$transaction(async tx => {
+      if (!await lockCredentialUser(tx, userId)) return false;
+      const now = new Date();
+      const claimed = await tx.refreshToken.updateMany({
+        where: { id, userId, revoked: false, expiresAt: { gt: now } },
+        data: { revoked: true, revokedAt: now },
+      });
+      if (!claimed.count) return false;
+
+      await tx.refreshToken.create({ data: { userId, ...replacement } });
+      return true;
+    });
+  }
+
   /**
    * Create a refresh token
    */
@@ -75,15 +99,16 @@ export class RefreshTokenRepository {
   /**
    * Revoke all refresh tokens for a user
    */
-  async revokeAllForUser(userId: string): Promise<{ count: number }> {
-    const result = await prisma.refreshToken.updateMany({
-      where: {
-        userId,
-        revoked: false,
-      },
+  async revokeAllForUser(userId: string, tx?: Prisma.TransactionClient): Promise<{ count: number }> {
+    const revoke = (client: Prisma.TransactionClient) => client.refreshToken.updateMany({
+      where: { userId, revoked: false },
       data: { revoked: true, revokedAt: new Date() },
     });
-    return { count: result.count };
+    if (tx) return revoke(tx);
+    return prisma.$transaction(async client => {
+      if (!await lockCredentialUser(client, userId)) return { count: 0 };
+      return revoke(client);
+    });
   }
 
   /**

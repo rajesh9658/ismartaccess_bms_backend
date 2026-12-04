@@ -1,4 +1,4 @@
-import { ReportRepository } from './report.repository';
+import { ReportRepository, ReportClaim } from './report.repository';
 import { CreateReportInput } from './report.dto';
 import { SiteService } from '../site/site.service';
 
@@ -7,11 +7,11 @@ import { NotFoundError } from '../../common/errors/HttpErrors';
 import { ReportScope, SnapshotInterval, ReportStatus } from '../../generated/prisma/client';
 import { generatePDF } from './pdf.generator';
 import logger from '../../common/utils/logger';
-import fs from 'fs';
-import path from 'path';
-import { env } from '../../config/env';
 
 const siteService = new SiteService();
+
+let activeDrain: Promise<void> | null = null;
+let rerunDrain = false;
 
 
 /**
@@ -63,100 +63,140 @@ export class ReportService {
       siteId,
       requestedByUserId: userId,
     });
-    
-    // Start async generation
-    setImmediate(() => {
-      this.generateReportContent(report.id, siteId).catch(error => {
-        logger.error(`Async report generation failed`, { reportId: report.id, error });
+
+    const processRole = (process.env.PROCESS_ROLE || 'all').toLowerCase();
+    if (processRole !== 'web') {
+      setImmediate(() => {
+        void this.drainPendingReports().catch(error => {
+          logger.error('Async report worker failed', { reportId: report.id, error });
+        });
       });
-    });
-    
+    }
+
     return {
       reportId: report.id,
       status: ReportStatus.PENDING,
       message: 'Report generation started',
     };
   }
-  
-  private async generateReportContent(reportId: number, siteId: number) {
+
+  async drainPendingReports(maxJobs = 20): Promise<void> {
+    if (activeDrain) {
+      rerunDrain = true;
+      return activeDrain;
+    }
+
+    activeDrain = (async () => {
+      do {
+        rerunDrain = false;
+        let processed = 0;
+        while (processed < maxJobs && (await this.processNextReport())) {
+          processed++;
+        }
+      } while (rerunDrain);
+    })().finally(() => {
+      activeDrain = null;
+    });
+
+    return activeDrain;
+  }
+
+  static isDraining(): boolean {
+    return Boolean(activeDrain);
+  }
+
+  static async waitForActiveDrain(): Promise<void> {
+    if (activeDrain) {
+      await activeDrain;
+    }
+  }
+
+  async processNextReport(): Promise<boolean> {
+    const claim = await this.repository.claimNext();
+    if (!claim) {
+      return false;
+    }
+
+    await this.processClaim(claim);
+    return true;
+  }
+
+  private async resolveDeviceIds(siteId: number, scope: ReportScope, scopeEntityId: string): Promise<number[]> {
+    switch (scope) {
+      case ReportScope.SITE: {
+        const devices = await prisma.device.findMany({
+          where: { siteId, isActive: true },
+          select: { id: true },
+        });
+        return devices.map(d => d.id);
+      }
+      case ReportScope.BUILDING: {
+        const devices = await prisma.device.findMany({
+          where: { siteId, buildingId: Number(scopeEntityId), isActive: true },
+          select: { id: true },
+        });
+        return devices.map(d => d.id);
+      }
+      case ReportScope.AREA: {
+        const devices = await prisma.device.findMany({
+          where: { siteId, areaId: Number(scopeEntityId), isActive: true },
+          select: { id: true },
+        });
+        return devices.map(d => d.id);
+      }
+      case ReportScope.DEVICE:
+        return [Number(scopeEntityId)];
+      case ReportScope.ENERGY_GROUP: {
+        const devices = await prisma.device.findMany({
+          where: { siteId, energyGroupId: Number(scopeEntityId), isActive: true },
+          select: { id: true },
+        });
+        return devices.map(d => d.id);
+      }
+      default:
+        return [];
+    }
+  }
+
+  private async processClaim(claim: ReportClaim): Promise<void> {
+    const renewTimer = setInterval(() => {
+      void this.repository.renewClaim(claim).catch(error => {
+        logger.warn('Failed to renew report claim lease', { reportId: claim.id, error });
+      });
+    }, 60_000);
+    renewTimer.unref();
+
     try {
-      // Update status to GENERATING
-      await this.repository.updateStatus(reportId, ReportStatus.GENERATING);
-      
-      const report = await this.repository.findById(reportId, siteId);
+      const report = await this.repository.findById(claim.id, claim.siteId);
       if (!report) {
-        throw new Error(`Report ${reportId} not found`);
+        return;
       }
-      
-      // Determine devices in scope
-      let deviceIds: number[] = [];
-      
-      switch (report.scope) {
-        case ReportScope.SITE:
-          const devices = await prisma.device.findMany({
-            where: { siteId, isActive: true },
-            select: { id: true },
-          });
-          deviceIds = devices.map(d => d.id);
-          break;
-          
-        case ReportScope.BUILDING:
-          const buildingDevices = await prisma.device.findMany({
-            where: { siteId, buildingId: Number(report.scopeEntityId), isActive: true },
-            select: { id: true },
-          });
-          deviceIds = buildingDevices.map(d => d.id);
-          break;
-          
-        case ReportScope.AREA:
-          const areaDevices = await prisma.device.findMany({
-            where: { siteId, areaId: Number(report.scopeEntityId), isActive: true },
-            select: { id: true },
-          });
-          deviceIds = areaDevices.map(d => d.id);
-          break;
-          
-        case ReportScope.DEVICE:
-          deviceIds = [Number(report.scopeEntityId)];
-          break;
-          
-        case ReportScope.ENERGY_GROUP:
-          const energyGroupDevices = await prisma.device.findMany({
-            where: { siteId, energyGroupId: Number(report.scopeEntityId), isActive: true },
-            select: { id: true },
-          });
-          deviceIds = energyGroupDevices.map(d => d.id);
-          break;
-      }
-      
-      // Store device associations
-      if (deviceIds.length > 0) {
-        await this.repository.addReportDevices(reportId, deviceIds);
-      }
-      
-      // Build generated data
+
+      const deviceIds = await this.resolveDeviceIds(claim.siteId, report.scope, report.scopeEntityId);
       const generatedData = await this.buildReportData(report, deviceIds);
-      
-      // Generate PDF
-      const site = await siteService.findById(siteId);
-      await generatePDF(String(reportId), {
+      const site = await siteService.findById(claim.siteId);
+      const pdf = await generatePDF({
         ...generatedData,
         meta: {
           ...generatedData.meta,
           siteName: site.name,
         },
       });
-      
-      // Update report with success
-      const pdfUrl = `/reports/${reportId}.pdf`;
-      await this.repository.updateStatus(reportId, ReportStatus.READY, generatedData, pdfUrl);
-      
-      logger.info(`Report generation completed`, { reportId, deviceCount: deviceIds.length });
-      
+
+      const finished = await this.repository.finishClaim(claim, generatedData as any, pdf, deviceIds);
+      if (!finished) {
+        logger.warn('Report claim was superseded before completion', { reportId: claim.id });
+      } else {
+        logger.info('Report generation completed', { reportId: claim.id, deviceCount: deviceIds.length });
+      }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error(`Report generation failed`, { reportId, error: errorMessage });
-      await this.repository.updateStatus(reportId, ReportStatus.FAILED, undefined, undefined, errorMessage);
+      logger.error('Report generation failed', { reportId: claim.id, error: errorMessage });
+      await this.repository.failClaim(claim, errorMessage).catch(failError => {
+        logger.error('Failed to mark report claim as failed', { reportId: claim.id, error: failError });
+      });
+    } finally {
+      clearInterval(renewTimer);
     }
   }
   
@@ -364,24 +404,20 @@ export class ReportService {
   
   async deleteReport(siteId: number, reportId: number) {
     await this.getReportById(siteId, reportId);
-    
-    // Delete PDF file if exists
-    const pdfPath = path.join(env.REPORT_OUTPUT_DIR, `${reportId}.pdf`);
-    if (fs.existsSync(pdfPath)) {
-      fs.unlinkSync(pdfPath);
-    }
-    
     return this.repository.delete(reportId, siteId);
   }
-  
-  async downloadPDF(siteId: number, reportId: number): Promise<string> {
-    await this.getReportById(siteId, reportId);
-    const pdfPath = path.join(env.REPORT_OUTPUT_DIR, `${reportId}.pdf`);
-    
-    if (!fs.existsSync(pdfPath)) {
+
+  async downloadPDF(siteId: number, reportId: number): Promise<{ title: string; pdf: Buffer }> {
+    const report = await this.getReportById(siteId, reportId);
+    const artifact = await this.repository.findPdf(siteId, reportId);
+
+    if (!artifact) {
       throw new NotFoundError('PDF file not found', 'PDF_NOT_FOUND');
     }
-    
-    return pdfPath;
+
+    return {
+      title: report.title,
+      pdf: Buffer.from(artifact.pdf),
+    };
   }
 }

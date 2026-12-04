@@ -1,9 +1,16 @@
 import { prisma } from '../../config/prisma';
 import { Prisma, type Role } from '../../generated/prisma/client';
 import { UserStatus } from '../../generated/prisma/client';
-import { ConflictError, BadRequestError } from '../../common/errors/HttpErrors';
+import { ConflictError, BadRequestError, NotFoundError } from '../../common/errors/HttpErrors';
 
 export class RoleRepository {
+  async lockAssignableRole(roleId: string, tx: Prisma.TransactionClient): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM roles WHERE id = ${roleId} AND "isDeleted" = false FOR SHARE
+    `;
+    if (!rows.length) throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+  }
+
   /**
    * Find roles with permissions and user count
    */
@@ -302,6 +309,11 @@ export class RoleRepository {
    */
   async deleteRoleAtomic(roleId: string, tx?: Prisma.TransactionClient): Promise<void> {
     const run = async (client: Prisma.TransactionClient) => {
+      const rows = await client.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM roles WHERE id = ${roleId} AND "isDeleted" = false FOR UPDATE
+      `;
+      if (!rows.length) throw new NotFoundError(`Role ${roleId} not found`, 'ROLE_NOT_FOUND');
+
       const usersCount = await client.user.count({
         where: { roleId, deletedAt: null },
       });
@@ -322,7 +334,7 @@ export class RoleRepository {
       });
     };
 
-    return tx ? run(tx) : prisma.$transaction(run);
+    return tx ? run(tx) : prisma.$transaction(run, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   /**

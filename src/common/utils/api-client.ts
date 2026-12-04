@@ -2,7 +2,7 @@ import axios, { AxiosRequestConfig, Method } from 'axios';
 import { requestPathForLog } from './log-redaction';
 import logger from './logger';
 import { env } from '../../config/env';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisGet, safeRedisSet } from '../../config/redis';
 
 /**
  * API Client for making requests through the API Gateway
@@ -13,6 +13,21 @@ interface ApiClientOptions {
   useHardwareKey?: boolean;
   token?: string;
   timeout?: number;
+  headers?: Record<string, string>;
+}
+
+export class GatewayRequestError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  readonly hasResponse: boolean;
+
+  constructor(message: string, opts: { status?: number; code?: string; hasResponse: boolean }) {
+    super(message);
+    this.name = 'GatewayRequestError';
+    this.status = opts.status;
+    this.code = opts.code;
+    this.hasResponse = opts.hasResponse;
+  }
 }
 
 /**
@@ -165,6 +180,7 @@ export async function apiRequest<T = any>(
 
   // Build headers
   const headers: Record<string, string> = {
+    ...(options?.headers || {}),
     'Content-Type': 'application/json',
   };
 
@@ -199,12 +215,24 @@ export async function apiRequest<T = any>(
       });
       
       if (error.response?.status === 401) {
-        throw new Error('UNAUTHORIZED');
+        throw new GatewayRequestError('UNAUTHORIZED', {
+          status: 401,
+          code: error.code,
+          hasResponse: true,
+        });
       }
       if (path === '/api/auth-engine/login') {
-        throw new Error('Sochiot service login request failed');
+        throw new GatewayRequestError('Sochiot service login request failed', {
+          status: error.response?.status,
+          code: error.code,
+          hasResponse: Boolean(error.response),
+        });
       }
-      throw new Error(error.response?.data?.message || error.message);
+      throw new GatewayRequestError(error.response?.data?.message || error.message, {
+        status: error.response?.status,
+        code: error.code,
+        hasResponse: Boolean(error.response),
+      });
     }
     throw error;
   }
@@ -304,8 +332,17 @@ export async function sendDeviceCommand(
   moduleId: number,
   fieldKey: string,
   value: string,
-  token?: string
+  token?: string,
+  options?: { correlationId?: string; idempotencyKey?: string }
 ): Promise<any> {
+  const headers: Record<string, string> = {};
+  if (options?.correlationId) {
+    headers['X-Correlation-Id'] = options.correlationId;
+  }
+  if (options?.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
+  }
+
   try {
     const response = await apiRequest(
       'POST',
@@ -316,11 +353,17 @@ export async function sendDeviceCommand(
         fieldKey,
         value,
       },
-      { token }
+      { token, headers }
     );
     return response;
   } catch (error) {
-    logger.error('Failed to send device command', { sochiotDeviceId, fieldKey, value, error });
+    logger.error('Failed to send device command', {
+      sochiotDeviceId,
+      fieldKey,
+      value,
+      correlationId: options?.correlationId,
+      error,
+    });
     throw error;
   }
 }
@@ -422,7 +465,7 @@ const SOCHIOT_TOKEN_TTL_SECONDS = 840; // 14 minutes
  */
 export async function getSochiotToken(): Promise<string> {
   // 1. Cache hit
-  const cached = await redis.get(SOCHIOT_TOKEN_CACHE_KEY);
+  const cached = await safeRedisGet(SOCHIOT_TOKEN_CACHE_KEY);
   if (cached) {
     logger.debug('Sochiot service token served from cache');
     return cached;
@@ -449,8 +492,8 @@ export async function getSochiotToken(): Promise<string> {
   }
 
   // 3. Cache for 14 min
-  await redis.set(SOCHIOT_TOKEN_CACHE_KEY, token, 'EX', SOCHIOT_TOKEN_TTL_SECONDS);
+  await safeRedisSet(SOCHIOT_TOKEN_CACHE_KEY, token, SOCHIOT_TOKEN_TTL_SECONDS);
   logger.info('Sochiot service token cached for 14 minutes');
 
   return token;
-}
+}

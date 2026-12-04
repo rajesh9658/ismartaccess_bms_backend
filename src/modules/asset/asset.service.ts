@@ -4,7 +4,7 @@ import { NotFoundError, ConflictError, BadRequestError } from '../../common/erro
 import { prisma } from '../../config/prisma';
 import { AssetType } from '../../generated/prisma/client';
 import { SiteService } from '../site/site.service';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
@@ -100,7 +100,7 @@ export class AssetService {
   async findById(assetId: string) {
     // Check cache
     const cacheKey = redisKey('asset', assetId);
-    const cached = await redis.get(cacheKey);
+    const cached = await safeRedisGet(cacheKey);
 
     if (cached) {
       return JSON.parse(cached);
@@ -112,7 +112,7 @@ export class AssetService {
     }
 
     // Cache for 5 minutes
-    await redis.set(cacheKey, JSON.stringify(asset), 'EX', 300);
+    await safeRedisSet(cacheKey, JSON.stringify(asset), 300);
 
     return asset;
   }
@@ -330,7 +330,7 @@ export class AssetService {
    * Invalidate asset cache
    */
   private async invalidateCache(assetId: string) {
-    await redis.del(redisKey('asset', assetId));
+    await safeRedisDel(redisKey('asset', assetId));
     await accessScopeResolver.evictAffectedUsers('asset', assetId);
   }
 }

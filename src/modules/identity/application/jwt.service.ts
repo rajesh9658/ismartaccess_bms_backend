@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { createHash } from 'crypto';
 import { env } from '../../../config/env';
-import { redis, redisKey } from '../../../config/redis';
+import { redis, redisKey, withTimeout } from '../../../config/redis';
 import logger from '../../../common/utils/logger';
 import { ServiceUnavailableError } from '../../../common/errors/HttpErrors';
 
@@ -166,7 +166,11 @@ export class JwtService {
   async isTokenRevoked(token: string): Promise<boolean> {
     try {
       // Keep existing revocations effective while legacy entries expire.
-      const [hashed, legacy] = await redis.mget(accessTokenRevocationKey(token), redisKey('blacklist', token));
+      const [hashed, legacy] = await withTimeout(
+        redis.mget(accessTokenRevocationKey(token), redisKey('blacklist', token)),
+        1500,
+        'Redis revocation check'
+      );
       return Boolean(hashed || legacy);
     } catch (error) {
       logger.error('Redis error during token revocation check (failing closed)', {

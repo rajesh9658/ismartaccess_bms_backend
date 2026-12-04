@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { CommandService } from './command.service';
 import { sendCommandSchema, commandQuerySchema } from './command.dto';
+import { BadRequestError } from '../../common/errors/HttpErrors';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
@@ -19,8 +20,21 @@ export class CommandController {
   static send = catchAsync(async (req: Request, res: Response) => {
     const siteId = Number(req.params.siteId);
     const deviceId = Number(req.params.deviceId);
-    const validated = sendCommandSchema.parse(req.body);
-    
+    const headerKeyRaw = req.header('idempotency-key');
+    const headerKey = headerKeyRaw !== undefined ? headerKeyRaw.trim() : undefined;
+    if (headerKey !== undefined && !headerKey) {
+      throw new BadRequestError('Idempotency-Key header cannot be empty', 'INVALID_IDEMPOTENCY_KEY');
+    }
+    const bodyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : undefined;
+    if (headerKey && bodyKey && headerKey !== bodyKey) {
+      throw new BadRequestError('Conflicting idempotency keys in header and body', 'CONFLICTING_IDEMPOTENCY_KEY');
+    }
+
+    const validated = sendCommandSchema.parse({
+      ...req.body,
+      ...(headerKey && !req.body?.idempotencyKey ? { idempotencyKey: headerKey } : {}),
+    });
+
     const result = await commandService.sendCommand(
       siteId,
       deviceId,
@@ -29,7 +43,7 @@ export class CommandController {
       req.ip,
       req.headers['user-agent']
     );
-    
+
     // Always return 200 even for failed commands
     sendSuccess(res, result);
   });

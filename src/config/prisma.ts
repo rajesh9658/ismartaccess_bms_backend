@@ -42,4 +42,9 @@ process.on('beforeExit', async () => {
   await prisma.$disconnect();
 });
 
+export async function disconnectPostgres(): Promise<void> {
+  await prisma.$disconnect();
+  await pool.end().catch(() => {});
+}
+
 export { prisma };

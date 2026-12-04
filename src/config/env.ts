@@ -48,7 +48,8 @@ const envSchema = z.object({
 
   // RabbitMQ
   RABBITMQ_URL: z.string().min(1, 'RABBITMQ_URL is required'),
-  RABBITMQ_DEVICE_QUEUE: z.string().default('rule-engine.events.bms'),
+  RABBITMQ_DEVICE_QUEUE: z.string().min(1).default('rule-engine.events.bms'),
+  RABBITMQ_CONSUMER_ENABLED: z.enum(['true', 'false']).transform(value => value === 'true').optional(),
 
   // JWT
   JWT_SECRET: z.string().min(10, 'JWT_SECRET must be at least 32 characters'),

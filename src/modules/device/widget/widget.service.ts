@@ -2,7 +2,7 @@ import { WidgetRepository } from './widget.repository';
 import { CreateWidgetInput, UpdateWidgetInput, BulkCreateWidgetsInput, SyncWidgetsInput } from './widget.dto';
 import { DeviceRepository } from '../device.repository';
 import { NotFoundError, ConflictError } from '../../../common/errors/HttpErrors';
-import { redis, redisKey } from '../../../config/redis';
+import { redisKey, safeRedisDel } from '../../../config/redis';
 import logger from '../../../common/utils/logger';
 
 const deviceRepository = new DeviceRepository();
@@ -285,6 +285,6 @@ export class WidgetService {
    * Invalidate cache
    */
   private async invalidateCache(deviceId: number) {
-    await redis.del(redisKey('widgets', String(deviceId)));
+    await safeRedisDel(redisKey('widgets', String(deviceId)));
   }
 }

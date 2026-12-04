@@ -6,7 +6,7 @@ import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
 import { TenantAreaService } from '../tenant-area/tenant-area.service';
 import { CompanyService } from '../company/company.service';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { userLocationMappingRepository } from '../location/user-location-mapping.repository';
@@ -334,7 +334,7 @@ export class SiteService {
 
     // Check cache
     const cacheKey = redisKey('site', String(id));
-    const cached = await redis.get(cacheKey);
+    const cached = await safeRedisGet(cacheKey);
     
     if (cached) {
       const site = JSON.parse(cached);
@@ -356,7 +356,7 @@ export class SiteService {
     }
 
     // Cache for 5 minutes
-    await redis.set(cacheKey, JSON.stringify(site), 'EX', 300);
+    await safeRedisSet(cacheKey, JSON.stringify(site), 300);
 
     return site;
   }
@@ -550,7 +550,7 @@ export class SiteService {
    * Invalidate site cache
    */
   private async invalidateCache(siteId: number) {
-    await redis.del(redisKey('site', String(siteId)));
+    await safeRedisDel(redisKey('site', String(siteId)));
     await accessScopeResolver.evictAffectedUsers('site', siteId);
   }
 }

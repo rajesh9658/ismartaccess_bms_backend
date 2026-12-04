@@ -1,14 +1,16 @@
 import { env } from './config/env';
-import { prisma } from './config/prisma';
+import { disconnectPostgres, prisma } from './config/prisma';
 import { connectMongo, disconnectMongo } from './config/mongo';
-import { redis } from './config/redis';
-import { connectRabbitMQ, closeRabbitMQ } from './config/rabbitmq';
-import { startScheduler, stopScheduler } from './scheduler';
+import { quitRedisSafely, redis } from './config/redis';
+import { drainScheduler, startScheduler, stopScheduler } from './scheduler';
 import logger from './common/utils/logger';
 import { createApp } from './app';
 import http from 'http';
-import { initSocketGateway } from './gateway/socket.gateway';
-import { startConsumer } from './consumer/rabbitmq.consumer';
+import { initSocketGateway, type SocketGateway } from './gateway/socket.gateway';
+import { subscribeToLiveDeviceEvents } from './gateway/live-device-events';
+import { startConsumer, stopConsumer } from './consumer/rabbitmq.consumer';
+import { ReportService } from './modules/report/report.service';
+import { executeGracefulShutdown } from './common/utils/shutdown';
 
 /**
  * Bootstraps the BMS application
@@ -37,6 +39,8 @@ async function bootstrap() {
     logger.info('✅ Redis connected');
 
     let server: http.Server | null = null;
+    let gateway: SocketGateway | null = null;
+    let socketSubscriber: ReturnType<typeof redis.duplicate> | null = null;
 
     // 3. Web workload: HTTP server + Socket.IO
     if (isWeb) {
@@ -44,13 +48,13 @@ async function bootstrap() {
       server = http.createServer(app);
 
       // Initialize Socket.IO gateway
-      const gateway = initSocketGateway(server);
+      gateway = initSocketGateway(server);
       
       // Set up Redis adapter for Socket.IO multi-instance pub/sub
-      const pubClient = redis;
-      const subClient = redis.duplicate();
+      socketSubscriber = redis.duplicate();
       const { createAdapter } = require('@socket.io/redis-adapter');
-      gateway.setRedisAdapter(createAdapter(pubClient, subClient));
+      gateway.setRedisAdapter(createAdapter(redis, socketSubscriber));
+      await subscribeToLiveDeviceEvents(socketSubscriber, gateway.getIO());
       
       logger.info('✅ Socket.IO gateway initialized with Redis adapter');
 
@@ -64,13 +68,11 @@ async function bootstrap() {
 
     // 4. Worker workload: RabbitMQ consumer + Cron scheduler
     if (isWorker) {
-      // Connect to RabbitMQ (event consumer) — temporarily disabled in production
-      if (env.NODE_ENV !== 'production') {
-        await connectRabbitMQ();
-        await startConsumer();
-        logger.info('✅ RabbitMQ consumers and workers started');
+      const consumerEnabled = env.RABBITMQ_CONSUMER_ENABLED ?? (env.NODE_ENV !== 'production');
+      if (consumerEnabled) {
+        startConsumer();
       } else {
-        logger.info('⚠️ RabbitMQ consumers and workers are temporarily disabled in production');
+        logger.info('RabbitMQ live event consumer disabled');
       }
 
       // Start cron scheduler (telemetry rollups, raw telemetry sync)
@@ -79,42 +81,32 @@ async function bootstrap() {
     }
 
     // 5. Graceful shutdown
-    const shutdown = async (signal: string) => {
+    let shutdownPromise: Promise<void> | null = null;
+    const shutdown = (signal: string) => {
+      if (shutdownPromise) return shutdownPromise;
       logger.info(`Received ${signal}. Starting graceful shutdown...`);
 
-      const timeout = setTimeout(() => {
-        logger.error('Graceful shutdown timeout. Forcing exit...');
-        process.exit(1);
-      }, 30000);
+      shutdownPromise = (async () => {
+        const result = await executeGracefulShutdown({
+          closeGateway: gateway ? () => gateway!.close(5000) : undefined,
+          server,
+          stopScheduler: isWorker ? stopScheduler : undefined,
+          drainWorker: isWorker
+            ? () => Promise.allSettled([stopConsumer(), ReportService.waitForActiveDrain(), drainScheduler(15_000)])
+            : undefined,
+          disconnectPostgres,
+          disconnectMongo,
+          quitRedis: () => Promise.allSettled([quitRedisSafely(socketSubscriber), quitRedisSafely(redis)]),
+        });
 
-      try {
-        if (isWorker) {
-          stopScheduler();
-          await closeRabbitMQ();
+        if (result.timedOut) {
+          process.exit(1);
         }
-
-        if (server) {
-          await new Promise<void>((resolve, reject) => {
-            server!.close((err) => {
-              if (err) return reject(err);
-              logger.info('HTTP server closed');
-              resolve();
-            });
-          });
-        }
-
-        // Close downstream connections
-        await prisma.$disconnect();
-        await disconnectMongo();
-        await redis.quit();
-
-        clearTimeout(timeout);
         logger.info('✅ Graceful shutdown completed');
         process.exit(0);
-      } catch (error) {
-        logger.error('Error during graceful shutdown:', error);
-        process.exit(1);
-      }
+      })();
+
+      return shutdownPromise;
     };
 
     process.on('SIGTERM', () => shutdown('SIGTERM'));

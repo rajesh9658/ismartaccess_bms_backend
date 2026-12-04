@@ -586,6 +586,30 @@ export class SocketGateway {
     this.io.to(room).emit(event, data);
     logger.debug(`Emitted to ${room}: ${event}`);
   }
+
+  /**
+   * Disconnect clients and close Socket.IO within a time budget.
+   */
+  async close(timeoutMs = 5000): Promise<{ closed: boolean; timedOut: boolean }> {
+    this.io.disconnectSockets(true);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        new Promise<void>((resolve) => {
+          this.io.close(() => resolve());
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Socket.IO close timed out after ${timeoutMs}ms`)), timeoutMs);
+          timer.unref();
+        }),
+      ]);
+      return { closed: true, timedOut: false };
+    } catch {
+      return { closed: false, timedOut: true };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 }
 
 // Singleton instance

@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { Prisma } from '../../generated/prisma/client';
+import { ConflictError, NotFoundError } from '../../common/errors/HttpErrors';
 
 /**
  * DG Session repository - data access layer
@@ -30,6 +31,11 @@ export class DgRepository {
         startedByUserId,
         notes,
       },
+    }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictError(`Device ${deviceId} already has an active DG session`, 'ACTIVE_SESSION_EXISTS');
+      }
+      throw error;
     });
   }
 
@@ -50,7 +56,7 @@ export class DgRepository {
     }
   ) {
     return prisma.dgSession.update({
-      where: { id: sessionId },
+      where: { id: sessionId, stoppedAt: null },
       data: {
         stoppedAt: data.stoppedAt,
         runtimeMinutes: data.runtimeMinutes,
@@ -64,6 +70,11 @@ export class DgRepository {
         notes: data.notes,
         stoppedByUserId: data.stoppedByUserId,
       },
+    }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new NotFoundError('No active DG session found', 'NO_ACTIVE_SESSION');
+      }
+      throw error;
     });
   }
 

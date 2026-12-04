@@ -5,12 +5,26 @@ import { DeviceService } from '../device/device.service';
 import { ProfileService } from '../profile/profile.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import logger from '../../common/utils/logger';
-import { ActionSource, CommandStatus } from '../../generated/prisma/client';
+import { ActionSource, CommandStatus, type Prisma } from '../../generated/prisma/client';
 
 import { sendDeviceCommand } from '../../common/utils/api-client';
 
 const deviceService = new DeviceService();
 const profileService = new ProfileService();
+
+function isDefinitiveFailure(error: unknown): boolean {
+  const err = error as { status?: number; code?: string; hasResponse?: boolean } | null | undefined;
+  if (typeof err?.status === 'number') {
+    return err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+  }
+  if (
+    err?.hasResponse === false &&
+    (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Command service - business logic layer
@@ -19,7 +33,7 @@ const profileService = new ProfileService();
 export class CommandService {
   private repository: CommandRepository;
 
-  constructor() {
+  constructor(private readonly dispatchCommand = sendDeviceCommand) {
     this.repository = new CommandRepository();
   }
 
@@ -39,17 +53,10 @@ async sendCommand(
     const fieldMappings = (profile?.fieldMappings || {}) as Record<string, any>;
     const fieldDef = fieldMappings[data.fieldKey];
     
-    if (!fieldDef || !fieldDef.isCommand) {
-      throw new BadRequestError(`Field ${data.fieldKey} is not commandable`);
-    }
-    
-    // Create command record
-    const command = await this.repository.create(
-      siteId, deviceId, data.fieldKey, data.commandValue,
-      ActionSource.USER, userId, null, ipAddress, userAgent, data.metadata
-    );
-    
-    try {
+      if (!fieldDef || !fieldDef.isCommand) {
+        throw new BadRequestError(`Field ${data.fieldKey} is not commandable`);
+      }
+
       const setting = device.settings.find(s => s.sochiotFieldName === data.fieldKey);
       const moduleId = setting?.moduleId ?? 0;
 
@@ -61,30 +68,92 @@ async sendCommand(
       const matchedModule = modules.find((m: any) => m.id === moduleId);
       const targetSochiotDeviceId = matchedModule?.sochiotDeviceId || defaultId;
 
-      // Send command via API Gateway
-      const response = await sendDeviceCommand(
-        targetSochiotDeviceId,
-        moduleId,
-        data.fieldKey,
-        data.commandValue
-      );
-      
-      await this.repository.updateStatus(command.id, CommandStatus.ACKNOWLEDGED, response);
-      
-      return {
-        commandId: command.id,
-        status: 'ACKNOWLEDGED',
-        sochiotResponse: response,
-      };
-      
-    } catch (cmdError) {
-      await this.repository.updateStatus(command.id, CommandStatus.FAILED, null, String(cmdError));
-      return {
-        commandId: command.id,
-        status: 'FAILED',
-        error: String(cmdError),
-      };
-    }
+      const { command, created } = await this.repository.createOrClaimIdempotent({
+        siteId,
+        deviceId,
+        fieldKey: data.fieldKey,
+        commandValue: data.commandValue,
+        source: ActionSource.USER,
+        requestedByUserId: userId,
+        sochiotPayload: {
+          sochiotDeviceId: targetSochiotDeviceId,
+          moduleId,
+          fieldKey: data.fieldKey,
+          value: data.commandValue,
+        },
+        ipAddress,
+        userAgent,
+        metadata: data.metadata as Prisma.InputJsonValue | undefined,
+        idempotencyKey: data.idempotencyKey,
+      });
+
+      if (!created) {
+        if (command.fieldKey !== data.fieldKey || command.commandValue !== data.commandValue) {
+          return {
+            commandId: null,
+            status: 'FAILED',
+            error: 'Idempotency key already used with different command parameters',
+          };
+        }
+        if (command.status === CommandStatus.ACKNOWLEDGED) {
+          return {
+            commandId: command.id,
+            status: 'ACKNOWLEDGED',
+            sochiotResponse: command.sochiotResponse,
+          };
+        }
+        if (command.status === CommandStatus.FAILED) {
+          return {
+            commandId: command.id,
+            status: 'FAILED',
+            error: command.errorMessage ?? 'Command failed',
+          };
+        }
+        if (command.status === CommandStatus.UNKNOWN) {
+          return {
+            commandId: command.id,
+            status: 'UNKNOWN',
+            error: command.errorMessage ?? 'Command outcome is unknown',
+          };
+        }
+        return {
+          commandId: command.id,
+          status: 'SENT',
+          message: 'Command is already in progress',
+        };
+      }
+
+      try {
+        // Send command via API Gateway
+        const response = await this.dispatchCommand(
+          targetSochiotDeviceId,
+          moduleId,
+          data.fieldKey,
+          data.commandValue,
+          undefined,
+          {
+            correlationId: `cmd-${command.id}`,
+            idempotencyKey: data.idempotencyKey,
+          }
+        );
+
+        await this.repository.updateStatus(command.id, CommandStatus.ACKNOWLEDGED, response);
+
+        return {
+          commandId: command.id,
+          status: 'ACKNOWLEDGED',
+          sochiotResponse: response,
+        };
+      } catch (cmdError) {
+        const errorMessage = cmdError instanceof Error ? cmdError.message : String(cmdError);
+        const status = isDefinitiveFailure(cmdError) ? CommandStatus.FAILED : CommandStatus.UNKNOWN;
+        await this.repository.updateStatus(command.id, status, null, errorMessage);
+        return {
+          commandId: command.id,
+          status,
+          error: errorMessage,
+        };
+      }
   } catch (error) {
     logger.error('Command failed', error);
     return {
@@ -95,6 +164,10 @@ async sendCommand(
   }
 }
 
+
+  async reconcileStaleCommands(staleAfterMs = 30_000): Promise<number> {
+    return this.repository.reconcileStaleSent(new Date(Date.now() - staleAfterMs));
+  }
 
   async getCommandHistory(
     siteId: number,

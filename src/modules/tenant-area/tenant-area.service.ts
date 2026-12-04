@@ -3,7 +3,7 @@ import { UpdateTenantAreaInput, createTenantAreaSchema } from './tenant-area.dto
 import { NotFoundError, ConflictError, ForbiddenError, BadRequestError } from '../../common/errors/HttpErrors';
 import { TenantService } from '../tenant/tenant.service';
 import { ZoneService } from '../zone/zone.service';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
@@ -94,7 +94,7 @@ export class TenantAreaService {
   async findById(areaId: string) {
     // Check cache
     const cacheKey = redisKey('area', areaId);
-    const cached = await redis.get(cacheKey);
+    const cached = await safeRedisGet(cacheKey);
     
     if (cached) {
       return JSON.parse(cached);
@@ -106,7 +106,7 @@ export class TenantAreaService {
     }
 
     // Cache for 5 minutes
-    await redis.set(cacheKey, JSON.stringify(area), 'EX', 300);
+    await safeRedisSet(cacheKey, JSON.stringify(area), 300);
 
     return area;
   }
@@ -230,7 +230,7 @@ export class TenantAreaService {
    * Invalidate area cache
    */
   private async invalidateCache(areaId: string) {
-    await redis.del(redisKey('area', areaId));
+    await safeRedisDel(redisKey('area', areaId));
     await accessScopeResolver.evictAffectedUsers('tenantArea', areaId);
   }
 }

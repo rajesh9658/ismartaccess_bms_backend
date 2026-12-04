@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import fs from 'fs';
 import { ReportService } from './report.service';
 import { createReportSchema, reportQuerySchema } from './report.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
@@ -81,15 +80,12 @@ export class ReportController {
   static download = catchAsync(async (req: Request, res: Response) => {
     const siteId = Number(req.params.siteId);
     const reportId = Number(req.params.reportId);
-    const pdfPath = await reportService.downloadPDF(siteId, reportId);
-    
-    const report = await reportService.getReportById(siteId, reportId);
-    
+    const { title, pdf } = await reportService.downloadPDF(siteId, reportId);
+    const safeFilename = title.replace(/["\r\n]/g, '_');
+
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${report.title}.pdf"`);
-    
-    const readStream = fs.createReadStream(pdfPath);
-    readStream.pipe(res);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}.pdf"`);
+    res.send(pdf);
   });
 
   /**

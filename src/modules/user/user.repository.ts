@@ -1,7 +1,9 @@
 import { prisma } from '../../config/prisma';
 import { Prisma, UserRole, UserStatus, ScopeType, AccessLevel } from '../../generated/prisma/client';
-import { BadRequestError } from '../../common/errors/HttpErrors';
+import { BadRequestError, NotFoundError } from '../../common/errors/HttpErrors';
 import { userLocationMappingRepository } from '../location/user-location-mapping.repository';
+import { roleRepository } from '../rbac/role.repository';
+import { lockCredentialUser } from '../identity/infrastructure/repositories/refresh-token.repository';
 
 /**
  * User repository - data access layer for simplified User model
@@ -35,31 +37,35 @@ export class UserRepository {
     },
     tx?: Prisma.TransactionClient
   ) {
-    const client = tx || prisma;
-    return client.user.create({
-      data: {
-        ...(data.companyId && { companyId: data.companyId }),
-        ...(data.tenantId && { tenantId: data.tenantId }),
-        ...(data.sochiotUserId && { sochiotUserId: data.sochiotUserId }),
-        ...(data.roleId && { roleId: data.roleId }),
-        name: data.name,
-        email: data.email,
-        phone: data.phone,
-        employeeId: data.employeeId,
-        passwordHash: data.passwordHash,
-        role: data.role,
-        scopeType: data.scopeType,
-        scopeId: data.scopeId,
-        scopedRoles: data.scopedRoles,
-        access: data.access || AccessLevel.BOTH,
-        features: data.features || {},
-        zoneLocations: data.zoneLocations || [],
-        preferredView: data.preferredView,
-        status: data.status || UserStatus.ACTIVE,
-        createdBy: data.createdBy,
-        ...(data.locationRestricted !== undefined && { locationRestricted: data.locationRestricted }),
-      },
-    });
+    const user: Prisma.UserUncheckedCreateInput = {
+      ...(data.companyId && { companyId: data.companyId }),
+      ...(data.tenantId && { tenantId: data.tenantId }),
+      ...(data.sochiotUserId && { sochiotUserId: data.sochiotUserId }),
+      ...(data.roleId && { roleId: data.roleId }),
+      name: data.name,
+      email: data.email,
+      phone: data.phone,
+      employeeId: data.employeeId,
+      passwordHash: data.passwordHash,
+      role: data.role,
+      scopeType: data.scopeType,
+      scopeId: data.scopeId,
+      scopedRoles: data.scopedRoles,
+      access: data.access || AccessLevel.BOTH,
+      features: data.features || {},
+      zoneLocations: data.zoneLocations || [],
+      preferredView: data.preferredView,
+      status: data.status || UserStatus.ACTIVE,
+      createdBy: data.createdBy,
+      ...(data.locationRestricted !== undefined && { locationRestricted: data.locationRestricted }),
+    };
+    const run = async (client: Prisma.TransactionClient) => {
+      if (data.roleId) await roleRepository.lockAssignableRole(data.roleId, client);
+      return client.user.create({ data: user });
+    };
+
+    if (tx) return run(tx);
+    return data.roleId ? prisma.$transaction(run) : run(prisma);
   }
 
   /**
@@ -371,7 +377,7 @@ export class UserRepository {
    */
   async updateWithLastAdminCheck(
     userId: string,
-    data: Prisma.UserUpdateInput,
+    data: Prisma.UserUncheckedUpdateInput,
     checkLastAdminTenantId?: string | null,
     tx?: Prisma.TransactionClient
   ) {
@@ -393,10 +399,9 @@ export class UserRepository {
         }
       }
 
-      return client.user.update({
-        where: { id: userId },
-        data,
-      });
+      const roleId = typeof data.roleId === 'string' ? data.roleId : data.roleId?.set;
+      if (roleId) await roleRepository.lockAssignableRole(roleId, client);
+      return client.user.update({ where: { id: userId }, data });
     };
 
     return tx ? run(tx) : prisma.$transaction(run);
@@ -407,7 +412,7 @@ export class UserRepository {
    */
   async updateWithMappings(
     userId: string,
-    data: Prisma.UserUpdateInput,
+    data: Prisma.UserUncheckedUpdateInput,
     checkLastAdminTenantId?: string | null,
     locationMappings?: Array<any>,
     createdById?: string
@@ -702,19 +707,12 @@ export class UserRepository {
     expiresAt: Date,
     tx?: Prisma.TransactionClient
   ) {
-    const client = tx || prisma;
-    // Prune prior active/expired password resets for this user to avoid database table bloat
-    await client.passwordReset.deleteMany({
-      where: { userId },
-    });
-    return client.passwordReset.create({
-      data: {
-        userId,
-        token,
-        resetCode,
-        expiresAt,
-      },
-    });
+    const run = async (client: Prisma.TransactionClient) => {
+      if (!await lockCredentialUser(client, userId)) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+      await client.passwordReset.deleteMany({ where: { userId } });
+      return client.passwordReset.create({ data: { userId, token, resetCode, expiresAt } });
+    };
+    return tx ? run(tx) : prisma.$transaction(run);
   }
 }
 

@@ -53,6 +53,74 @@ export const redisKey = (...parts: string[]): string => {
   return `bms:${parts.join(':')}`;
 };
 
+export async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function safeRedisGet(key: string, timeoutMs = 500): Promise<string | null> {
+  try {
+    return await withTimeout(redis.get(key), timeoutMs, 'Redis GET');
+  } catch (err) {
+    logger.warn('Redis cache read failed, falling back', {
+      key,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+export async function safeRedisSet(
+  key: string,
+  value: string,
+  ttlSeconds: number,
+  timeoutMs = 500
+): Promise<void> {
+  try {
+    await withTimeout(redis.set(key, value, 'EX', ttlSeconds), timeoutMs, 'Redis SET');
+  } catch (err) {
+    logger.warn('Redis cache write failed, continuing without cache', {
+      key,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+export async function safeRedisDel(...keys: string[]): Promise<void> {
+  const validKeys = keys.filter(Boolean);
+  if (validKeys.length === 0) return;
+  try {
+    await withTimeout(redis.del(...validKeys), 500, 'Redis DEL');
+  } catch (err) {
+    logger.warn('Redis cache invalidation failed', {
+      keys: validKeys,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+export async function quitRedisSafely(
+  client: Pick<Redis, 'quit' | 'disconnect'> | null | undefined,
+  timeoutMs = 2000
+): Promise<void> {
+  if (!client) return;
+  try {
+    await withTimeout(client.quit(), timeoutMs, 'Redis quit');
+  } catch {
+    client.disconnect();
+  }
+}
+
 // Graceful shutdown
 process.on('beforeExit', async () => {
   await redis.quit();

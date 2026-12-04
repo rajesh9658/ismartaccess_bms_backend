@@ -234,11 +234,14 @@ model DeviceCommand {
   ipAddress         String?
   userAgent         String?
   metadata          Json?
+  idempotencyKey    String?       @db.VarChar(128)
 
   @@index([deviceId])
   @@index([siteId])
   @@index([deviceId, sentAt])
   @@index([requestedByUserId])
+  @@unique([siteId, deviceId, idempotencyKey])
+  @@index([status, sentAt])
   @@map("device_commands")
 }
 

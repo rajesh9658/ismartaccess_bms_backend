@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { randomUUID } from 'node:crypto';
 import { resolveOrCreateRoleForFeatures } from '../modules/rbac/feature-role-converter';
 import { UserRole } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
@@ -8,8 +9,66 @@ import { userRepository } from '../modules/user/user.repository';
 import { userService } from '../modules/user/user.service';
 import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
 import { redis, redisKey } from '../config/redis';
+import { DgRepository } from '../modules/dg/dg.repository';
+import { PasswordResetRepository } from '../modules/identity/infrastructure/repositories/credential.repository';
+import { RefreshTokenRepository } from '../modules/identity/infrastructure/repositories/refresh-token.repository';
+import { roleRepository } from '../modules/rbac/role.repository';
+
+async function verifyStateTransitions() {
+  const tag = randomUUID();
+  const expiresAt = new Date(Date.now() + 3_600_000);
+  const refresh = new RefreshTokenRepository();
+  const reset = new PasswordResetRepository();
+  const dg = new DgRepository();
+  const role = await prisma.role.create({ data: { name: `Concurrency ${tag}` } });
+  const site = await prisma.site.create({ data: { name: `Concurrency ${tag}` } });
+  const user = await userRepository.create({ name: 'Concurrency fixture', email: `${tag}@example.invalid`, role: UserRole.VIEWER });
+  try {
+    const original = await refresh.create(user.id, `${tag}-original`, expiresAt);
+    const key = { id: original.id, userId: user.id };
+    await assert.rejects(refresh.replaceActive(key, { token: original.token, expiresAt }));
+    assert.equal((await refresh.findByToken(original.token))?.revoked, false);
+    const rotations = await Promise.all([1, 2].map(i => refresh.replaceActive(key, { token: `${tag}-rotated-${i}`, expiresAt })));
+    assert.equal(rotations.filter(Boolean).length, 1);
+    assert.equal((await refresh.findActiveByUserId(user.id)).length, 1);
+
+    const resetToken = await prisma.passwordReset.create({ data: { userId: user.id, token: `${tag}-reset`, expiresAt } });
+    const resets = await Promise.all([1, 2].map(i => reset.consume(resetToken.id, user.id, `${tag}-password-${i}`)));
+    assert.equal(resets.filter(result => result === 'completed').length, 1);
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash, `${tag}-password-${resets.indexOf('completed') + 1}`);
+    assert.equal((await refresh.findActiveByUserId(user.id)).length, 0);
+
+    const roleRace = await Promise.allSettled([
+      userRepository.updateWithLastAdminCheck(user.id, { roleId: role.id }),
+      roleRepository.deleteRoleAtomic(role.id),
+    ]);
+    assert.equal(roleRace.filter(result => result.status === 'fulfilled').length, 1);
+    const [assignedUser, savedRole] = await Promise.all([
+      prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
+      prisma.role.findUniqueOrThrow({ where: { id: role.id } }),
+    ]);
+    assert.equal(assignedUser.roleId === role.id, !savedRole.isDeleted);
+
+    const generator = await prisma.device.create({ data: { siteId: site.id, category: 'GENERATOR', name: `Generator ${tag}`, bmsDeviceId: tag } });
+    const starts = await Promise.allSettled([1, 2].map(() => dg.createSession(site.id, generator.id, new Date())));
+    assert.equal(starts.filter(result => result.status === 'fulfilled').length, 1);
+    const session = await dg.findActiveSession(generator.id);
+    assert(session);
+    const stops = await Promise.allSettled([1, 2].map(minutes => dg.stopSession(session.id, {
+      stoppedAt: new Date(), runtimeMinutes: minutes, fuelConsumedLitres: 2, dieselRatePerLitre: 3,
+      generatedUnits: 6, totalCost: 6, costPerUnit: 1,
+    })));
+    assert.equal(stops.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal((await prisma.dgSession.findUniqueOrThrow({ where: { id: session.id } })).runtimeMinutes, stops.findIndex(result => result.status === 'fulfilled') + 1);
+  } finally {
+    await prisma.user.deleteMany({ where: { id: user.id } });
+    await prisma.role.deleteMany({ where: { id: role.id } });
+    await prisma.site.deleteMany({ where: { id: site.id } });
+  }
+}
 
 async function runConcurrencyGuardTests() {
+  await verifyStateTransitions();
   console.log('🧪 Starting Concurrency Guard & Role Isolation Tests...\n');
 
   // Test 1: Two users with the same name get distinct custom roles when userIdentifier is passed
@@ -177,7 +236,7 @@ async function runConcurrencyGuardTests() {
   console.log('🎉 ALL CONCURRENCY & MEMORY GUARD TESTS PASSED SUCCESSFULLY!\n');
 }
 
-runConcurrencyGuardTests()
+(process.argv.includes('--state-transitions') ? verifyStateTransitions() : runConcurrencyGuardTests())
   .then(() => process.exit(0))
   .catch((err) => {
     console.error('❌ Test failed:', err);

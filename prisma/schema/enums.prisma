@@ -73,6 +73,7 @@ enum CommandStatus {
   SENT
   ACKNOWLEDGED
   FAILED
+  UNKNOWN
 }
 
 enum ActionSource {

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { Types } from 'mongoose';
 import type { PipelineStage } from 'mongoose';
 import { calculateCumulativeDelta } from '../common/utils/energyAggregation';
@@ -8,7 +7,6 @@ import type { Prisma } from '../generated/prisma/client';
 import { redis } from '../config/redis';
 import { SnapshotInterval } from '../generated/prisma/client';
 import { processDeviceEvent } from '../consumer/event.processor';
-import { initSocketGateway } from '../gateway/socket.gateway';
 import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
 import { DeviceRepository } from '../modules/device/device.repository';
 import { DeviceService } from '../modules/device/device.service';
@@ -288,8 +286,11 @@ async function run() {
 
   const rooms: string[] = [];
   const lookups: number[] = [];
-  Object.assign(initSocketGateway(createServer()).getIO(), {
-    to: (room: string) => ({ emit: () => rooms.push(room) }),
+  Object.assign(redis, {
+    publish: async (_topic: string, message: string) => {
+      rooms.push(`site:${JSON.parse(message).siteId}`);
+      return 1;
+    },
   });
   Object.assign(DeviceRepository.prototype, {
     findActiveSitesForModule: async (id: number) => {

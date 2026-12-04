@@ -41,7 +41,7 @@ function toUTC(istDate: Date): Date {
 
 const snapshotRepository = new TelemetrySnapshotRepository();
 
-interface RollupStats {
+export interface RollupStats {
   totalPairs: number;
   succeeded: number;
   failed: number;

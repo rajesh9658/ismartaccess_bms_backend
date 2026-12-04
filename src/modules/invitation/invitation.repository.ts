@@ -1,5 +1,7 @@
 import { prisma } from '../../config/prisma';
 import { User, UserStatus, ScopeType, UserRole } from '../../generated/prisma/client';
+import { roleRepository } from '../rbac/role.repository';
+import { lockCredentialUser } from '../identity/infrastructure/repositories/refresh-token.repository';
 
 export class InvitationRepository {
   /**
@@ -62,6 +64,7 @@ export class InvitationRepository {
     expiresAt: Date
   ) {
     return prisma.$transaction(async (tx) => {
+      if (userData.roleId) await roleRepository.lockAssignableRole(userData.roleId, tx);
       const user = await tx.user.create({
         data: {
           email: userData.email,
@@ -94,6 +97,9 @@ export class InvitationRepository {
    */
   async reissueTokenForPendingUser(userId: string, tokenHash: string, expiresAt: Date) {
     return prisma.$transaction(async (tx) => {
+      if (!await lockCredentialUser(tx, userId)) return null;
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (user?.status !== UserStatus.PENDING) return null;
       // Invalidate any existing unused reset tokens
       await tx.passwordReset.updateMany({
         where: { userId, used: false },
@@ -108,11 +114,7 @@ export class InvitationRepository {
         },
       });
 
-      const user = await tx.user.findUnique({
-        where: { id: userId },
-      });
-
-      return { user: user!, reset };
+      return { user, reset };
     });
   }
 
@@ -125,12 +127,13 @@ export class InvitationRepository {
     updateData: { name: string; passwordHash: string }
   ) {
     return prisma.$transaction(async (tx) => {
+      if (!await lockCredentialUser(tx, userId)) return null;
       // Verify token hasn't been consumed concurrently
       const reset = await tx.passwordReset.findUnique({
         where: { id: resetId },
       });
 
-      if (!reset || reset.used || reset.expiresAt < new Date()) {
+      if (!reset || reset.userId !== userId || reset.used || reset.expiresAt <= new Date()) {
         return null;
       }
 
@@ -157,10 +160,12 @@ export class InvitationRepository {
    */
   async declineInvitationAtomic(resetId: string, userId: string) {
     return prisma.$transaction(async (tx) => {
-      await tx.passwordReset.update({
-        where: { id: resetId },
+      if (!await lockCredentialUser(tx, userId)) return null;
+      const claimed = await tx.passwordReset.updateMany({
+        where: { id: resetId, userId, used: false },
         data: { used: true, usedAt: new Date() },
       });
+      if (!claimed.count) return null;
 
       const user = await tx.user.update({
         where: { id: userId },
@@ -176,6 +181,9 @@ export class InvitationRepository {
    */
   async revokeInvitationAtomic(userId: string) {
     return prisma.$transaction(async (tx) => {
+      if (!await lockCredentialUser(tx, userId)) return false;
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { status: true } });
+      if (user?.status !== UserStatus.PENDING) return false;
       await tx.passwordReset.deleteMany({
         where: { userId },
       });
@@ -183,6 +191,7 @@ export class InvitationRepository {
       await tx.user.delete({
         where: { id: userId },
       });
+      return true;
     });
   }
 

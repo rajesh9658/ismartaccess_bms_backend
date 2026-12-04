@@ -3,7 +3,7 @@ import { CreateTenantInput, UpdateTenantInput, createTenantSchema, updateTenantS
 import { CompanyService } from '../company/company.service';
 import { NotFoundError, ConflictError } from '../../common/errors/HttpErrors';
 import { prisma } from '../../config/prisma';
-import { redis, redisKey } from '../../config/redis';
+import { redisKey, safeRedisDel, safeRedisGet, safeRedisSet } from '../../config/redis';
 import logger from '../../common/utils/logger';
 import { BMSUser } from '../../common/utils/api-client';
 
@@ -93,7 +93,7 @@ export class TenantService {
   async findById(id: string) {
     // Check cache first
     const cacheKey = redisKey('tenant', id);
-    const cached = await redis.get(cacheKey);
+    const cached = await safeRedisGet(cacheKey);
     
     if (cached) {
       return JSON.parse(cached);
@@ -105,7 +105,7 @@ export class TenantService {
     }
 
     // Cache for 5 minutes
-    await redis.set(cacheKey, JSON.stringify(tenant), 'EX', 300);
+    await safeRedisSet(cacheKey, JSON.stringify(tenant), 300);
 
     return tenant;
   }
@@ -363,6 +363,6 @@ export class TenantService {
    * Invalidate tenant cache
    */
   private async invalidateCache(tenantId: string) {
-    await redis.del(redisKey('tenant', tenantId));
+    await safeRedisDel(redisKey('tenant', tenantId));
   }
 }
