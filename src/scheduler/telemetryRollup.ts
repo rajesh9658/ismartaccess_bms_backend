@@ -1,9 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { SnapshotInterval, AlarmState } from '../generated/prisma/client';
 import type { DeviceSetting } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
 import { env } from '../config/env';
 import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
-import { isTelemetrySourceId, telemetrySourceKey } from '../mongo/telemetry-source';
+import { isTelemetrySourceId } from '../mongo/telemetry-source';
+import { telemetryClockStages, telemetryEventOrder, telemetryTimeCandidates } from '../mongo/telemetry-clock';
+import type { ClockedDeviceEvent } from '../mongo/telemetry-clock';
+import { TelemetrySnapshotRepository } from '../repositories/telemetry-snapshot.repository';
+import type { StagedSnapshot } from '../repositories/telemetry-snapshot.repository';
 import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import logger from '../common/utils/logger';
 import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
@@ -26,29 +31,6 @@ function toUTC(istDate: Date): Date {
 }
 
 /**
- * Parse generated_at (epoch ms, UTC). Falls back to created_at_timestamp / createdAt.
- * Handles seconds-vs-ms ambiguity and strings without timezone.
- */
-function parseGeneratedAt(event: any): Date {
-  const val = event?.generated_at ?? event?.created_at_timestamp ?? event?.createdAt;
-  if (!val) return new Date();
-  if (val instanceof Date) return val;
-  if (typeof val === 'number') {
-    // Heuristic: < year-3000 in ms → treat as seconds
-    if (val < 32503680000) return new Date(val * 1000);
-    return new Date(val);
-  }
-  if (typeof val === 'string') {
-    if (!val.includes('Z') && !val.match(/[+-]\d{2}:?\d{2}$/)) {
-      const isoStr = val.replace(' ', 'T');
-      return new Date(isoStr + '+05:30');
-    }
-    return new Date(val);
-  }
-  return new Date();
-}
-
-/**
  * Telemetry Rollup Scheduler
  * 
  * Reads from MongoDB isa_db (READ ONLY) and writes aggregates to PostgreSQL
@@ -57,10 +39,13 @@ function parseGeneratedAt(event: any): Date {
  * IMPORTANT: MongoDB is READ ONLY - BMS never writes to it
  */
 
+const snapshotRepository = new TelemetrySnapshotRepository();
+
 interface RollupStats {
   totalPairs: number;
   succeeded: number;
   failed: number;
+  superseded: number;
   durationMs: number;
   errors: Array<{ deviceId: number; fieldKey: string; error: string }>;
 }
@@ -68,7 +53,6 @@ interface RollupStats {
 interface RollupField {
   deviceId: number;
   siteId: number;
-  locationId: number;
   moduleId: number;
   sochiotDeviceId: number | null;
   fieldKey: string;
@@ -76,17 +60,9 @@ interface RollupField {
 }
 
 function* rollupModuleGroups(pairs: RollupField[]) {
-  const byLocation = new Map<number, Set<number>>();
-  for (const { locationId, moduleId } of pairs) {
-    const ids = byLocation.get(locationId) ?? new Set<number>();
-    ids.add(moduleId);
-    byLocation.set(locationId, ids);
-  }
-  for (const [locationId, ids] of byLocation) {
-    const modules = [...ids];
-    for (let offset = 0; offset < modules.length; offset += 200) {
-      yield { location_id: locationId, module_id: { $in: modules.slice(offset, offset + 200) } };
-    }
+  const moduleIds = [...new Set(pairs.map(pair => pair.moduleId))];
+  for (let offset = 0; offset < moduleIds.length; offset += 200) {
+    yield { module_id: { $in: moduleIds.slice(offset, offset + 200) } };
   }
 }
 
@@ -97,7 +73,7 @@ export async function getActiveDevicesWithGraphableFields() {
   const devices = await prisma.device.findMany({
     where: {
       isActive: true,
-      site: { isActive: true, sochiotLocationId: { gt: 0 } },
+      site: { isActive: true },
       profile: {
         isActive: true,
       },
@@ -105,9 +81,10 @@ export async function getActiveDevicesWithGraphableFields() {
     include: {
       profile: true,
       site: {
-        select: { id: true, sochiotLocationId: true },
+        select: { id: true },
       },
       settings: {
+        orderBy: { id: 'asc' },
         where: {
           isActive: true,
           graphable: true,
@@ -123,7 +100,7 @@ export async function getActiveDevicesWithGraphableFields() {
 
   for (const device of devices) {
     const site = device.site;
-    if (!site || !isTelemetrySourceId(site.sochiotLocationId)) continue;
+    if (!site) continue;
     const sochiotDeviceId = (device.sochiotDeviceIds as number[])?.[0]
       ?? (device.sochiotMeta as any)?.deviceId
       ?? null;
@@ -140,7 +117,6 @@ export async function getActiveDevicesWithGraphableFields() {
         deviceFieldPairs.push({
           deviceId: device.id,
           siteId: site.id,
-          locationId: site.sochiotLocationId,
           moduleId: setting.moduleId,
           sochiotDeviceId,
           fieldKey: setting.sochiotFieldName,
@@ -200,123 +176,19 @@ export function getTimeWindow(
   return { windowStart: toUTC(windowStartIST), windowEnd: toUTC(windowEndIST) };
 }
 
-/**
- * Aggregate numeric values from MongoDB events for a specific device and field
- */
-/*
-async function aggregateNumericValues(
-  deviceId: number,
-  _sochiotDeviceId: number,
-  fieldKey: string,
-  windowStart: Date,
-  windowEnd: Date
-): Promise<{
-  numericValues: number[];
-  statusCounts: Map<string, number>;
-  eventsByTimestamp: Map<Date, { value: number; status: string }>;
-}> {
-  // Find the setting mapping for this field
-  const settings = await prisma.deviceSetting.findMany({
-    where: { deviceId }
-  });
-  
-  const clean = (str: string) => str.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const setting = settings.find(s => {
-    if (!s.graphable) return false;
-    const sName = clean(s.displayName);
-    const fKey = clean(fieldKey);
-    const sNameNormal = sName.replace('tarif', 'tariff');
-    const fKeyNormal = fKey.replace('tarif', 'tariff');
-    return sNameNormal === fKeyNormal || s.sochiotFieldName === fieldKey;
-  });
-
-  if (!setting || !setting.moduleId) {
-    return { numericValues: [], statusCounts: new Map(), eventsByTimestamp: new Map() };
-  }
-
-  // Query MongoDB using module_id (top-level) and createdAt
-  const events = await DeviceEventModel.find({
-    module_id: setting.moduleId,
-    createdAt: { $gte: windowStart, $lte: windowEnd },
-  } as any)
-    .sort({ createdAt: 1 })
-    .lean();
-
+function aggregateNumericValuesInMemory(setting: DeviceSetting, moduleEvents: ClockedDeviceEvent[]) {
   const numericValues: number[] = [];
   const statusCounts = new Map<string, number>();
-  const eventsByTimestamp = new Map<Date, { value: number; status: string }>();
-
-  for (const event of events) {
-    const eventAny = event as any;
-    const status = eventAny._status || eventAny.status || 'NORMAL';
-    statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
-
-    // Extract field value using raw parameter code from top level of MongoDB document
-    const fieldValue = eventAny[setting.sochiotFieldName];
-    if (fieldValue !== undefined && fieldValue !== null) {
-      const numericValue = parseFloat(String(fieldValue));
-      if (!isNaN(numericValue)) {
-        numericValues.push(numericValue);
-        eventsByTimestamp.set(eventAny.createdAt, {
-          value: numericValue,
-          status,
-        });
-      }
-    }
+  const eventKey = setting.sochiotFieldName?.replace(/E$/, '');
+  for (const event of moduleEvents) {
+    const status = event._status || event.status || 'NORMAL';
+    statusCounts.set(status, (statusCounts.get(status) ?? 0) + 1);
+    const value = eventKey ? event[eventKey] : null;
+    const numericValue = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
+    if (Number.isFinite(numericValue)) numericValues.push(numericValue);
   }
-
-  return { numericValues, statusCounts, eventsByTimestamp };
+  return { numericValues, statusCounts };
 }
-*/
-
-/**
- * Aggregate numeric values in-memory from pre-fetched MongoDB events
- */
-function aggregateNumericValuesInMemory(
-  setting: any,
-  moduleEvents: any[]
-): {
-  numericValues: number[];
-  statusCounts: Map<string, number>;
-  eventsByTimestamp: Map<Date, { value: number; status: string }>;
-} {
-  const numericValues: number[] = [];
-  const statusCounts = new Map<string, number>();
-  const eventsByTimestamp = new Map<Date, { value: number; status: string }>();
-
-  if (!setting || !setting.moduleId) {
-    return { numericValues, statusCounts, eventsByTimestamp };
-  }
-
-  // Sort events by generated_at (device timestamp) to identify first and last values correctly
-  const sortedEvents = [...moduleEvents].sort((a, b) => {
-    return parseGeneratedAt(a).getTime() - parseGeneratedAt(b).getTime();
-  });
-
-  for (const event of sortedEvents) {
-    const eventAny = event as any;
-    const status = eventAny._status || eventAny.status || 'NORMAL';
-    statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
-
-    // Strip trailing 'E' from sochiotFieldName to match MongoDB event keys (e.g. 4,0FE -> 4,0F)
-    const eventKey = setting.sochiotFieldName ? setting.sochiotFieldName.replace(/E$/, '') : undefined;
-    const fieldValue = eventKey ? eventAny[eventKey] : undefined;
-    if (fieldValue !== undefined && fieldValue !== null) {
-      const numericValue = parseFloat(String(fieldValue));
-      if (!isNaN(numericValue)) {
-        numericValues.push(numericValue);
-        const timestamp = parseGeneratedAt(eventAny);
-        eventsByTimestamp.set(timestamp, {
-          value: numericValue,
-          status,
-        });
-      }
-    }
-  }
-
-  return { numericValues, statusCounts, eventsByTimestamp };
-}
-
 /**
  * Compute alarm state counts from status counts
  */
@@ -370,174 +242,58 @@ function computeAlarmCounts(statusCounts: Map<string, number>): {
   };
 }
 
-/**
- * Rollup telemetry for a single device-field pair
- */
-async function rollupDeviceField(
-  deviceId: number,
-  siteId: number,
-  sochiotDeviceId: number | null | undefined,
-  fieldKey: string,
+function stageSnapshot(
+  pair: RollupField,
   interval: SnapshotInterval,
   windowStart: Date,
   windowEnd: Date,
-  setting: any,
-  moduleEvents: any[],
-  previousSnapshot?: { lastValue: number | null; maxValue: number | null; avgValue: number | null; delta: number | null } | null
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    // 1. Process in-memory events
-    const { numericValues, statusCounts, eventsByTimestamp } = aggregateNumericValuesInMemory(
-      setting,
-      moduleEvents
-    );
+  moduleEvents: ClockedDeviceEvent[],
+  previousSnapshot: Awaited<ReturnType<TelemetrySnapshotRepository['findPreviousSnapshots']>>[number] | undefined,
+): StagedSnapshot | null {
+  const setting = pair.fieldDef;
+  const { numericValues, statusCounts } = aggregateNumericValuesInMemory(setting, moduleEvents);
+  if (numericValues.length === 0) return null;
 
-    // 2. If no numeric values, skip (no upsert)
-    if (numericValues.length === 0) {
-      logger.debug(`No numeric values for rollup`, {
-        deviceId,
-        fieldKey,
-        interval,
-        windowStart,
-      });
-      return { success: true };
-    }
-
-    // 3. Compute aggregates
-    const sum = numericValues.reduce((acc, val) => acc + val, 0);
-    const count = numericValues.length;
-    const avg = sum / count;
-    const min = Math.min(...numericValues);
-    const max = Math.max(...numericValues);
-
-    // Get first and last values by timestamp
-    const sortedEntries = Array.from(eventsByTimestamp.entries()).sort((a, b) => a[0].getTime() - b[0].getTime());
-    const firstValue = sortedEntries[0]?.[1]?.value ?? null;
-    const lastValue = sortedEntries[sortedEntries.length - 1]?.[1]?.value ?? null;
-    
-    const isCumulative = isCumulativeEnergyField(fieldKey, setting);
-    const maxCeiling = parseFloat((env as any).MAX_PLAUSIBLE_15MIN_DELTA_KWH || '500');
-    const glitchZeroThreshold = parseFloat((env as any).GLITCH_ZERO_THRESHOLD || '10');
-
-    let delta: number | null = null;
-    let sumValue: number | null = null;
-
-    if (isCumulative) {
-      const cumulativeDelta = calculateCumulativeDelta(
-        numericValues,
-        previousSnapshot,
-        { maxCeiling, glitchZeroThreshold }
-      );
-      delta = cumulativeDelta;
-      sumValue = cumulativeDelta;
-    } else {
-      // Instantaneous analog sensors (voltage, temp, pf, etc.): delta and sumValue are strictly null
-      delta = null;
-      sumValue = null;
-    }
-
-    // Check for silent mutation on re-run / late arrival
-    const existingSnapshot = await prisma.telemetrySnapshot.findUnique({
-      where: {
-        deviceId_fieldKey_interval_windowStart: {
-          deviceId: String(deviceId),
-          fieldKey,
-          interval,
-          windowStart,
-        },
-      },
-      select: {
-        avgValue: true,
-        delta: true,
-      },
-    });
-
-    if (existingSnapshot) {
-      const avgDiff = Math.abs((existingSnapshot.avgValue ?? 0) - avg);
-      const deltaDiff = Math.abs((existingSnapshot.delta ?? 0) - (delta ?? 0));
-      if (avgDiff > 0.001 || deltaDiff > 0.001) {
-        logger.info('[ROLLUP_RERUN_MUTATION] Historical snapshot altered by late events', {
-          deviceId,
-          fieldKey,
-          interval,
-          windowStart: windowStart.toISOString(),
-          oldAvg: existingSnapshot.avgValue,
-          newAvg: avg,
-          oldDelta: existingSnapshot.delta,
-          newDelta: delta,
-        });
-      }
-    }
-
-    // 4. Compute alarm counts
-    const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
-      computeAlarmCounts(statusCounts);
-
-    // 5. Upsert to PostgreSQL
-    await prisma.telemetrySnapshot.upsert({
-      where: {
-        deviceId_fieldKey_interval_windowStart: {
-          deviceId: String(deviceId),
-          fieldKey,
-          interval,
-          windowStart,
-        },
-      },
-      update: {
-        settingId: setting?.id ?? null,
-        sochiotDeviceId: sochiotDeviceId ?? undefined,
-        avgValue: avg,
-        minValue: min,
-        maxValue: max,
-        firstValue,
-        lastValue,
-        delta,
-        sumValue,
-        readingCount: count,
-        alarmState: dominantAlarmState,
-        alarmCount,
-        normalCount,
-        maintenanceCount,
-        sensorFaultCount,
-        updatedAt: new Date(),
-      },
-      create: {
-        siteId: String(siteId),
-        sochiotDeviceId: sochiotDeviceId ?? null,
-        deviceId: String(deviceId),
-        fieldKey,
-        settingId: setting?.id ?? null,
-        interval,
-        windowStart,
-        windowEnd,
-        avgValue: avg,
-        minValue: min,
-        maxValue: max,
-        firstValue,
-        lastValue,
-        delta,
-        sumValue,
-        readingCount: count,
-        alarmState: dominantAlarmState,
-        alarmCount,
-        normalCount,
-        maintenanceCount,
-        sensorFaultCount,
-      },
-    });
-
-    return { success: true };
-
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    logger.error(`Rollup failed for device-field pair`, {
-      deviceId,
-      fieldKey,
-      interval,
-      error: errorMessage,
-    });
-    return { success: false, error: errorMessage };
+  let sum = 0;
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  for (const value of numericValues) {
+    sum += value;
+    minValue = Math.min(minValue, value);
+    maxValue = Math.max(maxValue, value);
   }
+  const delta = isCumulativeEnergyField(pair.fieldKey, setting)
+    ? calculateCumulativeDelta(numericValues, previousSnapshot, {
+      maxCeiling: parseFloat((env as any).MAX_PLAUSIBLE_15MIN_DELTA_KWH || '500'),
+      glitchZeroThreshold: parseFloat((env as any).GLITCH_ZERO_THRESHOLD || '10'),
+    })
+    : null;
+  const { alarmCount, normalCount, maintenanceCount, sensorFaultCount, dominantAlarmState } =
+    computeAlarmCounts(statusCounts);
+
+  return {
+    siteId: String(pair.siteId),
+    internalDeviceId: String(pair.deviceId),
+    fieldKey: pair.fieldKey,
+    externalDeviceId: pair.sochiotDeviceId,
+    settingId: setting.id,
+    interval,
+    windowStart,
+    windowEnd,
+    avgValue: sum / numericValues.length,
+    minValue,
+    maxValue,
+    firstValue: numericValues[0],
+    lastValue: numericValues[numericValues.length - 1],
+    delta,
+    sumValue: delta,
+    readingCount: numericValues.length,
+    alarmState: dominantAlarmState,
+    alarmCount,
+    normalCount,
+    maintenanceCount,
+    sensorFaultCount,
+  };
 }
 
 /**
@@ -552,10 +308,13 @@ export async function runTelemetryRollup(
   preFetchedPairs?: RollupField[]
 ): Promise<RollupStats> {
   const startTime = Date.now();
+  const token = randomUUID();
+  let releaseClaims = false;
   const stats: RollupStats = {
     totalPairs: 0,
     succeeded: 0,
     failed: 0,
+    superseded: 0,
     durationMs: 0,
     errors: [],
   };
@@ -583,34 +342,31 @@ export async function runTelemetryRollup(
       : getTimeWindow(interval);
     logger.info(`Time window: ${windowStart.toISOString()} - ${windowEnd.toISOString()}`);
 
-    // If this is a custom range (resync), delete existing data first
-    if (customStart && customEnd && deviceFieldPairs.length > 0) {
-      const deviceIds = Array.from(new Set(deviceFieldPairs.map(p => String(p.deviceId))));
-      const deleted = await prisma.telemetrySnapshot.deleteMany({
-        where: {
-          interval,
-          windowStart: {
-            gte: windowStart,
-            lt: windowEnd
-          },
-          deviceId: { in: deviceIds }
-        }
-      });
-      logger.info(`Deleted ${deleted.count} existing telemetry snapshots for interval ${interval} in window`);
+    const pairsByDevice = new Map<string, RollupField[]>();
+    for (const pair of deviceFieldPairs) {
+      const deviceId = String(pair.deviceId);
+      const pairs = pairsByDevice.get(deviceId) ?? [];
+      pairs.push(pair);
+      pairsByDevice.set(deviceId, pairs);
     }
 
-    const eventsBySource = new Map<string, any[]>();
+    releaseClaims = true;
+    await snapshotRepository.claimBuckets([...pairsByDevice.keys()], interval, windowStart, token);
+
+    const eventsByModule = new Map<number, ClockedDeviceEvent[]>();
     for (const source of rollupModuleGroups(deviceFieldPairs)) {
-      const chunkEvents = await DeviceEventModel.find({
-        ...source,
-        generated_at: { $gte: windowStart.getTime(), $lt: windowEnd.getTime() },
-      }).lean();
+      const start = windowStart.getTime(), end = windowEnd.getTime();
+      const chunkEvents = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
+        { $match: { ...source, ...telemetryTimeCandidates('generated_at', start, end) } },
+        ...telemetryClockStages,
+        { $match: { eventTimeMs: { $gte: start, $lt: end } } },
+        { $sort: telemetryEventOrder },
+      ]).read('primary').allowDiskUse(true).exec();
 
       for (const event of chunkEvents) {
-        const key = telemetrySourceKey(event.location_id, event.module_id);
-        const events = eventsBySource.get(key) ?? [];
+        const events = eventsByModule.get(event.module_id) ?? [];
         events.push(event);
-        eventsBySource.set(key, events);
+        eventsByModule.set(event.module_id, events);
       }
     }
 
@@ -622,78 +378,42 @@ export async function runTelemetryRollup(
       : 24 * 60 * 60 * 1000;
     const previousWindowStart = new Date(windowStart.getTime() - intervalMs);
 
-    const uniqueDeviceIds = Array.from(new Set(deviceFieldPairs.map(p => String(p.deviceId))));
-    const previousSnapshots = await prisma.telemetrySnapshot.findMany({
-      where: {
-        interval,
-        windowStart: previousWindowStart,
-        deviceId: { in: uniqueDeviceIds },
-      },
-      select: {
-        deviceId: true,
-        fieldKey: true,
-        lastValue: true,
-        maxValue: true,
-        avgValue: true,
-        delta: true,
-      },
-    });
+    const previousSnapshots = await snapshotRepository.findPreviousSnapshots(
+      [...pairsByDevice.keys()], interval, previousWindowStart,
+    );
+    const previousByField = new Map(previousSnapshots.map(snapshot => [
+      [snapshot.siteId, snapshot.internalDeviceId, snapshot.fieldKey].join('_'), snapshot,
+    ]));
 
-    const previousSnapshotMap = new Map<string, { lastValue: number | null; maxValue: number | null; avgValue: number | null; delta: number | null }>();
-    for (const snap of previousSnapshots) {
-      previousSnapshotMap.set(`${snap.deviceId}_${snap.fieldKey}`, snap);
-    }
-
-    // Process pairs with controlled concurrency limit (30 workers) to prevent Prisma pool exhaustion
-    const CONCURRENCY_LIMIT = 30;
-    const results: PromiseSettledResult<{ success: boolean; error?: string }>[] = [];
-    for (let i = 0; i < deviceFieldPairs.length; i += CONCURRENCY_LIMIT) {
-      const chunk = deviceFieldPairs.slice(i, i + CONCURRENCY_LIMIT);
-      const chunkResults = await Promise.allSettled(
-        chunk.map(pair => {
-          const moduleEvents = eventsBySource.get(telemetrySourceKey(pair.locationId, pair.moduleId)) ?? [];
-          const prevSnap = previousSnapshotMap.get(`${pair.deviceId}_${pair.fieldKey}`) || null;
-          return rollupDeviceField(
-            pair.deviceId,
-            pair.siteId,
-            pair.sochiotDeviceId,
-            pair.fieldKey,
-            interval,
-            windowStart,
-            windowEnd,
-            pair.fieldDef,
-            moduleEvents,
-            prevSnap
-          );
-        })
-      );
-      results.push(...chunkResults);
-    }
-
-    // Count results
-    for (let i = 0; i < results.length; i++) {
-      const result = results[i];
-      const pair = deviceFieldPairs[i];
-
-      if (result.status === 'fulfilled') {
-        if (result.value.success) {
-          stats.succeeded++;
-        } else {
-          stats.failed++;
-          stats.errors.push({
-            deviceId: pair.deviceId,
-            fieldKey: pair.fieldKey,
-            error: result.value.error || 'Unknown error',
+    // Leave room in the PostgreSQL pool for HTTP requests while publishing buckets.
+    const devices = [...pairsByDevice.entries()];
+    const PUBLISH_CONCURRENCY = 4;
+    for (let offset = 0; offset < devices.length; offset += PUBLISH_CONCURRENCY) {
+      await Promise.all(devices.slice(offset, offset + PUBLISH_CONCURRENCY).map(async ([deviceId, pairs]) => {
+        try {
+          const staged = pairs.flatMap(pair => {
+            const moduleEvents = eventsByModule.get(pair.moduleId) ?? [];
+            const previous = previousByField.get([pair.siteId, deviceId, pair.fieldKey].join('_'));
+            const snapshot = stageSnapshot(pair, interval, windowStart, windowEnd, moduleEvents, previous);
+            return snapshot ? [snapshot] : [];
           });
+          const result = await snapshotRepository.publishBucket(
+            { deviceId, interval, windowStart }, token, pairs.map(pair => pair.fieldKey), staged,
+          );
+          if (result === 'superseded') {
+            stats.superseded += pairs.length;
+            return;
+          }
+          if (result === 'incomplete') throw new Error('Previously published fields have no replacement readings');
+          stats.succeeded += pairs.length;
+        } catch (error) {
+          stats.failed += pairs.length;
+          const message = error instanceof Error ? error.message : String(error);
+          for (const pair of pairs) {
+            stats.errors.push({ deviceId: pair.deviceId, fieldKey: pair.fieldKey, error: message });
+          }
         }
-      } else {
-        stats.failed++;
-        stats.errors.push({
-          deviceId: pair.deviceId,
-          fieldKey: pair.fieldKey,
-          error: result.reason?.message || 'Promise rejected',
-        });
-      }
+      }));
     }
 
     stats.durationMs = Date.now() - startTime;
@@ -702,6 +422,7 @@ export async function runTelemetryRollup(
       totalPairs: stats.totalPairs,
       succeeded: stats.succeeded,
       failed: stats.failed,
+      superseded: stats.superseded,
       durationMs: stats.durationMs,
     });
 
@@ -736,125 +457,99 @@ export async function runTelemetryRollup(
     stats.durationMs = Date.now() - startTime;
     logger.error(`Fatal error during telemetry rollup for ${interval}`, { error });
     throw error;
+  } finally {
+    if (releaseClaims) {
+      await snapshotRepository.releaseClaims(token).catch(error => {
+        logger.warn('Unable to release unfinished telemetry rollup claims', { error });
+      });
+    }
   }
 }
 
 /**
- * Auto-resync: detect recently-arrived memory-card events (eventSync=1)
- * and re-rollup the time windows their generated_at timestamps cover.
- *
- * Runs on a schedule (e.g. every 15 min). Only looks at memory-card events
- * that were *received* in the last polling window (created_at_timestamp)
- * but whose *device timestamp* (generated_at) falls in the past.
- *
- * Caps lookback at AUTO_RESYNC_WINDOW_DAYS from env.
+ * Replay completed IST buckets for late arrivals. The arrival checkpoint is
+ * exclusive at the upper bound and advances only after successful publication.
  */
 export async function checkAndAutoResync(): Promise<void> {
-  const maxLookbackMs = env.AUTO_RESYNC_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
   const now = Date.now();
-  // Only look at memory-card events that arrived in the last 20 minutes
-  // (slight overlap with 15-min schedule to avoid gaps)
-  const recentCutoff = now - 20 * 60 * 1000;
+  const arrivalCutoff = now - 2 * minute;
+  const scanStart = await snapshotRepository.getLateReplayCheckpoint(new Date(arrivalCutoff - 20 * minute));
+  const scanEnd = new Date(Math.min(arrivalCutoff, scanStart.getTime() + hour));
+  if (scanEnd <= scanStart) return;
 
-  try {
-    const lateArrivalThreshold = 15 * 60 * 1000;
-    const activePairs = await getActiveDevicesWithGraphableFields();
-    const lateSources = new Set<string>();
-    let eventCount = 0;
-    let minGenerated = Infinity;
-    let maxGenerated = -Infinity;
-    for (const source of rollupModuleGroups(activePairs)) {
-      const events = await DeviceEventModel.find({
-        ...source,
-        created_at_timestamp: { $gte: recentCutoff },
-        $or: [
-          { eventSync: 1 },
-          { generated_at: { $lt: now - lateArrivalThreshold } },
-        ],
-      }).select({ generated_at: 1, location_id: 1, module_id: 1, _id: 0 }).lean();
-
-      for (const event of events) {
-        const generated = event.generated_at;
-        if (!isTelemetrySourceId(generated)) continue;
-        lateSources.add(telemetrySourceKey(event.location_id, event.module_id));
-        minGenerated = Math.min(minGenerated, generated);
-        maxGenerated = Math.max(maxGenerated, generated);
-        eventCount++;
-      }
-    }
-
-    if (eventCount === 0) {
-      logger.debug('Auto-resync: no mapped late events found');
-      return;
-    }
-
-    // Cap lookback
-    const oldestAllowed = now - maxLookbackMs;
-    if (minGenerated < oldestAllowed) {
-      logger.warn(`Auto-resync: capping lookback from ${new Date(minGenerated).toISOString()} to ${new Date(oldestAllowed).toISOString()} (${env.AUTO_RESYNC_WINDOW_DAYS} day limit)`);
-      minGenerated = oldestAllowed;
-    }
-
-    // Align to IST 15-min boundaries
-    const rangeStartIST = toIST(new Date(minGenerated));
-    rangeStartIST.setUTCMinutes(Math.floor(rangeStartIST.getUTCMinutes() / 15) * 15, 0, 0);
-    const alignedStart = toUTC(rangeStartIST);
-
-    const rangeEndIST = toIST(new Date(maxGenerated));
-    rangeEndIST.setUTCMinutes(Math.ceil(rangeEndIST.getUTCMinutes() / 15) * 15, 0, 0);
-    const alignedEnd = toUTC(rangeEndIST);
-
-    logger.info(`Auto-resync: re-rolling ${eventCount} mapped late events covering ${alignedStart.toISOString()} - ${alignedEnd.toISOString()}`);
-
-    const affectedDevices = new Set(activePairs
-      .filter(pair => lateSources.has(telemetrySourceKey(pair.locationId, pair.moduleId)))
-      .map(pair => pair.deviceId));
-    const deviceFieldPairs = activePairs.filter(pair => affectedDevices.has(pair.deviceId));
-
-    // Re-rollup 15-min windows
-    const batchMs = 15 * 60 * 1000;
-    let cursor = new Date(alignedStart);
-    while (cursor.getTime() < alignedEnd.getTime()) {
-      const batchEnd = new Date(Math.min(cursor.getTime() + batchMs, alignedEnd.getTime()));
-      try {
-        await runTelemetryRollup(SnapshotInterval.MIN_15, cursor, batchEnd, undefined, deviceFieldPairs);
-      } catch (err) {
-        logger.error(`Auto-resync: 15-min rollup failed for ${cursor.toISOString()}`, err);
-      }
-      cursor = batchEnd;
-    }
-
-    // Re-rollup hourly windows - ONLY completed 1-hour windows
-    const maxEndMs = Math.min(alignedEnd.getTime(), now);
-    const hourlyStartIST = toIST(new Date(alignedStart));
-    hourlyStartIST.setUTCMinutes(0, 0, 0);
-    let hourlyCursor = toUTC(hourlyStartIST);
-    while (hourlyCursor.getTime() + 60 * 60 * 1000 <= maxEndMs) {
-      const hourlyEnd = new Date(hourlyCursor.getTime() + 60 * 60 * 1000);
-      try {
-        await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyCursor, hourlyEnd, undefined, deviceFieldPairs);
-      } catch (err) {
-        logger.error(`Auto-resync: hourly rollup failed for ${hourlyCursor.toISOString()}`, err);
-      }
-      hourlyCursor = hourlyEnd;
-    }
-
-    // Re-rollup daily windows - ONLY completed 24-hour days
-    const dailyStartIST = toIST(new Date(alignedStart));
-    dailyStartIST.setUTCHours(0, 0, 0, 0);
-    let dailyCursor = toUTC(dailyStartIST);
-    while (dailyCursor.getTime() + 24 * 60 * 60 * 1000 <= maxEndMs) {
-      const dailyEnd = new Date(dailyCursor.getTime() + 24 * 60 * 60 * 1000);
-      try {
-        await runTelemetryRollup(SnapshotInterval.DAILY, dailyCursor, dailyEnd, undefined, deviceFieldPairs);
-      } catch (err) {
-        logger.error(`Auto-resync: daily rollup failed for ${dailyCursor.toISOString()}`, err);
-      }
-      dailyCursor = dailyEnd;
-    }
-
-    logger.info('Auto-resync: completed successfully');
-  } catch (error) {
-    logger.error('Auto-resync: fatal error', { error });
+  const activePairs = await getActiveDevicesWithGraphableFields();
+  const devicesByModule = new Map<number, Set<number>>();
+  const pairsByDevice = new Map<number, RollupField[]>();
+  for (const pair of activePairs) {
+    const devices = devicesByModule.get(pair.moduleId) ?? new Set<number>();
+    devices.add(pair.deviceId);
+    devicesByModule.set(pair.moduleId, devices);
+    const pairs = pairsByDevice.get(pair.deviceId) ?? [];
+    pairs.push(pair);
+    pairsByDevice.set(pair.deviceId, pairs);
   }
+
+  const intervals = [
+    [SnapshotInterval.MIN_15, 15 * minute],
+    [SnapshotInterval.HOURLY, hour],
+    [SnapshotInterval.DAILY, day],
+  ] as const;
+  const buckets = new Map<string, { interval: SnapshotInterval; start: number; end: number; devices: Set<number> }>();
+  const bucketStart = (timestamp: number, duration: number) =>
+    Math.floor((timestamp + IST_OFFSET_MS) / duration) * duration - IST_OFFSET_MS;
+  const cumulativeDevices = new Set(activePairs
+    .filter(pair => isCumulativeEnergyField(pair.fieldKey, pair.fieldDef))
+    .map(pair => pair.deviceId));
+
+  function scheduleBucket(interval: SnapshotInterval, start: number, duration: number, device: number) {
+    const end = start + duration;
+    if (end > now) return;
+    const key = `${interval}:${start}`;
+    const bucket = buckets.get(key) ?? { interval, start, end, devices: new Set<number>() };
+    bucket.devices.add(device);
+    buckets.set(key, bucket);
+  }
+
+  for (const source of rollupModuleGroups(activePairs)) {
+    const start = scanStart.getTime(), end = scanEnd.getTime();
+    const events = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
+      { $match: { ...source, ...telemetryTimeCandidates('created_at_timestamp', start, end) } },
+      ...telemetryClockStages,
+      { $match: {
+        arrivalTimeMs: { $gte: start, $lt: end },
+        eventTimeMs: { $gte: now - env.AUTO_RESYNC_WINDOW_DAYS * day, $lt: bucketStart(now, 15 * minute) },
+      } },
+      { $project: { eventTimeMs: 1, arrivalTimeMs: 1, eventSync: 1, module_id: 1, _id: 0 } },
+    ]).read('primary').exec();
+
+    for (const event of events) {
+      const generated = event.eventTimeMs;
+      const arrival = event.arrivalTimeMs;
+      const devices = devicesByModule.get(event.module_id);
+      if (!devices || !isTelemetrySourceId(generated) || !isTelemetrySourceId(arrival)) continue;
+      if (event.eventSync !== 1 && arrival < bucketStart(generated, 15 * minute) + 15 * minute) continue;
+
+      for (const [interval, duration] of intervals) {
+        const start = bucketStart(generated, duration);
+        for (const device of devices) {
+          scheduleBucket(interval, start, duration, device);
+          if (cumulativeDevices.has(device)) scheduleBucket(interval, start + duration, duration, device);
+        }
+      }
+    }
+  }
+
+  for (const { interval, start, end, devices } of [...buckets.values()].sort((a, b) => a.start - b.start)) {
+    const pairs = [...devices].flatMap(device => pairsByDevice.get(device) ?? []);
+    const result = await runTelemetryRollup(interval, new Date(start), new Date(end), undefined, pairs);
+    if (result.failed || result.superseded) {
+      throw new Error(`Late replay did not publish ${interval} starting ${new Date(start).toISOString()}`);
+    }
+  }
+
+  await snapshotRepository.advanceLateReplayCheckpoint(scanStart, scanEnd);
+  logger.info('Auto-resync arrival range processed', { scanStart, scanEnd, buckets: buckets.size });
 }

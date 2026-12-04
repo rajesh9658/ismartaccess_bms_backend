@@ -22,6 +22,8 @@ import { redis, redisKey } from '../../config/redis';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 import { getDeviceById, getDeviceDetails, BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
+import { telemetryClockStages } from '../../mongo/telemetry-clock';
+import type { ClockedDeviceEvent } from '../../mongo/telemetry-clock';
 import { isTelemetrySourceId } from '../../mongo/telemetry-source';
 import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
 import dayjs from 'dayjs';
@@ -1320,8 +1322,6 @@ export class DeviceService {
 
         // Step 1: Get all devices for this site with their settings and sochiotMeta
         const devices = await this.repository.findDevicesForRecentEvents(siteId);
-        const locationId = devices[0]?.site?.sochiotLocationId;
-        if (!isTelemetrySourceId(locationId)) return { data: [], total: 0 };
 
         // Step 2: Collect moduleIds from device settings
         const moduleIdSet = new Set<number>();
@@ -1359,8 +1359,8 @@ export class DeviceService {
 
         // Step 3: Query MongoDB for recent events matching these moduleIds
         // Cache event count in Redis for 60s to prevent full historical index scans on every poll
-        const filter = { location_id: locationId, module_id: { $in: allModuleIds } };
-        const countCacheKey = redisKey('site_events_count', 'v2', String(siteId), String(locationId));
+        const filter = { module_id: { $in: allModuleIds } };
+        const countCacheKey = redisKey('site_events_count', 'v3', String(siteId));
         let cachedTotal: number | null = null;
         try {
             const countStr = await redis.get(countCacheKey);
@@ -1412,8 +1412,7 @@ export class DeviceService {
         }
 
         // Redis cache check after access authorization
-        const locationId = device.site?.sochiotLocationId;
-        const cacheKey = redisKey('dev_latest_events', 'v2', String(device.siteId), String(device.id), String(locationId ?? 0));
+        const cacheKey = redisKey('dev_latest_events', 'v4', String(device.siteId), String(device.id));
         try {
             const cached = await redis.get(cacheKey);
             if (cached) {
@@ -1449,36 +1448,37 @@ export class DeviceService {
 
         const moduleIds = Array.from(moduleIdSet).filter(isTelemetrySourceId);
         const buildingName = device.building?.name || device.asset?.name || null;
-        const fallbackLocationId = isTelemetrySourceId(locationId) ? locationId : null;
 
-        // 3. Fetch each module's latest event inside the device site's source location.
-        const eventMap = new Map<number, Record<string, any>>();
-        if (fallbackLocationId !== null && moduleIds.length > 0) {
+        // 3. Fetch each module's latest event by its upstream module ID.
+        const eventMap = new Map<number, ClockedDeviceEvent>();
+        if (moduleIds.length > 0) {
             let projection: Record<string, 1> | undefined;
             if (settings.length > 0) {
-                projection = { module_id: 1, createdAt: 1, generated_at: 1, module_type: 1 };
+                projection = { module_id: 1, eventTimeMs: 1, arrivalTimeMs: 1, module_type: 1, location_id: 1 };
                 for (const setting of settings) {
                     if (setting.sochiotFieldName) {
                         projection[setting.sochiotFieldName] = 1;
+                        projection[setting.sochiotFieldName.replace(/E$/, '')] = 1;
                     }
                 }
             }
 
-            const eventDocs = await Promise.all(
-                moduleIds.map((mId) =>
-                    DeviceEventModel.findOne({ location_id: fallbackLocationId, module_id: mId }, projection)
-                        .sort({ createdAt: -1 })
-                        .lean()
-                        .exec()
-                )
-            );
-
-            eventDocs.forEach((doc, idx) => {
-                if (doc) {
-                    eventMap.set(moduleIds[idx], doc as Record<string, any>);
-                }
-            });
+            const query = DeviceEventModel.aggregate<ClockedDeviceEvent>([
+                { $match: { module_id: { $in: moduleIds } } },
+                ...telemetryClockStages,
+                { $match: { eventTimeMs: { $gt: 0 } } },
+                ...(projection ? [{ $project: projection }] : []),
+                { $sort: { eventTimeMs: -1, arrivalTimeMs: -1, _id: -1 } },
+                { $group: { _id: '$module_id', event: { $first: '$$ROOT' } } },
+                { $replaceRoot: { newRoot: '$event' } },
+            ]);
+            for (const event of await query.allowDiskUse(true).exec()) {
+                eventMap.set(event.module_id, event);
+            }
         }
+
+        const sourceLocations = new Set([...eventMap.values()].map(event => event.location_id));
+        const sourceLocation = sourceLocations.size === 1 ? sourceLocations.values().next().value : null;
 
         // 4. Parse settings with latest MongoDB events
         let latestOverallTimestamp = 0;
@@ -1487,16 +1487,14 @@ export class DeviceService {
         if (settings.length > 0) {
             parsedFields = settings.map((setting) => {
                 const event = setting.moduleId ? eventMap.get(setting.moduleId) : null;
-                const eventTime = event
-                    ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
-                    : 0;
+                const eventTime = event?.eventTimeMs ?? 0;
 
                 if (eventTime > latestOverallTimestamp) {
                     latestOverallTimestamp = eventTime;
                 }
 
-                const hasValue = event && event[setting.sochiotFieldName] !== undefined && event[setting.sochiotFieldName] !== null;
-                const currentValue = hasValue ? event[setting.sochiotFieldName] : null;
+                const currentValue = event?.[setting.sochiotFieldName] ?? event?.[setting.sochiotFieldName?.replace(/E$/, '')] ?? null;
+                const hasValue = currentValue !== null;
 
                 return {
                     id: setting.id,
@@ -1517,7 +1515,7 @@ export class DeviceService {
                 const event = eventMap.get(mId);
                 if (!event) continue;
 
-                const eventTime = event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0);
+                const eventTime = event.eventTimeMs;
                 if (eventTime > latestOverallTimestamp) {
                     latestOverallTimestamp = eventTime;
                 }
@@ -1543,9 +1541,7 @@ export class DeviceService {
         // Summary of modules
         const moduleSummaries = moduleIds.map((mId) => {
             const event = eventMap.get(mId);
-            const mTime = event
-                ? (event.generated_at || (event.createdAt ? new Date(event.createdAt).getTime() : 0))
-                : 0;
+            const mTime = event?.eventTimeMs ?? 0;
             return {
                 moduleId: mId,
                 moduleType: event?.module_type || 'general',
@@ -1571,7 +1567,7 @@ export class DeviceService {
                     assetType: device.asset.assetType,
                 }
                 : null,
-            locationId: fallbackLocationId,
+            locationId: isTelemetrySourceId(sourceLocation) ? sourceLocation : null,
             lastEventTime: latestOverallTimestamp || null,
             lastEventTimeFormatted: latestOverallTimestamp ? dayjs(latestOverallTimestamp).format('DD MMM YYYY hh:mm a') : null,
             fields: parsedFields,

@@ -4,7 +4,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { EXCLUDED_MODULE_TYPES } from './raw-telemetry.dto';
 import { isTelemetrySourceId } from '../../mongo/telemetry-source';
 
-interface DeviceModule {
+export interface DeviceModule {
   deviceId: number;
   sochiotDeviceIds: number[];
   siteId: number | null;
@@ -13,18 +13,19 @@ interface DeviceModule {
   moduleNumber?: string | number | null;
 }
 
+interface RawTelemetryBatch {
+  siteId: number;
+  deviceId: number;
+  moduleId: number;
+  createdAt: Date;
+  data: Prisma.InputJsonObject;
+  events: ReadonlyMap<string, Prisma.InputJsonObject>;
+}
+
 /**
  * Raw Telemetry repository - data access layer
  */
 export class RawTelemetryRepository {
-  async getTelemetryLocationId(siteId: number) {
-    const site = await prisma.site.findUnique({
-      where: { id: siteId, isActive: true },
-      select: { sochiotLocationId: true },
-    });
-    return site?.sochiotLocationId ?? null;
-  }
-
   /**
    * Get all devices with their module IDs from sochiotMeta
    * Filters out excluded module types
@@ -33,6 +34,7 @@ export class RawTelemetryRepository {
     const devices = await prisma.device.findMany({
       where: {
         siteId,
+        site: { isActive: true },
         isActive: true,
         sochiotMeta: { not: Prisma.DbNull },
       },
@@ -78,7 +80,7 @@ export class RawTelemetryRepository {
    */
   async getDeviceModules(deviceId: number, siteId: number): Promise<DeviceModule[]> {
     const device = await prisma.device.findUnique({
-      where: { id: deviceId, siteId },
+      where: { id: deviceId, siteId, site: { isActive: true } },
       select: {
         id: true,
         sochiotDeviceIds: true,
@@ -109,54 +111,41 @@ export class RawTelemetryRepository {
       }));
   }
 
-  /**
-   * Check if raw telemetry already exists for a time window
-   */
-  async rawTelemetryExists(
-    siteId: number,
-    deviceId: number,
-    moduleId: number,
-    windowStart: Date,
-    windowEnd: Date
-  ): Promise<boolean> {
-    const count = await prisma.rawTelemetry.count({
-      where: {
-        siteId,
-        deviceId,
-        moduleId,
-        createdAt: {
-          gt: windowStart,
-          lte: windowEnd,
-        },
-      },
+  async saveRawTelemetryBatch(batch: RawTelemetryBatch): Promise<number> {
+    const { siteId, deviceId, moduleId, createdAt, data, events } = batch;
+    if (events.size === 0) return 0;
+
+    const scope = { siteId, deviceId, moduleId };
+    const sourceEventIds = [...events.keys()].sort();
+    return prisma.$transaction(async tx => {
+      const { id } = await tx.rawTelemetry.create({
+        data: { ...scope, createdAt, data },
+        select: { id: true },
+      });
+      const insertedIds = new Set<string>();
+      for (let offset = 0; offset < sourceEventIds.length; offset += 1000) {
+        const inserted = await tx.rawTelemetrySourceEvent.createManyAndReturn({
+          data: sourceEventIds.slice(offset, offset + 1000)
+            .map(sourceEventId => ({ ...scope, sourceEventId, rawTelemetryId: id })),
+          select: { sourceEventId: true },
+          skipDuplicates: true,
+        });
+        for (const { sourceEventId } of inserted) insertedIds.add(sourceEventId);
+      }
+
+      if (insertedIds.size === 0) {
+        await tx.rawTelemetry.delete({ where: { id } });
+        return 0;
+      }
+
+      const readings = [...events].filter(([sourceEventId]) => insertedIds.has(sourceEventId))
+        .map(([, event]) => event);
+      await tx.rawTelemetry.update({
+        where: { id },
+        data: { data: { ...data, eventCount: readings.length, events: readings } },
+      });
+      return readings.length;
     });
-    return count > 0;
-  }
-
-  /**
-   * Save raw telemetry data in batch
-   */
-  async saveRawTelemetryBatch(data: Array<{
-    siteId: number;
-    deviceId: number;
-    moduleId: number;
-    data: any;
-    createdAt: Date;
-  }>) {
-    if (data.length === 0) return { count: 0 };
-
-    const result = await prisma.rawTelemetry.createMany({
-      data: data.map(item => ({
-        siteId: item.siteId,
-        deviceId: item.deviceId,
-        moduleId: item.moduleId,
-        data: item.data,
-        createdAt: item.createdAt,
-      })),
-      skipDuplicates: true,
-    });
-
-    return result;
   }
 
   /**
@@ -231,24 +220,4 @@ export class RawTelemetryRepository {
     });
   }
 
-  /**
-   * Delete raw telemetry for a specific device in a time range
-   */
-  async deleteDeviceRawTelemetry(
-    siteId: number,
-    deviceId: number,
-    from: Date,
-    to: Date
-  ) {
-    return prisma.rawTelemetry.deleteMany({
-      where: {
-        siteId,
-        deviceId,
-        createdAt: {
-          gte: from,
-          lte: to,
-        },
-      },
-    });
-  }
 }

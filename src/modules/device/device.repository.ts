@@ -1006,6 +1006,14 @@ export class DeviceRepository {
     });
   }
 
+  async findActiveSitesForModule(moduleId: number) {
+    return prisma.site.findMany({
+      where: { isActive: true, devices: { some: { isActive: true, settings: { some: { moduleId, isActive: true } } } } },
+      select: { id: true, name: true },
+      take: 2,
+    });
+  }
+
   async findDevicesForRecentEvents(siteId: number) {
     return prisma.device.findMany({
       where: { siteId, isActive: true },
@@ -1014,7 +1022,6 @@ export class DeviceRepository {
         name: true,
         sochiotDeviceIds: true,
         sochiotMeta: true,
-        site: { select: { sochiotLocationId: true } },
         settings: {
           select: { moduleId: true },
         },
@@ -1045,7 +1052,6 @@ export class DeviceRepository {
         assetId: true,
         siteId: true,
         sochiotMeta: true,
-        site: { select: { sochiotLocationId: true } },
         building: { select: { name: true } },
         asset: { select: { id: true, name: true, assetType: true } },
         settings: {

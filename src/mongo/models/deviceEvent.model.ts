@@ -18,7 +18,7 @@ const deviceEventSchema = new mongoose.Schema(
   {
     module_id: { type: Number, required: true },
     device_id: { type: String, required: true },
-    location_id: { type: Number, required: true },
+    location_id: { type: Number },
     event_type: { type: String },
     module_type: { type: String },
     _status: { type: String },

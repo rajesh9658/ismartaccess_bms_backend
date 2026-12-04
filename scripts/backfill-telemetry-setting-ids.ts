@@ -60,7 +60,7 @@ async function backfillTelemetrySettingIds() {
           SELECT ts.id AS snapshot_id, ds.id AS setting_id
           FROM telemetry_snapshots ts
           JOIN device_settings ds 
-            ON ds."deviceId" = CAST(ts."deviceId" AS INTEGER)
+            ON ds."deviceId" = CAST(ts."internalDeviceId" AS INTEGER)
            AND ds."sochiotFieldName" = ts."fieldKey"
           WHERE ts."settingId" IS NULL
           LIMIT ${BATCH_SIZE}

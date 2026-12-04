@@ -337,7 +337,7 @@ export class TelemetryService {
     for (const snapshot of snapshots) {
       const val = snapshot.delta !== null && snapshot.delta !== undefined ? snapshot.delta : snapshot.sumValue;
       if (val !== null && val !== undefined) {
-        const devId = String(snapshot.deviceId);
+        const devId = snapshot.internalDeviceId;
         deviceTotals.set(devId, (deviceTotals.get(devId) || 0) + val);
       }
     }
@@ -438,6 +438,16 @@ export class TelemetryService {
 
     let succeeded = 0;
     let failed = 0;
+    const replayWindow = async (interval: SnapshotInterval, start: Date, end: Date) => {
+      try {
+        const result = await runTelemetryRollup(interval, start, end, targetDeviceId, deviceFieldPairs);
+        succeeded += result.succeeded;
+        failed += result.failed + result.superseded;
+      } catch (err) {
+        failed += Math.max(1, deviceFieldPairs.length);
+        logger.error('Telemetry resync window failed', { interval, start, error: err });
+      }
+    };
 
     for (let i = 0; i < totalIntervals; i++) {
       const intervalStart = new Date(currentStart);
@@ -446,56 +456,31 @@ export class TelemetryService {
         toDate.getTime()
       ));
 
-      try {
-        const rollupResult = await runTelemetryRollup(
-          SnapshotInterval.MIN_15,
-          intervalStart,
-          intervalEnd,
-          targetDeviceId,
-          deviceFieldPairs
-        );
-        succeeded += rollupResult.succeeded;
-        failed += rollupResult.failed;
-      } catch (err) {
-        logger.error(`Error during telemetry resync interval batch ${i}`, err);
-        failed++;
-      }
-
+      await replayWindow(SnapshotInterval.MIN_15, intervalStart, intervalEnd);
       currentStart = new Date(intervalEnd);
     }
 
-    try {
-      // Align hourly windows to IST boundaries - ONLY completed 1-hour windows
-      let hourlyStart = new Date(fromDate);
-      {
-        const hIST = new Date(hourlyStart.getTime() + IST_OFFSET_MS);
-        hIST.setUTCMinutes(0, 0, 0);
-        hourlyStart.setTime(hIST.getTime() - IST_OFFSET_MS);
-      }
-      while (hourlyStart.getTime() + 60 * 60 * 1000 <= toDate.getTime()) {
-        const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
-        await runTelemetryRollup(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd, targetDeviceId, deviceFieldPairs);
-        hourlyStart = hourlyEnd;
-      }
+    // Align higher intervals to completed IST buckets.
+    const hourlyStartIST = new Date(fromDate.getTime() + IST_OFFSET_MS);
+    hourlyStartIST.setUTCMinutes(0, 0, 0);
+    let hourlyStart = new Date(hourlyStartIST.getTime() - IST_OFFSET_MS);
+    while (hourlyStart.getTime() + 60 * 60 * 1000 <= toDate.getTime()) {
+      const hourlyEnd = new Date(hourlyStart.getTime() + 60 * 60 * 1000);
+      await replayWindow(SnapshotInterval.HOURLY, hourlyStart, hourlyEnd);
+      hourlyStart = hourlyEnd;
+    }
 
-      // Align daily windows to IST midnight - ONLY completed 24-hour days
-      let dailyStart = new Date(fromDate);
-      {
-        const dIST = new Date(dailyStart.getTime() + IST_OFFSET_MS);
-        dIST.setUTCHours(0, 0, 0, 0);
-        dailyStart.setTime(dIST.getTime() - IST_OFFSET_MS);
-      }
-      while (dailyStart.getTime() + 24 * 60 * 60 * 1000 <= toDate.getTime()) {
-        const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
-        await runTelemetryRollup(SnapshotInterval.DAILY, dailyStart, dailyEnd, targetDeviceId, deviceFieldPairs);
-        dailyStart = dailyEnd;
-      }
-    } catch (err) {
-      logger.error('Error during higher interval telemetry rollup resync', err);
+    const dailyStartIST = new Date(fromDate.getTime() + IST_OFFSET_MS);
+    dailyStartIST.setUTCHours(0, 0, 0, 0);
+    let dailyStart = new Date(dailyStartIST.getTime() - IST_OFFSET_MS);
+    while (dailyStart.getTime() + 24 * 60 * 60 * 1000 <= toDate.getTime()) {
+      const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
+      await replayWindow(SnapshotInterval.DAILY, dailyStart, dailyEnd);
+      dailyStart = dailyEnd;
     }
 
     return {
-      message: 'Telemetry resync completed successfully',
+      message: failed ? 'Telemetry resync completed with failed or superseded fields' : 'Telemetry resync completed successfully',
       intervalsProcessed: totalIntervals,
       succeeded,
       failed,

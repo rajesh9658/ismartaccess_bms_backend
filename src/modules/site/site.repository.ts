@@ -196,40 +196,6 @@ export class SiteRepository {
   }
 
   /**
-   * Find sites by Sochiot Location IDs
-   */
-  async findBySochiotLocationIds(locationIds: number[]) {
-    return prisma.site.findMany({
-      where: {
-        sochiotLocationId: {
-          in: locationIds
-        },
-        isActive: true,
-      },
-      include: {
-        tenant: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        zone: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        areaRef: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-      },
-    });
-  }
-
-  /**
    * Find site by Sochiot location ID
    */
   async findBySochiotLocationId(sochiotLocationId: number) {
@@ -293,7 +259,7 @@ export class SiteRepository {
         tenantId: source.tenantId,
         zoneId: source.zoneId,
         areaId: source.areaId,
-        AND: [{ sochiotLocationId: source.sochiotLocationId }],
+        ...(data.sochiotLocationId !== undefined && { AND: [{ sochiotLocationId: source.sochiotLocationId }] }),
       },
       data: updateData,
       include: {
@@ -690,7 +656,7 @@ export class SiteRepository {
   }
 
   /**
-   * Find sites matching any of the given tenantIds, zoneIds, areaIds, siteIds, or sochiotLocationIds
+   * Find sites matching any of the given BMS scope identifiers.
    */
   async findAccessibleSites(
     params: {
@@ -699,7 +665,6 @@ export class SiteRepository {
       zoneIds?: string[];
       areaIds?: string[];
       siteIds?: number[];
-      sochiotLocationIds?: number[];
     },
     includeInactive: boolean = true
   ) {
@@ -719,9 +684,6 @@ export class SiteRepository {
     }
     if (params.siteIds && params.siteIds.length > 0) {
       orConditions.push({ id: { in: params.siteIds } });
-    }
-    if (params.sochiotLocationIds && params.sochiotLocationIds.length > 0) {
-      orConditions.push({ sochiotLocationId: { in: params.sochiotLocationIds } });
     }
 
     if (orConditions.length === 0) {

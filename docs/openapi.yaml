@@ -3052,6 +3052,7 @@ paths:
       summary: Get Latest Device Events Directly
       description: |
         Retrieves the latest telemetry readings from MongoDB for all unique modules configured on the device.
+        Each module is ordered by device event time, then arrival time. Arrival time is used when the device timestamp cannot be read.
         Matches the device by BMS device ID (`bmsDeviceId`), numeric internal ID, or Sochiot device ID.
         Values are mapped against configured device settings (`DeviceSetting`) with display names, units, data types, and formatted timestamps.
         Responses are cached in Redis with a 30-second TTL for high-throughput dashboard polling.
@@ -3118,6 +3119,7 @@ paths:
       summary: Batch Get Latest Device Events
       description: |
         Fetches the latest formatted telemetry for **up to 20 devices** in a single request.
+        The latest reading for each module is selected by device event time, with arrival time as a fallback and tie-breaker.
         Each device is resolved by its `bmsDeviceId` string. Devices already cached in Redis
         are returned instantly (30-second cache). Per-device errors are isolated — a failed
         lookup for one device does not affect the rest.
@@ -3588,6 +3590,7 @@ paths:
       summary: Get Latest Device Events Formatted With Settings
       description: |
         Retrieves the latest telemetry readings from MongoDB for all unique modules of the device within a specific site.
+        Each module is ordered by device event time, then arrival time. Arrival time is used when the device timestamp cannot be read.
         Matches the device by BMS device ID (`bmsDeviceId`), numeric internal ID, or Sochiot device ID.
         Values are mapped against configured device settings (`DeviceSetting`) with display names, units, data types, and formatted timestamps.
         Responses are cached in Redis with a 30-second TTL.
@@ -7291,14 +7294,20 @@ components:
 
     CreateSiteRequest:
       type: object
-      required: [name, sochiotLocationId, organizationId]
+      required: [name]
       properties:
         name:
           type: string
         sochiotLocationId:
           type: integer
+          nullable: true
+          deprecated: true
+          description: Legacy site metadata. Telemetry and site access do not use this field.
         organizationId:
           type: integer
+        autoCreateHierarchy:
+          type: boolean
+          description: Create the tenant, zone, and area when their IDs are omitted.
         tenantId:
           type: string
         zoneId:
@@ -7313,6 +7322,9 @@ components:
           type: string
         sochiotLocationId:
           type: integer
+          nullable: true
+          deprecated: true
+          description: Legacy site metadata.
         organizationId:
           type: integer
         organizationType:
@@ -7981,9 +7993,11 @@ components:
           type: integer
           nullable: true
           example: 50
+          description: Source location reported by the selected module events when they agree.
         lastEventTime:
           type: integer
           nullable: true
+          description: Latest selected module event time in Unix milliseconds.
           example: 1789643456000
         lastEventTimeFormatted:
           type: string

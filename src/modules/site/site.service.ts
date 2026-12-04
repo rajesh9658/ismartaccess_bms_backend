@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { SiteRepository } from './site.repository';
 import { CreateSiteInput, UpdateSiteInput, SiteQueryParams } from './site.dto';
 import { ConflictError, NotFoundError, ForbiddenError, BadRequestError } from '../../common/errors/HttpErrors';
@@ -71,7 +72,7 @@ export class SiteService {
   }
 
   /**
-   * Get accessible sites for a user based on Sochiot response and/or user's BMS scope & zoneLocations
+   * Get accessible sites from BMS scope, with upstream root access for admins.
    */
   async getAccessibleSites(meResponse: any, user?: any) {
     const isSuperAdmin =
@@ -139,64 +140,7 @@ export class SiteService {
       }
     }
 
-    const locationsFromMe = meResponse ? this.parseAccessibleLocations(meResponse) : [];
-    const sochiotLocationIds = locationsFromMe.map((l) => l.locationId);
-    if (sochiotLocationIds.length === 0) {
-      return [];
-    }
-
-    const sites = await this.repository.findAccessibleSites(
-      { sochiotLocationIds },
-      true
-    );
-    return sites.map((s) => ({
-      ...sanitizeSite(s),
-      status: s.isActive ? 'ACTIVE' : 'INACTIVE',
-      ...(s.isActive === false ? { message: 'Site is inactive' } : {}),
-    }));
-  }
-
-  /**
-   * Parse /me response to collect all locations
-   */
-  parseAccessibleLocations(meResponse: any) {
-    const locations: any[] = [];
-
-    function traverse(node: any) {
-      if (!node) return;
-      
-      if (Array.isArray(node.companyList)) node.companyList.forEach(traverse);
-      if (Array.isArray(node.clientList)) node.clientList.forEach(traverse);
-      if (Array.isArray(node.consumers)) node.consumers.forEach(traverse);
-      if (Array.isArray(node.zoneVOS)) node.zoneVOS.forEach(traverse);
-      if (Array.isArray(node.zoneList)) node.zoneList.forEach(traverse);
-      if (Array.isArray(node.subZones)) node.subZones.forEach(traverse);
-      if (Array.isArray(node.locationList)) node.locationList.forEach(traverse);
-      
-      if (Array.isArray(node.locations)) {
-        node.locations.forEach((loc: any) => {
-          if (loc && loc.id !== undefined) {
-            locations.push({
-              locationId: loc.id,
-              name: loc.name,
-              organizationId: meResponse?.organizationId || node.organizationId,
-              organizationType: meResponse?.organizationType,
-              address: loc.address,
-              city: loc.city,
-              state: loc.state
-            });
-          }
-        });
-      }
-    }
-
-    if (meResponse?.userZoneLocationVO) {
-      traverse(meResponse.userZoneLocationVO);
-    }
-    if (meResponse?.zoneList) {
-      traverse({ zoneList: meResponse.zoneList });
-    }
-    return locations;
+    return [];
   }
 
   /**
@@ -292,7 +236,7 @@ export class SiteService {
         const tenant = await tenantService.create({
           companyId: defaultCompany.id,
           name: `${data.name} Tenant`,
-          email: `tenant-${data.sochiotLocationId}@bms.local`,
+          email: `tenant-${randomUUID()}@bms.local`,
           sochiotOrgId: data.organizationId,
           subscription: 'BASIC',
           subscriptionPeriod: 'MONTHLY',

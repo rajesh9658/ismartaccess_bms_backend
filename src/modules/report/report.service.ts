@@ -181,17 +181,17 @@ export class ReportService {
     const stringDeviceIds = deviceIds.map((id) => String(id));
     const allSnapshots = await prisma.telemetrySnapshot.findMany({
       where: {
-        deviceId: { in: stringDeviceIds },
+        internalDeviceId: { in: stringDeviceIds },
         interval: SnapshotInterval.DAILY,
         windowStart: { gte: report.periodStart, lte: report.periodEnd },
       },
       orderBy: { windowStart: 'asc' },
     });
 
-    // Map snapshots by `${deviceId}_${fieldKey}`
+    // Map snapshots by internal device ID and field key.
     const snapshotMap = new Map<string, typeof allSnapshots>();
     for (const s of allSnapshots) {
-      const key = `${s.deviceId}_${s.fieldKey}`;
+      const key = `${s.internalDeviceId}_${s.fieldKey}`;
       let list = snapshotMap.get(key);
       if (!list) {
         list = [];

@@ -1,7 +1,11 @@
 //src/modules/raw-telemetry/raw-telemetry.service.ts
 import { RawTelemetryRepository } from './raw-telemetry.repository';
+import type { DeviceModule } from './raw-telemetry.repository';
+import type { Prisma } from '../../generated/prisma/client';
+import { Types } from 'mongoose';
 import { DeviceEventModel } from '../../mongo/models/deviceEvent.model';
-import { isTelemetrySourceId } from '../../mongo/telemetry-source';
+import { telemetryClockStages, telemetryEventOrder, telemetryTimeCandidates } from '../../mongo/telemetry-clock';
+import type { ClockedDeviceEvent } from '../../mongo/telemetry-clock';
 import { SiteService } from '../site/site.service';
 import { DeviceService } from '../device/device.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
@@ -22,527 +26,154 @@ export class RawTelemetryService {
     this.repository = new RawTelemetryRepository();
   }
 
-  /**
-   * Process raw telemetry for a specific device
-   * Used for per-device resync
-   */
-  async processDeviceRawTelemetry(
-    siteId: number,
-    deviceId: number,
-    windowStart?: Date,
-    windowEnd?: Date
-  ) {
-    const now = new Date();
-    const start = windowStart || new Date(now.getTime() - 15 * 60 * 1000);
-    const end = windowEnd || now;
-
-    const locationId = await this.repository.getTelemetryLocationId(siteId);
-    if (!isTelemetrySourceId(locationId)) return { processed: 0, skipped: 0, errors: 0 };
-
-    const deviceModules = await this.repository.getDeviceModules(deviceId, siteId);
-
-    if (deviceModules.length === 0) {
-      logger.info(`No modules found for device ${deviceId}`);
-      return { processed: 0, skipped: 0, errors: 0 };
-    }
-
-    logger.info(`Processing raw telemetry for device ${deviceId}`, {
-      siteId,
-      modulesCount: deviceModules.length,
-      windowStart: start.toISOString(),
-      windowEnd: end.toISOString(),
-    });
-
-    let processed = 0;
-    let skipped = 0;
-    let errors = 0;
-    const batchData: Array<{
-      siteId: number;
-      deviceId: number;
-      moduleId: number;
-      data: any;
-      createdAt: Date;
-    }> = [];
-
-    for (const dm of deviceModules) {
-      try {
-        const exists = await this.repository.rawTelemetryExists(
-          siteId,
-          dm.deviceId,
-          dm.moduleId,
-          start,
-          end
-        );
-
-        if (exists) {
-          console.log(`[Resync Device Debug] Skipped module ${dm.moduleId} (${dm.moduleName}) because raw telemetry already exists in database for this interval [${start.toISOString()} - ${end.toISOString()}].`);
-          skipped++;
-          continue;
-        }
-
-        console.log(`[Resync Device Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
-        const events = await DeviceEventModel.find({
-          location_id: locationId,
-          module_id: dm.moduleId,
-          generated_at: { $gte: start.getTime(), $lte: end.getTime() },
-        } as any)
-          .sort({ generated_at: 1 })
-          .lean();
-
-        console.log(`[Resync Device Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
-
-        if (events.length === 0) {
-          skipped++;
-          continue;
-        }
-
-        const transformedEvents = events.map((event: any) => {
-          const fieldKeys = Object.keys(event).filter(key => 
-            /^\d+,\d+[a-zA-Z]*$/.test(key)
-          );
-
-          const eventFields: Record<string, any> = {};
-          for (const key of fieldKeys) {
-            eventFields[key] = event[key];
-          }
-
-          return {
-            eventType: event.event_type || 'device',
-            eventFields: eventFields,
-            status: event._status || 'SUCCESS',
-            moduleId: event.module_id,
-            locationId: event.location_id,
-            generatedAt: event.generated_at,
-            createdAt: event.createdAt || event.created_at_timestamp,
-            deviceId: event.device_id,
-          };
-        });
-
-        batchData.push({
-          siteId,
-          deviceId: dm.deviceId,
-          moduleId: dm.moduleId,
-          data: {
-            moduleId: dm.moduleId,
-            moduleName: dm.moduleName,
-            moduleNumber: dm.moduleNumber,
-            deviceId: dm.deviceId,
-            sochiotDeviceIds: dm.sochiotDeviceIds || null,
-            eventCount: events.length,
-            windowStart: start.toISOString(),
-            windowEnd: end.toISOString(),
-            events: transformedEvents,
-          },
-          createdAt: end,
-        });
-
-        processed++;
-
-        if (batchData.length >= 100) {
-          await this.repository.saveRawTelemetryBatch(batchData);
-          batchData.length = 0;
-        }
-
-      } catch (error) {
-        errors++;
-        logger.error(`Failed to process raw telemetry for module`, {
-          deviceId: dm.deviceId,
-          moduleId: dm.moduleId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    if (batchData.length > 0) {
-      await this.repository.saveRawTelemetryBatch(batchData);
-    }
-
-    logger.info(`Raw telemetry processing completed for device ${deviceId}`, {
-      siteId,
-      processed,
-      skipped,
-      errors,
-      totalModules: deviceModules.length,
-    });
-
-    return { processed, skipped, errors, totalModules: deviceModules.length };
+  async processDeviceRawTelemetry(siteId: number, deviceId: number, windowStart?: Date, windowEnd?: Date) {
+    const end = windowEnd ?? new Date();
+    const start = windowStart ?? new Date(end.getTime() - 15 * 60_000);
+    const modules = await this.repository.getDeviceModules(deviceId, siteId);
+    const result = await this.copyWindow(siteId, modules, start, end);
+    return modules.length ? { ...result, totalModules: modules.length } : result;
   }
 
-  /**
-   * Process raw telemetry for all devices in a site
-   * Runs every 15 minutes via scheduler
-   */
   async processRawTelemetry(siteId: number, windowStart?: Date, windowEnd?: Date) {
-    const now = new Date();
-    const start = windowStart || new Date(now.getTime() - 15 * 60 * 1000);
-    const end = windowEnd || now;
+    const end = windowEnd ?? new Date();
+    const start = windowStart ?? new Date(end.getTime() - 15 * 60_000);
+    const modules = await this.repository.getDevicesWithModules(siteId);
+    const result = await this.copyWindow(siteId, modules, start, end);
+    return modules.length ? { ...result, totalModules: modules.length } : result;
+  }
 
-    const locationId = await this.repository.getTelemetryLocationId(siteId);
-    if (!isTelemetrySourceId(locationId)) return { processed: 0, skipped: 0, errors: 0 };
-
-    const deviceModules = await this.repository.getDevicesWithModules(siteId);
-
-    if (deviceModules.length === 0) {
-      logger.info(`No device modules found for site ${siteId}`);
-      return { processed: 0, skipped: 0, errors: 0 };
-    }
-
-    logger.info(`Processing raw telemetry for ${deviceModules.length} device-module pairs`, {
-      siteId,
-      windowStart: start.toISOString(),
-      windowEnd: end.toISOString(),
-    });
-
+  private async copyWindow(siteId: number, modules: DeviceModule[], start: Date, end: Date) {
     let processed = 0;
     let skipped = 0;
     let errors = 0;
-    const batchData: Array<{
-      siteId: number;
-      deviceId: number;
-      moduleId: number;
-      data: any;
-      createdAt: Date;
-    }> = [];
-
-    for (const dm of deviceModules) {
+    for (const module of modules) {
       try {
-        const exists = await this.repository.rawTelemetryExists(
-          siteId,
-          dm.deviceId,
-          dm.moduleId,
-          start,
-          end
-        );
+        const events = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
+          { $match: { module_id: module.moduleId,
+            ...telemetryTimeCandidates('generated_at', start.getTime(), end.getTime()) } },
+          ...telemetryClockStages,
+          { $match: { eventTimeMs: { $gte: start.getTime(), $lt: end.getTime() } } },
+          { $sort: telemetryEventOrder },
+        ]).read('primary').allowDiskUse(true).exec();
 
-        if (exists) {
-          console.log(`[Resync Site Debug] Skipped module ${dm.moduleId} (${dm.moduleName}) because raw telemetry already exists in database for this interval [${start.toISOString()} - ${end.toISOString()}].`);
-          skipped++;
-          continue;
-        }
-
-        console.log(`[Resync Site Debug] Querying MongoDB for module_id: ${dm.moduleId} in range: [${start.toISOString()} - ${end.toISOString()}]`);
-        const events = await DeviceEventModel.find({
-          location_id: locationId,
-          module_id: dm.moduleId,
-          generated_at: { $gte: start.getTime(), $lte: end.getTime() },
-        } as any)
-          .sort({ generated_at: 1 })
-          .lean();
-
-        console.log(`[Resync Site Debug] MongoDB response for module_id ${dm.moduleId}: found ${events.length} events`);
-
-        if (events.length === 0) {
-          skipped++;
-          continue;
-        }
-
-        const transformedEvents = events.map((event: any) => {
-          const fieldKeys = Object.keys(event).filter(key => 
-            /^\d+,\d+[a-zA-Z]*$/.test(key)
-          );
-
-          const eventFields: Record<string, any> = {};
-          for (const key of fieldKeys) {
-            eventFields[key] = event[key];
+        const readings = new Map<string, Prisma.InputJsonObject>();
+        for (const event of events) {
+          const id: unknown = event._id;
+          let sourceEventId: string;
+          if (id instanceof Types.ObjectId) {
+            sourceEventId = `oid:${id.toHexString()}`;
+          } else if (typeof id === 'string' && id.length > 0) {
+            sourceEventId = `string:${id}`;
+          } else {
+            throw new Error('Raw telemetry event has an unsupported MongoDB _id');
           }
 
-          return {
+          const eventFields = Object.fromEntries(
+            Object.entries(event).filter(([key]) => /^\d+,\d+[a-zA-Z]*$/.test(key))
+          ) as Prisma.InputJsonObject;
+          readings.set(sourceEventId, {
             eventType: event.event_type || 'device',
-            eventFields: eventFields,
+            eventFields,
             status: event._status || 'SUCCESS',
             moduleId: event.module_id,
             locationId: event.location_id,
-            generatedAt: event.generated_at,
-            createdAt: event.createdAt || event.created_at_timestamp,
+            generatedAt: event.eventTimeMs,
+            createdAt: event.createdAt instanceof Date
+              ? event.createdAt.toISOString()
+              : event.createdAt ?? event.created_at_timestamp,
             deviceId: event.device_id,
-          };
-        });
-
-        batchData.push({
-          siteId,
-          deviceId: dm.deviceId,
-          moduleId: dm.moduleId,
-          data: {
-            moduleId: dm.moduleId,
-            moduleName: dm.moduleName,
-            moduleNumber: dm.moduleNumber,
-            deviceId: dm.deviceId,
-            sochiotDeviceIds: dm.sochiotDeviceIds || null,
-            eventCount: events.length,
-            windowStart: start.toISOString(),
-            windowEnd: end.toISOString(),
-            events: transformedEvents,
-          },
-          createdAt: end,
-        });
-
-        processed++;
-
-        if (batchData.length >= 100) {
-          await this.repository.saveRawTelemetryBatch(batchData);
-          batchData.length = 0;
+          });
         }
 
+        const saved = await this.repository.saveRawTelemetryBatch({
+          siteId,
+          deviceId: module.deviceId,
+          moduleId: module.moduleId,
+          data: {
+            moduleId: module.moduleId,
+            moduleName: module.moduleName,
+            moduleNumber: module.moduleNumber,
+            deviceId: module.deviceId,
+            sochiotDeviceIds: module.sochiotDeviceIds || null,
+            windowStart: start.toISOString(),
+            windowEnd: end.toISOString(),
+          },
+          events: readings,
+          createdAt: end,
+        });
+        if (saved > 0) processed++;
+        else skipped++;
       } catch (error) {
         errors++;
-        logger.error(`Failed to process raw telemetry`, {
-          deviceId: dm.deviceId,
-          moduleId: dm.moduleId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        logger.error('Failed to process raw telemetry', { siteId, deviceId: module.deviceId, moduleId: module.moduleId, error });
       }
     }
-
-    if (batchData.length > 0) {
-      await this.repository.saveRawTelemetryBatch(batchData);
-    }
-
-    logger.info(`Raw telemetry processing completed`, {
-      siteId,
-      processed,
-      skipped,
-      errors,
-      total: deviceModules.length,
-    });
-
-    return { processed, skipped, errors, total: deviceModules.length };
+    return { processed, skipped, errors };
   }
 
-  /**
-   * Resync raw telemetry for all devices in a site (up to 15 days)
-   */
-  async resyncRawTelemetry(
-    siteId: number,
-    options: ResyncTelemetryInput & { userId?: string }
-  ) {
-    const { from, to, excludeModuleIds = [], userId } = options;
+  private async replayRange(siteId: number, modules: DeviceModule[], from: Date, to: Date) {
+    const windowMs = 15 * 60_000;
+    let intervalsProcessed = 0;
+    let processed = 0;
+    let skipped = 0;
+    let errors = 0;
+    for (let cursor = from.getTime(); cursor < to.getTime(); cursor += windowMs) {
+      const result = await this.copyWindow(siteId, modules, new Date(cursor), new Date(Math.min(cursor + windowMs, to.getTime())));
+      intervalsProcessed++;
+      processed += result.processed;
+      skipped += result.skipped;
+      errors += result.errors;
+    }
+    return { intervalsProcessed, processed, skipped, errors, dateRange: { from: from.toISOString(), to: to.toISOString() } };
+  }
 
+  private getReplayRange(from?: string, to?: string) {
+    const now = Date.now();
+    const limit = env.MAX_BACKFILL_DAYS * 24 * 60 * 60_000;
+    const start = from ? new Date(from) : new Date(now - limit);
+    const end = to ? new Date(Math.min(new Date(to).getTime(), now)) : new Date(now);
+    const duration = end.getTime() - start.getTime();
+    if (duration > limit) {
+      throw new BadRequestError(`Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`, 'RESYNC_DATE_RANGE_EXCEEDED');
+    }
+    if (!Number.isFinite(duration) || duration < 0) {
+      throw new BadRequestError('From date must be before to date', 'RESYNC_INVALID_DATE_RANGE');
+    }
+    return { start, end };
+  }
+
+  async resyncRawTelemetry(siteId: number, options: ResyncTelemetryInput & { userId?: string }) {
     await siteService.findById(siteId);
+    const { start, end } = this.getReplayRange(options.from, options.to);
+    const excluded = new Set(options.excludeModuleIds);
+    const modules = (await this.repository.getDevicesWithModules(siteId)).filter(module => !excluded.has(module.moduleId));
+    if (!modules.length) return { message: 'No device modules found for resync', processed: 0, total: 0 };
 
-    const now = new Date();
-    const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
-    const requestedTo = to ? new Date(to) : now;
-    const toDate = new Date(Math.min(requestedTo.getTime(), now.getTime()));
-
-    const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysDiff > env.MAX_BACKFILL_DAYS) {
-      throw new BadRequestError(
-        `Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`,
-        'RESYNC_DATE_RANGE_EXCEEDED'
-      );
-    }
-
-    if (daysDiff < 0) {
-      throw new BadRequestError(
-        'From date must be before to date',
-        'RESYNC_INVALID_DATE_RANGE'
-      );
-    }
-
-    logger.info(`Starting telemetry resync for site ${siteId}`, {
-      from: fromDate.toISOString(),
-      to: toDate.toISOString(),
-      daysDiff: Math.round(daysDiff * 10) / 10,
-      userId,
-    });
-    console.log(`[Resync Site Debug] Starting resync for site ${siteId}. range: [${fromDate.toISOString()} - ${toDate.toISOString()}]`);
-
-    let deviceModules = await this.repository.getDevicesWithModules(siteId);
-
-    if (excludeModuleIds.length > 0) {
-      const excludeSet = new Set(excludeModuleIds);
-      deviceModules = deviceModules.filter(dm => !excludeSet.has(dm.moduleId));
-    }
-
-    if (deviceModules.length === 0) {
-      return {
-        message: 'No device modules found for resync',
-        processed: 0,
-        total: 0,
-      };
-    }
-
-    const batchSize = 15 * 60 * 1000;
-    let currentStart = new Date(fromDate);
-    const totalIntervals = Math.ceil((toDate.getTime() - fromDate.getTime()) / batchSize);
-    
-    let totalProcessed = 0;
-    let totalSkipped = 0;
-    let totalErrors = 0;
-
-    for (let i = 0; i < totalIntervals; i++) {
-      const intervalStart = new Date(currentStart);
-      const intervalEnd = new Date(Math.min(
-        currentStart.getTime() + batchSize,
-        toDate.getTime()
-      ));
-
-      const result = await this.processRawTelemetry(
-        siteId,
-        intervalStart,
-        intervalEnd
-      );
-
-      totalProcessed += result.processed;
-      totalSkipped += result.skipped;
-      totalErrors += result.errors;
-
-      currentStart = new Date(intervalEnd);
-
-      if ((i + 1) % 10 === 0) {
-        logger.info(`Resync progress: ${i + 1}/${totalIntervals} intervals completed`);
-      }
-    }
-
+    const result = await this.replayRange(siteId, modules, start, end);
     return {
-      message: 'Resync completed successfully',
-      intervalsProcessed: totalIntervals,
-      totalDeviceModules: deviceModules.length,
-      processed: totalProcessed,
-      skipped: totalSkipped,
-      errors: totalErrors,
-      dateRange: {
-        from: fromDate.toISOString(),
-        to: toDate.toISOString(),
-      },
+      message: result.errors ? 'Resync completed with errors' : 'Resync completed successfully',
+      totalDeviceModules: modules.length,
+      ...result,
     };
   }
 
-  /**
-   * Resync raw telemetry for a specific device (up to 15 days)
-   * This deletes existing data for the device in the date range and re-fetches
-   */
-  async resyncDeviceRawTelemetry(
-    siteId: number,
-    deviceId: number,
-    options: ResyncDeviceTelemetryInput & { userId?: string }
-  ) {
-    const { from, to, excludeModuleIds = [], userId } = options;
-
-    // Validate site and device exist
+  async resyncDeviceRawTelemetry(siteId: number, deviceId: number, options: ResyncDeviceTelemetryInput & { userId?: string }) {
     await siteService.findById(siteId);
     await deviceService.findById(siteId, deviceId);
-    if (!isTelemetrySourceId(await this.repository.getTelemetryLocationId(siteId))) {
-      return { message: 'No upstream location configured for this site', processed: 0, deleted: 0, totalModules: 0 };
-    }
+    const { start, end } = this.getReplayRange(options.from, options.to);
+    const excluded = new Set(options.excludeModuleIds);
+    const modules = (await this.repository.getDeviceModules(deviceId, siteId)).filter(module => !excluded.has(module.moduleId));
+    if (!modules.length) return { message: 'No modules found for this device', processed: 0, errors: 0, deleted: 0, totalModules: 0 };
 
-    const now = new Date();
-    const fromDate = from ? new Date(from) : new Date(now.getTime() - env.MAX_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
-    const requestedTo = to ? new Date(to) : now;
-    const toDate = new Date(Math.min(requestedTo.getTime(), now.getTime()));
-
-    const daysDiff = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysDiff > env.MAX_BACKFILL_DAYS) {
-      throw new BadRequestError(
-        `Date range cannot exceed ${env.MAX_BACKFILL_DAYS} days`,
-        'RESYNC_DATE_RANGE_EXCEEDED'
-      );
-    }
-
-    if (daysDiff < 0) {
-      throw new BadRequestError(
-        'From date must be before to date',
-        'RESYNC_INVALID_DATE_RANGE'
-      );
-    }
-
-    logger.info(`Starting device telemetry resync for device ${deviceId}`, {
-      siteId,
-      from: fromDate.toISOString(),
-      to: toDate.toISOString(),
-      daysDiff: Math.round(daysDiff * 10) / 10,
-      userId,
-    });
-    console.log(`[Resync Device Debug] Starting resync for device ${deviceId}. range: [${fromDate.toISOString()} - ${toDate.toISOString()}]`);
-
-    let deviceModules = await this.repository.getDeviceModules(deviceId, siteId);
-    if (excludeModuleIds.length > 0) {
-      const excludeSet = new Set(excludeModuleIds);
-      deviceModules = deviceModules.filter(dm => !excludeSet.has(dm.moduleId));
-    }
-    if (deviceModules.length === 0) {
-      return {
-        message: 'No modules found for this device',
-        processed: 0,
-        deleted: 0,
-        totalModules: 0,
-      };
-    }
-
-    // Delete the current device's data only after a valid source is found.
-    const deleted = await this.repository.deleteDeviceRawTelemetry(
-      siteId,
-      deviceId,
-      fromDate,
-      toDate
-    );
-
-    logger.info(`Deleted ${deleted.count} existing raw telemetry records for device ${deviceId}`, {
-      siteId,
-      deletedCount: deleted.count,
-    });
-
-    // STEP 3: Process each module in 15-minute intervals
-    const batchSize = 15 * 60 * 1000;
-    let currentStart = new Date(fromDate);
-    const totalIntervals = Math.ceil((toDate.getTime() - fromDate.getTime()) / batchSize);
-    
-    let totalProcessed = 0;
-    let totalSkipped = 0;
-    let totalErrors = 0;
-
-    for (let i = 0; i < totalIntervals; i++) {
-      const intervalStart = new Date(currentStart);
-      const intervalEnd = new Date(Math.min(
-        currentStart.getTime() + batchSize,
-        toDate.getTime()
-      ));
-
-      // Process only this device
-      const result = await this.processDeviceRawTelemetry(
-        siteId,
-        deviceId,
-        intervalStart,
-        intervalEnd
-      );
-
-      totalProcessed += result.processed;
-      totalSkipped += result.skipped;
-      totalErrors += result.errors;
-
-      currentStart = new Date(intervalEnd);
-
-      if ((i + 1) % 10 === 0) {
-        logger.info(`Device resync progress: ${i + 1}/${totalIntervals} intervals completed`);
-      }
-    }
-
-    logger.info(`Device telemetry resync completed for device ${deviceId}`, {
-      siteId,
-      intervalsProcessed: totalIntervals,
-      totalModules: deviceModules.length,
-      processed: totalProcessed,
-      skipped: totalSkipped,
-      errors: totalErrors,
-      deleted: deleted.count,
-    });
-
+    const result = await this.replayRange(siteId, modules, start, end);
     return {
-      message: 'Device resync completed successfully',
+      message: result.errors ? 'Device resync completed with errors' : 'Device resync completed successfully',
       deviceId,
-      intervalsProcessed: totalIntervals,
-      totalModules: deviceModules.length,
-      processed: totalProcessed,
-      skipped: totalSkipped,
-      errors: totalErrors,
-      deleted: deleted.count,
-      dateRange: {
-        from: fromDate.toISOString(),
-        to: toDate.toISOString(),
-      },
+      totalModules: modules.length,
+      deleted: 0,
+      ...result,
     };
   }
-
   /**
    * Get raw telemetry with pagination
    */

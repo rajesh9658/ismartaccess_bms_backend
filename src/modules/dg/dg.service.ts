@@ -241,7 +241,7 @@ export class DgService {
     let sessions = await this.repository.getCrossSiteAnalytics(from, to, deviceId);
     
     if (user && !isSuperAdminUser(user)) {
-      const accessibleSites = await siteService.getAccessibleSites(user);
+      const accessibleSites = await siteService.getAccessibleSites(null, user);
       const allowedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
       sessions = sessions.filter((s: any) => allowedSiteIds.has(s.siteId));
     }

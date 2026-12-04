@@ -9,7 +9,7 @@ import { SnapshotInterval } from '../../generated/prisma/client';
 const SNAPSHOT_SELECT = {
   id: true,
   siteId: true,
-  deviceId: true,
+  internalDeviceId: true,
   fieldKey: true,
   settingId: true,
   interval: true,
@@ -40,9 +40,9 @@ export class TelemetryRepository {
     limit = 2000
   ) {
     const timeFilter = from && to ? { windowStart: { gte: from, lte: to } } : {};
-    const base = { deviceId: String(deviceId), interval, ...timeFilter };
+    const base = { internalDeviceId: String(deviceId), interval, ...timeFilter };
 
-    // Fast path: single settingId — DB can use compound index (deviceId, interval, windowStart, settingId)
+    // The single-setting query can use the (internalDeviceId, settingId, interval, windowStart) index.
     // without falling back to a heap scan on an OR clause.
     if (settingId && !settingIds?.length && !fieldKey) {
       return prisma.telemetrySnapshot.findMany({

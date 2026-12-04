@@ -25,7 +25,7 @@ router.post(
 /**
  * POST /api/v1/sites/:siteId/devices/:deviceId/raw-telemetry/resync
  * Resync raw telemetry data for a specific device (up to 15 days)
- * This deletes existing data for the device and re-fetches
+ * Copies source events that have not been imported yet
  */
 router.post(
   '/devices/:deviceId/raw-telemetry/resync',

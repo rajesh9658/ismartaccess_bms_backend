@@ -108,8 +108,8 @@ async function runTests() {
 
     const upsertedSnapshot = await prisma.telemetrySnapshot.upsert({
       where: {
-        deviceId_fieldKey_interval_windowStart: {
-          deviceId: String(sampleSetting.deviceId),
+        internalDeviceId_fieldKey_interval_windowStart: {
+          internalDeviceId: String(sampleSetting.deviceId),
           fieldKey: sampleSetting.sochiotFieldName,
           interval: SnapshotInterval.MIN_15,
           windowStart: testWindowStart,
@@ -121,8 +121,8 @@ async function runTests() {
       },
       create: {
         siteId: String(sampleSetting.device.siteId || 1),
-        sochiotDeviceId: sampleSetting.device.sochiotDeviceIds[0] || 999999,
-        deviceId: String(sampleSetting.deviceId),
+        externalDeviceId: sampleSetting.device.sochiotDeviceIds[0] || 999999,
+        internalDeviceId: String(sampleSetting.deviceId),
         fieldKey: sampleSetting.sochiotFieldName,
         settingId: sampleSetting.id,
         interval: SnapshotInterval.MIN_15,
@@ -193,8 +193,8 @@ async function runTests() {
     const histSnapshot = await prisma.telemetrySnapshot.create({
       data: {
         siteId: String(sampleSetting.device.siteId || 1),
-        sochiotDeviceId: sampleSetting.device.sochiotDeviceIds[0] || 999999,
-        deviceId: String(sampleSetting.deviceId),
+        externalDeviceId: sampleSetting.device.sochiotDeviceIds[0] || 999999,
+        internalDeviceId: String(sampleSetting.deviceId),
         fieldKey: 'TEMP_RENAME_V1',
         settingId: tempSettingV1.id,
         interval: SnapshotInterval.MIN_15,

@@ -41,7 +41,7 @@ export class RawTelemetryController {
   /**
    * POST /api/v1/sites/:siteId/devices/:deviceId/raw-telemetry/resync
    * Resync raw telemetry data for a specific device (up to 15 days)
-   * This deletes existing data for the device and re-fetches
+   * Copies source events that have not been imported yet
    */
   static resyncDeviceRawTelemetry = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);

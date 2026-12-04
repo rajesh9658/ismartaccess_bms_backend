@@ -1,23 +1,20 @@
-import { prisma } from '../config/prisma';
+import { deviceRepository } from '../modules/device/device.repository';
+import { isTelemetrySourceId } from '../mongo/telemetry-source';
 import { getSocketGateway } from '../gateway/socket.gateway';
 import logger from '../common/utils/logger';
 
 /**
- * Resolve the broker's location ID to the active site's internal room ID.
+ * Resolve the broker's module to its active BMS site room.
  */
 export async function processDeviceEvent(payload: Record<string, any>): Promise<void> {
   try {
-    const locationId = payload.locationId;
-    if (typeof locationId !== 'number' || !Number.isInteger(locationId) ||
-        locationId <= 0 || locationId > 2_147_483_647) {
-      return;
-    }
+    const moduleId = payload.moduleId ?? payload.module_id;
+    if (!isTelemetrySourceId(moduleId) || moduleId > 2_147_483_647) return;
+    if (payload.moduleId != null && payload.module_id != null && payload.moduleId !== payload.module_id) return;
 
-    const site = await prisma.site.findUnique({
-      where: { sochiotLocationId: locationId, isActive: true },
-      select: { id: true, name: true },
-    });
-    if (!site) return;
+    const sites = await deviceRepository.findActiveSitesForModule(moduleId);
+    if (sites.length !== 1) return;
+    const [site] = sites;
 
     getSocketGateway().getIO().to(`site:${site.id}`).emit('device:event', {
       ...payload,

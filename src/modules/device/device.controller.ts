@@ -220,10 +220,13 @@ export class DeviceController {
     const to = endDate.toISOString();
 
     // Resync raw telemetry and aggregates in background or wait for it
-    await rawTelemetryService.resyncDeviceRawTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [] });
-    await telemetryService.resyncDeviceTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [], limit: 1000 });
+    const raw = await rawTelemetryService.resyncDeviceRawTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [] });
+    const snapshots = await telemetryService.resyncDeviceTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [], limit: 1000 });
 
-    sendSuccess(res, { message: 'Device events resync completed successfully' });
+    const message = raw.errors || snapshots.failed
+      ? 'Device events resync completed with errors or superseded fields'
+      : 'Device events resync completed successfully';
+    sendSuccess(res, { message });
   });
 
   /**
