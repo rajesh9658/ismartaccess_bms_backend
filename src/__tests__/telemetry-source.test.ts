@@ -3,15 +3,12 @@ import { Types } from 'mongoose';
 import type { PipelineStage } from 'mongoose';
 import { calculateCumulativeDelta } from '../common/utils/energyAggregation';
 import { prisma } from '../config/prisma';
-import type { Prisma } from '../generated/prisma/client';
 import { redis } from '../config/redis';
 import { SnapshotInterval } from '../generated/prisma/client';
 import { processDeviceEvent } from '../consumer/event.processor';
 import { DeviceEventModel } from '../mongo/models/deviceEvent.model';
 import { DeviceRepository } from '../modules/device/device.repository';
 import { DeviceService } from '../modules/device/device.service';
-import { RawTelemetryRepository } from '../modules/raw-telemetry/raw-telemetry.repository';
-import { RawTelemetryService } from '../modules/raw-telemetry/raw-telemetry.service';
 import { SiteService } from '../modules/site/site.service';
 import { createSiteSchema } from '../modules/site/site.dto';
 import { SiteRepository } from '../modules/site/site.repository';
@@ -122,87 +119,6 @@ async function run() {
   assert.equal((await deviceService.getLatestDeviceEvents(3)).fields[0].currentValue, 30);
   assert.equal((await deviceService.getRecentEvents(3)).data[0].module_id, 44);
 
-  type RawBatch = { siteId: number; data: Prisma.InputJsonObject };
-  type RawIdentity = { siteId: number; deviceId: number; moduleId: number; sourceEventId: string };
-  let batches = new Map<number, RawBatch>();
-  let identities = new Set<string>();
-  let nextBatchId = 0;
-  let failRawUpdate = false;
-  let pendingTransaction: Promise<unknown> = Promise.resolve();
-  Object.assign(prisma, {
-    $transaction: (write: (tx: unknown) => Promise<number>) => {
-      const completed = pendingTransaction.then(async () => {
-        const draftBatches = new Map(batches);
-        const draftIdentities = new Set(identities);
-        const saved = await write({
-          rawTelemetry: {
-            create: async ({ data }: { data: RawBatch }) => {
-              const id = ++nextBatchId;
-              draftBatches.set(id, data);
-              return { id };
-            },
-            delete: async ({ where }: { where: { id: number } }) => draftBatches.delete(where.id),
-            update: async ({ where, data }: { where: { id: number }; data: { data: Prisma.InputJsonObject } }) => {
-              if (failRawUpdate) throw new Error('Synthetic raw payload write failure');
-              draftBatches.set(where.id, { ...draftBatches.get(where.id)!, data: data.data });
-            },
-          },
-          rawTelemetrySourceEvent: {
-            createManyAndReturn: async ({ data, skipDuplicates }: { data: RawIdentity[]; skipDuplicates: boolean }) => {
-              assert.equal(skipDuplicates, true);
-              return data.filter(({ siteId, deviceId, moduleId, sourceEventId }) => {
-                const key = JSON.stringify([siteId, deviceId, moduleId, sourceEventId]);
-                if (draftIdentities.has(key)) return false;
-                draftIdentities.add(key);
-                return true;
-              });
-            },
-          },
-        });
-        batches = draftBatches;
-        identities = draftIdentities;
-        return saved;
-      });
-      pendingTransaction = completed.catch(() => {});
-      return completed;
-    },
-  });
-  Object.assign(prisma.rawTelemetry, { deleteMany: async () => assert.fail('Replay must preserve existing raw batches') });
-  const modules = (siteId: number) => [{ siteId, deviceId: siteId, moduleId: moduleId + siteId - 1 }];
-  Object.assign(RawTelemetryRepository.prototype, {
-    getDevicesWithModules: async (siteId: number) => modules(siteId),
-    getDeviceModules: async (deviceId: number, siteId: number) => {
-      assert.equal(deviceId, siteId);
-      return modules(siteId);
-    },
-  });
-  const raw = new RawTelemetryService();
-  await raw.processRawTelemetry(1, start, end);
-  await raw.processDeviceRawTelemetry(2, 2, start, end);
-  await raw.resyncDeviceRawTelemetry(3, 3, { from: start.toISOString(), to: end.toISOString(), excludeModuleIds: [] });
-  const copied = (siteId: number) => [...batches.values()].filter(batch => batch.siteId === siteId)
-    .flatMap(batch => batch.data.events as Array<{ locationId: number; eventFields: { '1,1': number } }>);
-  assert.deepEqual(copied(1).map(event => event.locationId), [99]);
-  assert.deepEqual(copied(2).map(event => event.locationId), [22]);
-  assert.deepEqual(copied(3).map(event => event.locationId), [33]);
-
-  events.push({ ...events[0], _id: new Types.ObjectId(), '1,1': 15 });
-  events.push({ ...events[0], _id: new Types.ObjectId(), generated_at: +end, '1,1': 30 });
-  const options = { from: start.toISOString(), to: end.toISOString(), excludeModuleIds: [] };
-  failRawUpdate = true;
-  assert.equal((await raw.resyncRawTelemetry(1, options)).message, 'Resync completed with errors');
-  assert.equal(identities.size, 3);
-  assert.equal(copied(1).length, 1);
-  failRawUpdate = false;
-  const replays = await Promise.all([raw.resyncRawTelemetry(1, options), raw.resyncDeviceRawTelemetry(1, 1, options)]);
-  assert.equal(replays.reduce((sum, replay) => sum + replay.processed, 0), 1);
-  assert.deepEqual(copied(1).map(event => event.eventFields['1,1']), [10, 15]);
-  const followingWindow = { from: end.toISOString(), to: new Date(+end + 900_000).toISOString(), excludeModuleIds: [] };
-  await raw.resyncRawTelemetry(1, { ...followingWindow, excludeModuleIds: [moduleId] });
-  assert.equal(copied(1).length, 2);
-  await raw.resyncDeviceRawTelemetry(1, 1, followingWindow);
-  assert.deepEqual(copied(1).map(event => event.eventFields['1,1']), [10, 15, 30]);
-
   const snapshotValues = new Map<string, number>();
   const claimedDevices: string[][] = [];
   const publishedWindows: Array<{ deviceId: string; interval: SnapshotInterval; windowStart: Date }> = [];
@@ -304,7 +220,7 @@ async function run() {
   await processDeviceEvent({ locationId: 11 });
   assert.deepEqual(lookups, [44, 42]);
   assert.deepEqual(rooms, ['site:3']);
-  console.log('Telemetry source tests passed for module-only reads, raw replay, rollups and late-event replay');
+  console.log('Telemetry source tests passed for module-only reads, rollups and late-event replay');
 }
 
 run().then(() => process.exit(0), error => {

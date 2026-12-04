@@ -87,39 +87,6 @@ model TelemetryAggregate {
   @@map("telemetry_aggregates")
 }
 
-model RawTelemetry {
-  id           Int      @id @default(autoincrement())
-  siteId       Int
-  deviceId     Int
-  moduleId     Int
-  data         Json // Stores the raw telemetry data from MongoDB
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  sourceEvents RawTelemetrySourceEvent[]
-
-  @@index([siteId])
-  @@index([deviceId])
-  @@index([moduleId])
-  @@index([createdAt])
-  @@index([siteId, createdAt(sort: Desc), id(sort: Desc)])
-  @@index([siteId, deviceId, createdAt(sort: Desc), id(sort: Desc)])
-  @@index([siteId, moduleId, createdAt(sort: Desc), id(sort: Desc)])
-  @@map("raw_telemetry")
-}
-
-model RawTelemetrySourceEvent {
-  siteId         Int
-  deviceId       Int
-  moduleId       Int
-  sourceEventId  String
-  rawTelemetryId Int
-  rawTelemetry   RawTelemetry @relation(fields: [rawTelemetryId], references: [id], onDelete: Cascade)
-
-  @@id([siteId, deviceId, moduleId, sourceEventId])
-  @@index([rawTelemetryId])
-  @@map("raw_telemetry_source_events")
-}
-
 model DgSession {
   id                 Int       @id @default(autoincrement())
   siteId             Int

@@ -22,13 +22,11 @@ import { mapWithConcurrency } from '../../common/utils/concurrency';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 import { TelemetryService } from '../telemetry/telemetry.service';
-import { RawTelemetryService } from '../raw-telemetry/raw-telemetry.service';
 import { getDeviceDetails, isSuperAdminUser } from '../../common/utils/api-client';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
 
 const deviceService = new DeviceService();
 const telemetryService = new TelemetryService();
-const rawTelemetryService = new RawTelemetryService();
 
 /**
  * Device Controller - HTTP request handlers
@@ -220,11 +218,10 @@ export class DeviceController {
     const from = startDate.toISOString();
     const to = endDate.toISOString();
 
-    // Resync raw telemetry and aggregates in background or wait for it
-    const raw = await rawTelemetryService.resyncDeviceRawTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [] });
+    // Resync telemetry snapshots from MongoDB
     const snapshots = await telemetryService.resyncDeviceTelemetry(siteId, deviceId, { from, to, excludeModuleIds: [], limit: 1000 });
 
-    const message = raw.errors || snapshots.failed
+    const message = snapshots.failed
       ? 'Device events resync completed with errors or superseded fields'
       : 'Device events resync completed successfully';
     sendSuccess(res, { message });

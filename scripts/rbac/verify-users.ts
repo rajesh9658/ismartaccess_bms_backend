@@ -40,7 +40,6 @@ const SYSTEM_ROUTES: RouteSpec[] = [
   { module: 'device-rule', name: 'Rule Sync & Threshold Mutations', legacyGuard: 'PERM_INST_MANAGE_DEVICE', newGuard: 'device:write' },
   { module: 'asset', name: 'Asset Hierarchy Mutations', legacyGuard: 'PERM_INST_MANAGE_DEVICE', newGuard: 'device:write' },
   { module: 'telemetry', name: 'Telemetry Resync Triggers', legacyGuard: 'PERM_INST_MANAGE_DEVICE', newGuard: 'device:write' },
-  { module: 'raw-telemetry', name: 'Raw Telemetry Resync Triggers', legacyGuard: 'PERM_INST_MANAGE_DEVICE', newGuard: 'device:write' },
 ];
 
 function evaluateLegacyUserAccess(user: { role: string; features: any }, route: RouteSpec): boolean {

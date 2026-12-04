@@ -15,7 +15,6 @@ import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from '../src/modules/d
 import reportRoutes from '../src/modules/report/report.routes';
 import reportsRoutes from '../src/modules/reports/reports.routes';
 import ticketRoutes from '../src/modules/ticket/ticket.routes';
-import rawTelemetryRoutes from '../src/modules/raw-telemetry/raw-telemetry.routes';
 import userRoutes from '../src/modules/user/user.routes';
 import aqiDeviationRoutes from '../src/modules/aqi-deviation/aqi-deviation.routes';
 import deviceRuleRoutes from '../src/modules/device-rule/device_rule.routes';
@@ -46,7 +45,6 @@ export const MOUNTED_ROUTERS: Array<{ mount: string; router: any }> = [
   { mount: '/api/v1/sites/:siteId/devices', router: deviceRoutes },
   { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: commandRoutes },
   { mount: '/api/v1/sites/:siteId', router: telemetryRoutes },
-  { mount: '/api/v1/sites/:siteId', router: rawTelemetryRoutes },
   { mount: '/api/v1/sites/:siteId', router: dgRoutes },
   { mount: '/api/v1/dg', router: dgCrossSiteRouter },
   { mount: '/api/v1/devices', router: crossSiteDeviceRouter },

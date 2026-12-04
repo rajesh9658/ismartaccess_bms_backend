@@ -56,7 +56,6 @@ const dg_routes_1 = __importStar(require("../src/modules/dg/dg.routes"));
 const report_routes_1 = __importDefault(require("../src/modules/report/report.routes"));
 const reports_routes_1 = __importDefault(require("../src/modules/reports/reports.routes"));
 const ticket_routes_1 = __importDefault(require("../src/modules/ticket/ticket.routes"));
-const raw_telemetry_routes_1 = __importDefault(require("../src/modules/raw-telemetry/raw-telemetry.routes"));
 const user_routes_1 = __importDefault(require("../src/modules/user/user.routes"));
 const aqi_deviation_routes_1 = __importDefault(require("../src/modules/aqi-deviation/aqi-deviation.routes"));
 const device_rule_routes_1 = __importDefault(require("../src/modules/device-rule/device_rule.routes"));
@@ -86,7 +85,6 @@ exports.MOUNTED_ROUTERS = [
     { mount: '/api/v1/sites/:siteId/devices', router: device_routes_1.default },
     { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: command_routes_1.default },
     { mount: '/api/v1/sites/:siteId', router: telemetry_routes_1.default },
-    { mount: '/api/v1/sites/:siteId', router: raw_telemetry_routes_1.default },
     { mount: '/api/v1/sites/:siteId', router: dg_routes_1.default },
     { mount: '/api/v1/dg', router: dg_routes_1.crossSiteRouter },
     { mount: '/api/v1/devices', router: device_routes_1.crossSiteDeviceRouter },

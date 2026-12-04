@@ -34,11 +34,7 @@ export const systemSummaryParamsSchema = z.object({
 
 
 
-/**
- * DTOs for Raw Telemetry module
- */
-
-// Resync query params
+// Snapshot resync body params
 export const resyncTelemetrySchema = z.object({
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
@@ -46,29 +42,7 @@ export const resyncTelemetrySchema = z.object({
   limit: z.number().int().min(1).max(10000).optional().default(1000),
 });
 
-// Raw telemetry query params
-export const rawTelemetryQuerySchema = z.object({
-  deviceId: z.number().int().optional(),
-  moduleId: z.number().int().optional(),
-  from: z.string().datetime({ offset: true }).optional(),
-  to: z.string().datetime({ offset: true }).optional(),
-  page: z.string().optional(),
-  pageSize: z.string().optional(),
-});
-
-// Module IDs to exclude (configurable)
-export const EXCLUDED_MODULE_TYPES = [
-  'Status',
-  'Reset',
-  'M9',
-  'M10',
-  'WRITE',
-  // Add more module names to exclude as needed
-];
-
 export type ResyncTelemetryInput = z.infer<typeof resyncTelemetrySchema>;
-export type RawTelemetryQueryParams = z.infer<typeof rawTelemetryQuerySchema>;
-
 export type SnapshotQueryParams = z.infer<typeof snapshotQuerySchema>;
 export type EnergySummaryQueryParams = z.infer<typeof energySummaryQuerySchema>;
 

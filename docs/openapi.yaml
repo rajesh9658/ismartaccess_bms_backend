@@ -3148,7 +3148,7 @@ paths:
     post:
       tags: [Devices]
       summary: Global Device Event & Telemetry Resync
-      description: Resyncs device raw telemetry events from MongoDB into PostgreSQL rollups starting from a given date. Requires device:write permission.
+      description: Resyncs device telemetry snapshots from MongoDB rollups starting from a given date. Requires SuperAdmin access.
       requestBody:
         required: true
         content:

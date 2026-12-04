@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Types } from 'mongoose';
 import { ReportScope, ReportType, SnapshotInterval } from '../generated/prisma/client';
 import { mapWithConcurrency } from '../common/utils/concurrency';
 import { prisma } from '../config/prisma';
@@ -12,8 +11,6 @@ import { DeviceRepository } from '../modules/device/device.repository';
 import { SiteService } from '../modules/site/site.service';
 import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
 import { DgService } from '../modules/dg/dg.service';
-import { RawTelemetryRepository, encodeRawTelemetryCursor } from '../modules/raw-telemetry/raw-telemetry.repository';
-import { RawTelemetryService } from '../modules/raw-telemetry/raw-telemetry.service';
 import { ReportService } from '../modules/report/report.service';
 import { TelemetrySnapshotRepository } from '../repositories/telemetry-snapshot.repository';
 import { runTelemetryRollup } from '../scheduler/telemetryRollup';
@@ -239,40 +236,7 @@ async function testPerf02PushdownsAndBoundedWork() {
   assert.equal(rollupAggregateCalls, 2, '65 devices should execute in 2 bounded 50-device batches');
   assert(lastProjection && lastProjection.TEMP === 1, 'Rollup projection includes active fieldKey');
 
-  // 3. Raw telemetry copy batches multiple modules in one Mongo query
-  let rawAggregateCalls = 0;
-  let rawMatchedModules: unknown;
-  Object.assign(RawTelemetryRepository.prototype, {
-    getDevicesWithModules: async () => [
-      { siteId: 1, deviceId: 1, moduleId: 101, sochiotDeviceIds: [] },
-      { siteId: 1, deviceId: 2, moduleId: 102, sochiotDeviceIds: [] },
-      { siteId: 1, deviceId: 3, moduleId: 103, sochiotDeviceIds: [] },
-    ],
-    saveRawTelemetryBatch: async (batch: { events: ReadonlyMap<string, unknown> }) => batch.events.size,
-  });
-  Object.assign(DeviceEventModel, {
-    aggregate: (pipeline: any[]) => {
-      rawAggregateCalls++;
-      rawMatchedModules = pipeline[0].$match.module_id;
-      const oid = new Types.ObjectId();
-      const q = {
-        read: () => q,
-        allowDiskUse: () => q,
-        exec: async () => [
-          { _id: oid, module_id: 101, eventTimeMs: start.getTime(), '1,1': 5, location_id: 1, device_id: 'd1', created_at_timestamp: start.getTime() },
-        ],
-      };
-      return q;
-    },
-  });
-  const rawSvc = new RawTelemetryService();
-  const rawRes = await rawSvc.processRawTelemetry(1, start, end);
-  assert.equal(rawAggregateCalls, 1, 'Multiple modules in a site should share one chunked Mongo query');
-  assert.deepEqual(rawMatchedModules, { $in: [101, 102, 103] });
-  assert.equal(rawRes.processed, 1);
-  assert.equal(rawRes.skipped, 2);
-
-  // 4. Report buildReportData filters snapshots by graphableFieldKeys
+  // 3. Report buildReportData filters snapshots by graphableFieldKeys
   let snapshotWhere: any;
   Object.assign(prisma.device, {
     findMany: async () => [{
@@ -301,71 +265,10 @@ async function testPerf02PushdownsAndBoundedWork() {
   assert.deepEqual(snapshotWhere.fieldKey, { in: ['KWH'] });
 }
 
-async function testPerf03RawTelemetryCursorAndBounds() {
-  const repo = new RawTelemetryRepository();
-  const from = new Date('2026-12-01T00:00:00.000Z');
-  const to = new Date('2026-12-02T00:00:00.000Z');
-
-  let capturedWhere: any;
-  let capturedTake: number | undefined;
-  let countCalled = false;
-
-  const t1 = new Date('2026-12-02T00:00:00.000Z');
-  const t2 = new Date('2026-12-01T23:45:00.000Z');
-  const t3 = new Date('2026-12-01T23:30:00.000Z');
-
-  Object.assign(prisma.rawTelemetry, {
-    findMany: async ({ where, take }: { where: any; take: number }) => {
-      capturedWhere = where;
-      capturedTake = take;
-      if (where.AND) {
-        return [{ id: 8, createdAt: t3 }];
-      }
-      return [{ id: 10, createdAt: t1 }, { id: 9, createdAt: t2 }];
-    },
-    count: async () => {
-      countCalled = true;
-      return 25;
-    },
-  });
-
-  // 1. Offset mode preserves BOTH from & to bounds and returns nextCursor
-  const page1 = await repo.getRawTelemetry(1, 0, 2, { deviceId: 5, from, to });
-  assert.deepEqual(capturedWhere.createdAt, { gte: from, lte: to }, 'Must retain both gte and lte when both bounds are given');
-  assert.equal(page1.total, 25);
-  assert.equal(page1.hasMore, true);
-  assert(page1.nextCursor);
-
-  // 2. Deep offset beyond 10,000 is rejected
-  await assert.rejects(
-    repo.getRawTelemetry(1, 10_001, 20),
-    (err: any) => err?.code === 'OFFSET_LIMIT_EXCEEDED'
-  );
-
-  // 3. Invalid cursor is rejected
-  await assert.rejects(
-    repo.getRawTelemetry(1, 0, 20, { cursor: 'not-valid-base64-json' }),
-    (err: any) => err?.code === 'INVALID_CURSOR'
-  );
-
-  // 4. Cursor mode uses keyset seek with take + 1 and skips count()
-  countCalled = false;
-  const cursor = encodeRawTelemetryCursor(t2, 9);
-  const page2 = await repo.getRawTelemetry(1, 0, 2, { deviceId: 5, from, to, cursor });
-  assert.equal(countCalled, false, 'Cursor pagination must skip COUNT(*)');
-  assert.equal(capturedTake, 3, 'Cursor pagination fetches take + 1 to detect hasMore');
-  assert(Array.isArray(capturedWhere.AND) && capturedWhere.AND[1].OR.length === 2);
-  assert.equal(page2.total, null);
-  assert.equal(page2.hasMore, false);
-  assert.equal(page2.nextCursor, null);
-  assert.equal(page2.data[0].id, 8);
-}
-
 async function run() {
   await testPerf01LatestAndRecent();
   await testPerf02PushdownsAndBoundedWork();
-  await testPerf03RawTelemetryCursorAndBounds();
-  console.log('PERF-01, PERF-02, and PERF-03 performance bounds and pagination checks passed');
+  console.log('PERF-01 and PERF-02 performance bounds and pushdown checks passed');
 }
 
 run().then(() => process.exit(0), (error) => {

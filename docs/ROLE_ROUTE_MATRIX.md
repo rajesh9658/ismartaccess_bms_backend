@@ -132,12 +132,6 @@
 | GET | `/api/v1/sites/:siteId/telemetry/energy-summary` | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW |
 | POST | `/api/v1/sites/:siteId/telemetry/resync` | ALLOW | ALLOW | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW |
 | POST | `/api/v1/sites/:siteId/devices/:deviceId/telemetry/resync` | ALLOW | ALLOW | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW |
-| POST | `/api/v1/sites/:siteId/raw-telemetry/resync` | ALLOW | ALLOW | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW |
-| POST | `/api/v1/sites/:siteId/devices/:deviceId/raw-telemetry/resync` | ALLOW | ALLOW | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW |
-| GET | `/api/v1/sites/:siteId/raw-telemetry` | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW |
-| GET | `/api/v1/sites/:siteId/raw-telemetry/modules` | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW |
-| GET | `/api/v1/sites/:siteId/raw-telemetry/status` | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW |
-| GET | `/api/v1/sites/:siteId/raw-telemetry/:id` | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW |
 | POST | `/api/v1/sites/:siteId/devices/:deviceId/dg/start` | ALLOW | ALLOW | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | DENY |
 | POST | `/api/v1/sites/:siteId/devices/:deviceId/dg/stop` | ALLOW | ALLOW | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | ALLOW | DENY | DENY | DENY |
 | GET | `/api/v1/sites/:siteId/dg/sessions` | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | ALLOW | DENY |

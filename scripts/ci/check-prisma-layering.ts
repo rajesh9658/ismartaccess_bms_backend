@@ -29,7 +29,6 @@ export const DATED_EXCEPTIONS: Record<string, { date: string; reason: string }> 
   'src/modules/dg/dg.service.ts': { date: '2026-10-05', reason: 'Pre-existing DG service pending dedicated repository' },
   'src/modules/identity/application/auth.service.ts': { date: '2026-10-05', reason: 'Pre-existing auth service pending identity repository' },
   'src/modules/identity/application/refresh-token.service.ts': { date: '2026-10-05', reason: 'Pre-existing refresh-token service pending identity repository' },
-  'src/modules/raw-telemetry/raw-telemetry.controller.ts': { date: '2026-10-05', reason: 'Pre-existing telemetry controller pending service delegation' },
   'src/modules/report/report.service.ts': { date: '2026-10-05', reason: 'Pre-existing report service pending dedicated repository' },
   'src/modules/telemetry/telemetry.service.ts': { date: '2026-10-05', reason: 'Pre-existing telemetry service pending dedicated repository' },
   'src/modules/tenant/tenant.service.ts': { date: '2026-10-05', reason: 'Pre-existing tenant service pending complete repository migration' },
