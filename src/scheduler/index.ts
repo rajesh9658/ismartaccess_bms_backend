@@ -22,6 +22,7 @@ const JOB_NAMES = [
   'rollup:15min',
   'rollup:hourly',
   'rollup:daily',
+  'rollup:monthly',
   'rollup:auto-resync',
   'rollup:daily-startup',
 ] as const;
@@ -31,6 +32,7 @@ type JobName = (typeof JOB_NAMES)[number];
 let fifteenMinJob: ScheduledTask | null = null;
 let hourlyJob: ScheduledTask | null = null;
 let dailyJob: ScheduledTask | null = null;
+let monthlyJob: ScheduledTask | null = null;
 let autoResyncJob: ScheduledTask | null = null;
 let recoveryTimer: NodeJS.Timeout | null = null;
 let isSchedulerInitialized = false;
@@ -160,6 +162,13 @@ export function startScheduler(): void {
     { timezone: 'UTC' }
   );
 
+  // Monthly rollup - runs at 18:45 UTC on day 1 = 00:15 IST on the 1st of each month
+  monthlyJob = cron.schedule(
+    '45 18 1 * *',
+    () => runTrackedJob('rollup:monthly', 'rollup:monthly', 12 * 3600, () => runTelemetryRollup(SnapshotInterval.MONTHLY)),
+    { timezone: 'UTC' }
+  );
+
   // ============================================
   // 2. Auto-resync: detect memory-card events and backfill
   // ============================================
@@ -221,6 +230,10 @@ export function stopScheduler(): void {
   if (dailyJob) {
     dailyJob.stop();
     dailyJob = null;
+  }
+  if (monthlyJob) {
+    monthlyJob.stop();
+    monthlyJob = null;
   }
   if (autoResyncJob) {
     autoResyncJob.stop();

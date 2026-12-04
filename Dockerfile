@@ -14,7 +14,7 @@ RUN npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtim
 # Copy Prisma schema & config, then generate the client
 COPY prisma ./prisma
 COPY prisma.config.ts ./
-RUN npx prisma generate
+RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build" npx prisma generate
 
 # Copy source code and compile TypeScript
 COPY tsconfig.json ./
@@ -36,18 +36,23 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
-# Copy Prisma schema (needed for migrate deploy at startup)
-COPY prisma ./prisma
-COPY prisma.config.ts ./
+# Copy Prisma schema & config (used by the explicit one-shot migration step)
+COPY --chown=node:node prisma ./prisma
+COPY --chown=node:node prisma.config.ts ./
 
 # Copy the fully-built dist (includes compiled JS + generated prisma client)
-COPY --from=builder /app/dist ./dist
+COPY --chown=node:node --from=builder /app/dist ./dist
 
-# Create directory for reports (used by pdfkit/xlsx exports)
-RUN mkdir -p ./reports
+# Drop root privileges for runtime
+RUN chown -R node:node /app
+USER node
 
 # Expose the application port
 EXPOSE 3001
 
-# Apply pending database migrations on startup, then start the server
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]
+# Container liveness probe (readiness is checked on /ready during promotion)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3001)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+# Start the server directly so Node receives SIGTERM without running migrations on every replica startup
+CMD ["node", "dist/index.js"]

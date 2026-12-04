@@ -1,23 +1,88 @@
 # ──────────────────────────────────────────────────────────────
-# BMS Backend – Build, Push to ECR, Deploy to EC2 via SSH
+# BMS Backend – Verify, Build Immutable Image, Migrate, Promote
 # ──────────────────────────────────────────────────────────────
 name: Deploy BMS Backend
 
 on:
   push:
     branches: [main]
-  workflow_dispatch:         # Allow manual triggers from GitHub UI
+  workflow_dispatch:
+    inputs:
+      rollback_image_digest:
+        description: "Optional immutable sha256:... digest to roll back to instead of building a new image"
+        required: false
+        type: string
+      skip_migrate:
+        description: "Skip prisma migrate deploy (e.g. rolling back to a schema-compatible release)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: deploy-bms-backend
+  cancel-in-progress: false
 
 env:
-  AWS_REGION: ap-south-1                           # ← change to your region
-  ECR_REPOSITORY: ismartaccess-bms-backend         # ← your ECR repo name
-  CONTAINER_NAME: bms-backend                      # container name on EC2
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: ismartaccess-bms-backend
+  CONTAINER_NAME: bms-backend
 
 jobs:
+  # ───────────────────────── Verification Gate ─────────────────
+  verify:
+    name: Typecheck, Static Guards & Isolated Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate schema and generate Prisma client
+        env:
+          DATABASE_URL: postgresql://bms_test:synthetic-local-test-only@127.0.0.1:5432/bms_test_db
+        run: |
+          npx prisma validate
+          npx prisma generate
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit --incremental false
+
+      - name: Layering and route-scope guard checks
+        run: |
+          npm run test:layering
+          npx tsx scripts/ci/check-route-scope-guards.ts --test
+          npx tsx scripts/ci/check-route-scope-guards.ts
+
+      - name: Run isolated regression suites
+        run: |
+          npx tsx src/__tests__/auth-security.test.ts
+          npx tsx src/__tests__/telemetry-source.test.ts
+          npx tsx src/__tests__/snapshot-publication.test.ts
+          npx tsx src/__tests__/rabbitmq-consumer.test.ts
+          npx tsx src/__tests__/report-command-recovery.test.ts
+          npx tsx src/__tests__/health-shutdown-resilience.test.ts
+          npx tsx src/__tests__/architecture-parity.test.ts
+          npx tsx src/__tests__/role-route-matrix.test.ts
+          npx tsx src/__tests__/deploy-config.test.ts
+          npx tsx src/__tests__/performance-bounds.test.ts
+
   # ───────────────────────── Build & Push ──────────────────────
   build-and-push:
-    name: Build Docker Image & Push to ECR
+    name: Build Docker Image & Push Immutable SHA
+    needs: verify
+    if: ${{ inputs.rollback_image_digest == '' }}
     runs-on: ubuntu-latest
+    outputs:
+      image_digest: ${{ steps.build.outputs.image_digest }}
+      image_ref: ${{ steps.build.outputs.image_ref }}
 
     steps:
       - name: Checkout code
@@ -34,21 +99,33 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build, tag, and push Docker image
+      - name: Build, tag, and push immutable image
+        id: build
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
-                        -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker build -t "$IMAGE_URI" .
+          docker push "$IMAGE_URI"
+          REPO_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_URI")
+          IMAGE_DIGEST="${REPO_DIGEST##*@}"
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Failed to resolve immutable sha256 digest: $REPO_DIGEST" >&2
+            exit 1
+          fi
+          echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "image_ref=$ECR_REGISTRY/$ECR_REPOSITORY@$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
 
-  # ───────────────────────── Deploy ───────────────────────────
+  # ───────────────────────── Migrate & Promote ─────────────────
   deploy:
-    name: Deploy to EC2
-    needs: build-and-push
+    name: Migrate & Readiness-Gated Deploy to EC2
+    needs: [verify, build-and-push]
+    if: ${{ always() && needs.verify.result == 'success' && (needs.build-and-push.result == 'success' || inputs.rollback_image_digest != '') }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-ec2-bms-backend
+      cancel-in-progress: false
 
     steps:
       - name: Configure AWS credentials
@@ -62,41 +139,85 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Deploy via SSH
+      - name: Deploy immutable image with readiness gate and rollback
         uses: appleboy/ssh-action@v1
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          DEPLOY_IMAGE_REF: ${{ inputs.rollback_image_digest != '' && format('{0}/{1}@{2}', steps.login-ecr.outputs.registry, env.ECR_REPOSITORY, inputs.rollback_image_digest) || needs.build-and-push.outputs.image_ref }}
+          SKIP_MIGRATE: ${{ inputs.skip_migrate == true && 'true' || 'false' }}
+          EC2_ENV_FILE: /home/${{ secrets.EC2_USERNAME }}/bms-backend/.env
+          STATE_DIR: /home/${{ secrets.EC2_USERNAME }}/bms-backend
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
-          envs: ECR_REGISTRY,ECR_REPOSITORY,CONTAINER_NAME,AWS_REGION
+          envs: ECR_REGISTRY,ECR_REPOSITORY,CONTAINER_NAME,AWS_REGION,DEPLOY_IMAGE_REF,SKIP_MIGRATE,EC2_ENV_FILE,STATE_DIR
           script: |
-            # Authenticate Docker with ECR on the EC2 instance
-            aws ecr get-login-password --region $AWS_REGION \
-              | docker login --username AWS --password-stdin $ECR_REGISTRY
+            set -euo pipefail
 
-            # Pull the latest image
-            docker pull $ECR_REGISTRY/$ECR_REPOSITORY:latest
+            if [[ ! "$DEPLOY_IMAGE_REF" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Refusing to deploy mutable image reference: $DEPLOY_IMAGE_REF" >&2
+              exit 1
+            fi
 
-            # Run pending database migrations before stopping the running container
-            docker run --rm \
-              --env-file /home/${{ secrets.EC2_USERNAME }}/bms-backend/.env \
-              --network host \
-              $ECR_REGISTRY/$ECR_REPOSITORY:latest \
-              npx prisma migrate deploy
+            aws ecr get-login-password --region "$AWS_REGION" \
+              | docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
-            # Stop & remove old container (ignore errors if not running)
-            docker stop $CONTAINER_NAME 2>/dev/null || true
-            docker rm   $CONTAINER_NAME 2>/dev/null || true
+            docker pull "$DEPLOY_IMAGE_REF"
 
-            # Run the new container
+            PREVIOUS_IMAGE=""
+            if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+              PREVIOUS_IMAGE=$(docker inspect --format='{{.Config.Image}}' "$CONTAINER_NAME")
+            elif [[ -f "$STATE_DIR/.last-good-image" ]]; then
+              PREVIOUS_IMAGE=$(cat "$STATE_DIR/.last-good-image")
+            fi
+
+            if [[ "$SKIP_MIGRATE" != "true" ]]; then
+              docker run --rm \
+                --env-file "$EC2_ENV_FILE" \
+                --network host \
+                "$DEPLOY_IMAGE_REF" \
+                npx prisma migrate deploy
+            fi
+
+            wait_ready() {
+              local port="${APP_PORT:-3001}"
+              for _ in $(seq 1 30); do
+                if curl -fsS "http://127.0.0.1:${port}/ready" >/dev/null 2>&1; then
+                  return 0
+                fi
+                sleep 2
+              done
+              return 1
+            }
+
+            docker rm -f "${CONTAINER_NAME}-prev" 2>/dev/null || true
+            if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+              docker stop "$CONTAINER_NAME"
+              docker rename "$CONTAINER_NAME" "${CONTAINER_NAME}-prev"
+            fi
+
             docker run -d \
-              --name $CONTAINER_NAME \
+              --name "$CONTAINER_NAME" \
               --restart unless-stopped \
-              --env-file /home/${{ secrets.EC2_USERNAME }}/bms-backend/.env \
+              --env-file "$EC2_ENV_FILE" \
               --network host \
-              $ECR_REGISTRY/$ECR_REPOSITORY:latest
+              "$DEPLOY_IMAGE_REF"
 
-            # Prune old dangling images to save disk
+            if ! wait_ready; then
+              echo "Readiness gate failed for $DEPLOY_IMAGE_REF" >&2
+              docker logs --tail 50 "$CONTAINER_NAME" || true
+              docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+
+              if docker inspect "${CONTAINER_NAME}-prev" >/dev/null 2>&1; then
+                echo "Rolling back to previous container ($PREVIOUS_IMAGE)..." >&2
+                docker rename "${CONTAINER_NAME}-prev" "$CONTAINER_NAME"
+                docker start "$CONTAINER_NAME"
+                wait_ready || echo "WARNING: Rollback container did not pass readiness check" >&2
+              fi
+              exit 1
+            fi
+
+            docker rm -f "${CONTAINER_NAME}-prev" 2>/dev/null || true
+            echo "$DEPLOY_IMAGE_REF" > "$STATE_DIR/.last-good-image"
             docker image prune -f

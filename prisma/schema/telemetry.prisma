@@ -101,6 +101,9 @@ model RawTelemetry {
   @@index([deviceId])
   @@index([moduleId])
   @@index([createdAt])
+  @@index([siteId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([siteId, deviceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([siteId, moduleId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("raw_telemetry")
 }
 

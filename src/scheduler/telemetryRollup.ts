@@ -10,6 +10,7 @@ import type { ClockedDeviceEvent } from '../mongo/telemetry-clock';
 import { TelemetrySnapshotRepository } from '../repositories/telemetry-snapshot.repository';
 import type { StagedSnapshot } from '../repositories/telemetry-snapshot.repository';
 import { mapSochiotStatus } from '../common/utils/alarmMapper';
+import { mapWithConcurrency } from '../common/utils/concurrency';
 import logger from '../common/utils/logger';
 import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
 
@@ -19,16 +20,6 @@ import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/uti
  * "daily" means IST midnight-to-midnight, not UTC midnight.
  */
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-
-/** Shift a UTC Date to IST (for boundary calculations only) */
-function toIST(utcDate: Date): Date {
-  return new Date(utcDate.getTime() + IST_OFFSET_MS);
-}
-
-/** Shift an IST-offset Date back to UTC */
-function toUTC(istDate: Date): Date {
-  return new Date(istDate.getTime() - IST_OFFSET_MS);
-}
 
 /**
  * Telemetry Rollup Scheduler
@@ -129,6 +120,43 @@ export async function getActiveDevicesWithGraphableFields() {
   return deviceFieldPairs;
 }
 
+export const SUPPORTED_ROLLUP_INTERVALS = [
+  SnapshotInterval.MIN_15,
+  SnapshotInterval.HOURLY,
+  SnapshotInterval.DAILY,
+  SnapshotInterval.MONTHLY,
+] as const;
+
+const FIXED_INTERVAL_MS: Partial<Record<SnapshotInterval, number>> = {
+  [SnapshotInterval.MIN_15]: 15 * 60 * 1000,
+  [SnapshotInterval.HOURLY]: 60 * 60 * 1000,
+  [SnapshotInterval.DAILY]: 24 * 60 * 60 * 1000,
+};
+
+export function getBucketBounds(
+  interval: SnapshotInterval,
+  timestampMs: number
+): { start: number; end: number } {
+  const fixedMs = FIXED_INTERVAL_MS[interval];
+  if (fixedMs) {
+    const start = Math.floor((timestampMs + IST_OFFSET_MS) / fixedMs) * fixedMs - IST_OFFSET_MS;
+    return { start, end: start + fixedMs };
+  }
+  if (interval === SnapshotInterval.MONTHLY) {
+    const ist = new Date(timestampMs + IST_OFFSET_MS);
+    const year = ist.getUTCFullYear();
+    const month = ist.getUTCMonth();
+    const start = Date.UTC(year, month, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
+    const end = Date.UTC(year, month + 1, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
+    return { start, end };
+  }
+  throw new Error(`Unknown interval: ${interval}`);
+}
+
+export function getPreviousBucketStart(interval: SnapshotInterval, windowStart: Date): Date {
+  return new Date(getBucketBounds(interval, windowStart.getTime() - 1).start);
+}
+
 /**
  * Compute time window for rollup based on interval
  */
@@ -136,44 +164,12 @@ export function getTimeWindow(
   interval: SnapshotInterval,
   now: Date = new Date()
 ): { windowStart: Date; windowEnd: Date } {
-  // Convert to IST for boundary alignment
-  const nowIST = toIST(now);
-  let windowStartIST: Date;
-  let windowEndIST: Date;
-
-  switch (interval) {
-    case SnapshotInterval.MIN_15: {
-      // Roll up the previous completed 15-minute window.
-      const minutes = nowIST.getUTCMinutes();
-      const roundedMinutes = Math.floor(minutes / 15) * 15;
-      windowEndIST = new Date(nowIST);
-      windowEndIST.setUTCMinutes(roundedMinutes, 0, 0);
-      windowStartIST = new Date(windowEndIST.getTime() - 15 * 60 * 1000);
-      break;
-    }
-
-    case SnapshotInterval.HOURLY: {
-      // Roll up the previous completed hour.
-      windowEndIST = new Date(nowIST);
-      windowEndIST.setUTCMinutes(0, 0, 0);
-      windowStartIST = new Date(windowEndIST.getTime() - 60 * 60 * 1000);
-      break;
-    }
-
-    case SnapshotInterval.DAILY: {
-      // Roll up the previous completed IST day.
-      windowEndIST = new Date(nowIST);
-      windowEndIST.setUTCHours(0, 0, 0, 0);
-      windowStartIST = new Date(windowEndIST.getTime() - 24 * 60 * 60 * 1000);
-      break;
-    }
-
-    default:
-      throw new Error(`Unknown interval: ${interval}`);
-  }
-
-  // Convert back to UTC for storage and MongoDB queries
-  return { windowStart: toUTC(windowStartIST), windowEnd: toUTC(windowEndIST) };
+  const current = getBucketBounds(interval, now.getTime());
+  const previous = getBucketBounds(interval, current.start - 1);
+  return {
+    windowStart: new Date(previous.start),
+    windowEnd: new Date(previous.end),
+  };
 }
 
 function aggregateNumericValuesInMemory(setting: DeviceSetting, moduleEvents: ClockedDeviceEvent[]) {
@@ -353,43 +349,57 @@ export async function runTelemetryRollup(
     releaseClaims = true;
     await snapshotRepository.claimBuckets([...pairsByDevice.keys()], interval, windowStart, token);
 
-    const eventsByModule = new Map<number, ClockedDeviceEvent[]>();
-    for (const source of rollupModuleGroups(deviceFieldPairs)) {
-      const start = windowStart.getTime(), end = windowEnd.getTime();
-      const chunkEvents = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
-        { $match: { ...source, ...telemetryTimeCandidates('generated_at', start, end) } },
-        ...telemetryClockStages,
-        { $match: { eventTimeMs: { $gte: start, $lt: end } } },
-        { $sort: telemetryEventOrder },
-      ]).read('primary').allowDiskUse(true).exec();
-
-      for (const event of chunkEvents) {
-        const events = eventsByModule.get(event.module_id) ?? [];
-        events.push(event);
-        eventsByModule.set(event.module_id, events);
-      }
-    }
-
-    // Batch-fetch previous window snapshots to support single-reading baseline carry-forward (P0.3)
-    const intervalMs = interval === SnapshotInterval.MIN_15
-      ? 15 * 60 * 1000
-      : interval === SnapshotInterval.HOURLY
-      ? 60 * 60 * 1000
-      : 24 * 60 * 60 * 1000;
-    const previousWindowStart = new Date(windowStart.getTime() - intervalMs);
-
-    const previousSnapshots = await snapshotRepository.findPreviousSnapshots(
-      [...pairsByDevice.keys()], interval, previousWindowStart,
-    );
-    const previousByField = new Map(previousSnapshots.map(snapshot => [
-      [snapshot.siteId, snapshot.internalDeviceId, snapshot.fieldKey].join('_'), snapshot,
-    ]));
-
-    // Leave room in the PostgreSQL pool for HTTP requests while publishing buckets.
+    const previousWindowStart = getPreviousBucketStart(interval, windowStart);
     const devices = [...pairsByDevice.entries()];
+    const DEVICE_BATCH_SIZE = 50;
     const PUBLISH_CONCURRENCY = 4;
-    for (let offset = 0; offset < devices.length; offset += PUBLISH_CONCURRENCY) {
-      await Promise.all(devices.slice(offset, offset + PUBLISH_CONCURRENCY).map(async ([deviceId, pairs]) => {
+    const start = windowStart.getTime();
+    const end = windowEnd.getTime();
+
+    for (let batchOffset = 0; batchOffset < devices.length; batchOffset += DEVICE_BATCH_SIZE) {
+      const deviceBatch = devices.slice(batchOffset, batchOffset + DEVICE_BATCH_SIZE);
+      const batchPairs = deviceBatch.flatMap(([, pairs]) => pairs);
+      const batchDeviceIds = deviceBatch.map(([deviceId]) => deviceId);
+
+      const projection: Record<string, 1> = {
+        module_id: 1,
+        eventTimeMs: 1,
+        arrivalTimeMs: 1,
+        _status: 1,
+        status: 1,
+      };
+      for (const pair of batchPairs) {
+        if (pair.fieldKey) {
+          projection[pair.fieldKey] = 1;
+          projection[pair.fieldKey.replace(/E$/, '')] = 1;
+        }
+      }
+
+      const eventsByModule = new Map<number, ClockedDeviceEvent[]>();
+      for (const source of rollupModuleGroups(batchPairs)) {
+        const chunkEvents = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
+          { $match: { ...source, ...telemetryTimeCandidates('generated_at', start, end) } },
+          ...telemetryClockStages,
+          { $match: { eventTimeMs: { $gte: start, $lt: end } } },
+          { $sort: telemetryEventOrder },
+          { $project: projection },
+        ]).read('primary').allowDiskUse(true).exec();
+
+        for (const event of chunkEvents) {
+          const events = eventsByModule.get(event.module_id) ?? [];
+          events.push(event);
+          eventsByModule.set(event.module_id, events);
+        }
+      }
+
+      const previousSnapshots = await snapshotRepository.findPreviousSnapshots(
+        batchDeviceIds, interval, previousWindowStart,
+      );
+      const previousByField = new Map(previousSnapshots.map(snapshot => [
+        [snapshot.siteId, snapshot.internalDeviceId, snapshot.fieldKey].join('_'), snapshot,
+      ]));
+
+      await mapWithConcurrency(deviceBatch, PUBLISH_CONCURRENCY, async ([deviceId, pairs]) => {
         try {
           const staged = pairs.flatMap(pair => {
             const moduleEvents = eventsByModule.get(pair.moduleId) ?? [];
@@ -413,7 +423,7 @@ export async function runTelemetryRollup(
             stats.errors.push({ deviceId: pair.deviceId, fieldKey: pair.fieldKey, error: message });
           }
         }
-      }));
+      });
     }
 
     stats.durationMs = Date.now() - startTime;
@@ -470,11 +480,11 @@ export async function runTelemetryRollup(
  * Replay completed IST buckets for late arrivals. The arrival checkpoint is
  * exclusive at the upper bound and advances only after successful publication.
  */
-export async function checkAndAutoResync(): Promise<void> {
+export async function checkAndAutoResync(nowOverride?: Date): Promise<void> {
   const minute = 60_000;
   const hour = 60 * minute;
   const day = 24 * hour;
-  const now = Date.now();
+  const now = (nowOverride ?? new Date()).getTime();
   const arrivalCutoff = now - 2 * minute;
   const scanStart = await snapshotRepository.getLateReplayCheckpoint(new Date(arrivalCutoff - 20 * minute));
   const scanEnd = new Date(Math.min(arrivalCutoff, scanStart.getTime() + hour));
@@ -492,20 +502,12 @@ export async function checkAndAutoResync(): Promise<void> {
     pairsByDevice.set(pair.deviceId, pairs);
   }
 
-  const intervals = [
-    [SnapshotInterval.MIN_15, 15 * minute],
-    [SnapshotInterval.HOURLY, hour],
-    [SnapshotInterval.DAILY, day],
-  ] as const;
   const buckets = new Map<string, { interval: SnapshotInterval; start: number; end: number; devices: Set<number> }>();
-  const bucketStart = (timestamp: number, duration: number) =>
-    Math.floor((timestamp + IST_OFFSET_MS) / duration) * duration - IST_OFFSET_MS;
   const cumulativeDevices = new Set(activePairs
     .filter(pair => isCumulativeEnergyField(pair.fieldKey, pair.fieldDef))
     .map(pair => pair.deviceId));
 
-  function scheduleBucket(interval: SnapshotInterval, start: number, duration: number, device: number) {
-    const end = start + duration;
+  function scheduleBucket(interval: SnapshotInterval, start: number, end: number, device: number) {
     if (end > now) return;
     const key = `${interval}:${start}`;
     const bucket = buckets.get(key) ?? { interval, start, end, devices: new Set<number>() };
@@ -513,6 +515,7 @@ export async function checkAndAutoResync(): Promise<void> {
     buckets.set(key, bucket);
   }
 
+  const latestCompleted15MinEnd = getBucketBounds(SnapshotInterval.MIN_15, now).start;
   for (const source of rollupModuleGroups(activePairs)) {
     const start = scanStart.getTime(), end = scanEnd.getTime();
     const events = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
@@ -520,7 +523,7 @@ export async function checkAndAutoResync(): Promise<void> {
       ...telemetryClockStages,
       { $match: {
         arrivalTimeMs: { $gte: start, $lt: end },
-        eventTimeMs: { $gte: now - env.AUTO_RESYNC_WINDOW_DAYS * day, $lt: bucketStart(now, 15 * minute) },
+        eventTimeMs: { $gte: now - env.AUTO_RESYNC_WINDOW_DAYS * day, $lt: latestCompleted15MinEnd },
       } },
       { $project: { eventTimeMs: 1, arrivalTimeMs: 1, eventSync: 1, module_id: 1, _id: 0 } },
     ]).read('primary').exec();
@@ -530,13 +533,16 @@ export async function checkAndAutoResync(): Promise<void> {
       const arrival = event.arrivalTimeMs;
       const devices = devicesByModule.get(event.module_id);
       if (!devices || !isTelemetrySourceId(generated) || !isTelemetrySourceId(arrival)) continue;
-      if (event.eventSync !== 1 && arrival < bucketStart(generated, 15 * minute) + 15 * minute) continue;
+      if (event.eventSync !== 1 && arrival < getBucketBounds(SnapshotInterval.MIN_15, generated).end) continue;
 
-      for (const [interval, duration] of intervals) {
-        const start = bucketStart(generated, duration);
+      for (const interval of SUPPORTED_ROLLUP_INTERVALS) {
+        const bucket = getBucketBounds(interval, generated);
         for (const device of devices) {
-          scheduleBucket(interval, start, duration, device);
-          if (cumulativeDevices.has(device)) scheduleBucket(interval, start + duration, duration, device);
+          scheduleBucket(interval, bucket.start, bucket.end, device);
+          if (cumulativeDevices.has(device)) {
+            const nextBucket = getBucketBounds(interval, bucket.end);
+            scheduleBucket(interval, nextBucket.start, nextBucket.end, device);
+          }
         }
       }
     }

@@ -238,55 +238,28 @@ export class DgService {
   }
 
   async getCrossSiteAnalytics(from?: Date, to?: Date, deviceId?: number, user?: BMSUser) {
-    let sessions = await this.repository.getCrossSiteAnalytics(from, to, deviceId);
-    
+    let allowedSiteIds: number[] | undefined;
     if (user && !isSuperAdminUser(user)) {
       const accessibleSites = await siteService.getAccessibleSites(null, user);
-      const allowedSiteIds = new Set(accessibleSites.map((s: any) => s.id));
-      sessions = sessions.filter((s: any) => allowedSiteIds.has(s.siteId));
+      allowedSiteIds = accessibleSites.map((s: any) => s.id);
     }
-    
-    // Group by site
-    const bySite = new Map<number, {
-      siteId: number;
-      siteName: string;
-      sessions: number;
-      runtimeHours: number;
-      fuelLitres: number;
-      generatedUnits: number;
-      totalCost: number;
-    }>();
-    
-    for (const session of sessions) {
-      const siteId = session.siteId;
-      const siteName = session.site?.name || 'Unknown';
-      
-      if (!bySite.has(siteId)) {
-        bySite.set(siteId, {
-          siteId,
-          siteName,
-          sessions: 0,
-          runtimeHours: 0,
-          fuelLitres: 0,
-          generatedUnits: 0,
-          totalCost: 0,
-        });
-      }
-      
-      const siteData = bySite.get(siteId)!;
-      siteData.sessions++;
-      siteData.runtimeHours += (session.runtimeMinutes || 0) / 60;
-      siteData.fuelLitres += session.fuelConsumedLitres || 0;
-      siteData.generatedUnits += session.generatedUnits || 0;
-      siteData.totalCost += session.totalCost || 0;
+
+    const siteSummaries = await this.repository.getCrossSiteAnalytics(from, to, deviceId, allowedSiteIds);
+
+    let totalSessions = 0;
+    let totalRuntimeHours = 0;
+    let totalFuelLitres = 0;
+    let totalGeneratedUnits = 0;
+    let totalCost = 0;
+
+    for (const site of siteSummaries) {
+      totalSessions += site.sessions;
+      totalRuntimeHours += site.runtimeHours;
+      totalFuelLitres += site.fuelLitres;
+      totalGeneratedUnits += site.generatedUnits;
+      totalCost += site.totalCost;
     }
-    
-    const totalSessions = sessions.length;
-    const totalRuntimeHours = Array.from(bySite.values()).reduce((sum, s) => sum + s.runtimeHours, 0);
-    const totalFuelLitres = Array.from(bySite.values()).reduce((sum, s) => sum + s.fuelLitres, 0);
-    const totalGeneratedUnits = Array.from(bySite.values()).reduce((sum, s) => sum + s.generatedUnits, 0);
-    const totalCost = Array.from(bySite.values()).reduce((sum, s) => sum + s.totalCost, 0);
-    
+
     return {
       period: {
         from: from?.toISOString() || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
@@ -297,7 +270,7 @@ export class DgService {
       totalFuelLitres: Math.round(totalFuelLitres * 10) / 10,
       totalGeneratedUnits: Math.round(totalGeneratedUnits * 10) / 10,
       totalCost: Math.round(totalCost * 100) / 100,
-      bySite: Array.from(bySite.values()).map(site => ({
+      bySite: siteSummaries.map(site => ({
         ...site,
         runtimeHours: Math.round(site.runtimeHours * 10) / 10,
         fuelLitres: Math.round(site.fuelLitres * 10) / 10,

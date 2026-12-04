@@ -703,49 +703,6 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /users/{id}/permissions:
-    patch:
-      tags: [Users]
-      summary: Update User Feature Permissions
-      description: Updates user feature permissions JSON. Automatically creates or assigns a custom tenant role and sets role to VIEWER (Option b). Requires user:write permission.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: User ID
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [features]
-              properties:
-                features:
-                  type: object
-                  description: Feature permission map or boolean flags
-      responses:
-        '200':
-          description: Feature permissions updated successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    $ref: '#/components/schemas/User'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
 # ============================================================
   # C. RBAC ROLES & PERMISSIONS SERVICE
   # ============================================================
@@ -3423,13 +3380,26 @@ paths:
     get:
       tags: [Devices]
       summary: Get Recent Events for Site Devices
-      description: Fetches recent raw telemetry events for all active devices belonging to the site.
+      description: Fetches paginated recent raw telemetry events for active devices belonging to the site.
       parameters:
         - name: siteId
           in: path
           required: true
           schema:
             type: integer
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 100
       responses:
         '200':
           description: Recent event streams
@@ -4836,80 +4806,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SiteEnergySummaryResponse'
-
-  # ============================================================
-  # M. NOTIFICATION SERVICE
-  # ============================================================
-  /notifications/send:
-    post:
-      tags: [Notifications]
-      summary: Send Notification
-      description: Dispatch email, in-app, SMS, or webhook notification.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SendNotificationRequest'
-            example:
-              email: "user@example.com"
-              type: "ALARM_TRIGGERED"
-              channel: "EMAIL"
-              subject: "🚨 Critical Voltage Alarm"
-              message: "Device EM_LIVEWIZE_178 reported high voltage."
-      responses:
-        '200':
-          description: Notification dispatched
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessMessageResponse'
-
-  /notifications/in-app:
-    get:
-      tags: [Notifications]
-      summary: List In-App Notifications
-      parameters:
-        - $ref: '#/components/parameters/PageQuery'
-        - $ref: '#/components/parameters/LimitQuery'
-        - name: isRead
-          in: query
-          schema:
-            type: boolean
-      responses:
-        '200':
-          description: Paginated in-app notifications
-
-  # ============================================================
-  # N. TICKETS, REPORTS & ALARMS
-  # ============================================================
-  /reports/generate:
-    post:
-      tags: [Reports]
-      summary: Generate Async Report
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GenerateReportRequest'
-      responses:
-        '202':
-          description: Report job queued
-
-  /alarms/trigger:
-    post:
-      tags: [Alarms]
-      summary: Trigger Alarm Event
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TriggerAlarmRequest'
-      responses:
-        '201':
-          description: Alarm triggered
 
 
 components:

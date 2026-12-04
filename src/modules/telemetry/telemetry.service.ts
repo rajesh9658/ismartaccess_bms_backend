@@ -3,7 +3,7 @@ import { DeviceService } from '../device/device.service';
 import { SiteService } from '../site/site.service';
 import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { SnapshotInterval } from '../../generated/prisma/client';
-import { runTelemetryRollup, getActiveDevicesWithGraphableFields } from '../../scheduler/telemetryRollup';
+import { runTelemetryRollup, getActiveDevicesWithGraphableFields, getBucketBounds } from '../../scheduler/telemetryRollup';
 import { env } from '../../config/env';
 import { prisma } from '../../config/prisma';
 import { ResyncTelemetryInput } from './telemetry.dto';
@@ -20,11 +20,9 @@ const siteService = new SiteService();
  */
 export class TelemetryService {
   private repository: TelemetryRepository;
-  // private aggregationService: AggregationService;
 
   constructor() {
     this.repository = new TelemetryRepository();
-    // this.aggregationService = new AggregationService();
   }
 
   async getDeviceSnapshots(
@@ -477,6 +475,14 @@ export class TelemetryService {
       const dailyEnd = new Date(dailyStart.getTime() + 24 * 60 * 60 * 1000);
       await replayWindow(SnapshotInterval.DAILY, dailyStart, dailyEnd);
       dailyStart = dailyEnd;
+    }
+
+    let monthStart = new Date(getBucketBounds(SnapshotInterval.MONTHLY, fromDate.getTime()).start);
+    while (true) {
+      const monthEnd = new Date(getBucketBounds(SnapshotInterval.MONTHLY, monthStart.getTime()).end);
+      if (monthEnd.getTime() > toDate.getTime()) break;
+      await replayWindow(SnapshotInterval.MONTHLY, monthStart, monthEnd);
+      monthStart = monthEnd;
     }
 
     return {

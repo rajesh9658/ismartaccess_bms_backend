@@ -34,7 +34,6 @@ export const DATED_EXCEPTIONS: Record<string, { date: string; reason: string }> 
   'src/modules/telemetry/telemetry.service.ts': { date: '2026-10-05', reason: 'Pre-existing telemetry service pending dedicated repository' },
   'src/modules/tenant/tenant.service.ts': { date: '2026-10-05', reason: 'Pre-existing tenant service pending complete repository migration' },
   'src/scheduler/telemetryRollup.ts': { date: '2026-10-05', reason: 'Pre-existing background scheduler job pending repository' },
-  'src/services/aggregation.service.ts': { date: '2026-10-05', reason: 'Pre-existing aggregation service pending repository' },
   'src/services/report.service.ts': { date: '2026-10-05', reason: 'Pre-existing report service pending repository' },
 };
 

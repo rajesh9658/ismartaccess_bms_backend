@@ -1,13 +1,13 @@
 import { ReportCalculator } from '../interfaces/report-calculator.interface';
 import { SnapshotInterval } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
-import { TelemetryAggregateRepository } from '../repositories/telemetry-aggregate.repository';
+import { TelemetrySnapshotRepository } from '../repositories/telemetry-snapshot.repository';
 
 export class EnergyMeterCalculator implements ReportCalculator {
-  private repository: TelemetryAggregateRepository;
+  private repository: TelemetrySnapshotRepository;
 
-  constructor() {
-    this.repository = new TelemetryAggregateRepository();
+  constructor(repository = new TelemetrySnapshotRepository()) {
+    this.repository = repository;
   }
 
   async generate(
@@ -130,7 +130,7 @@ export class EnergyMeterCalculator implements ReportCalculator {
     }
 
     // 2. Fetch aggregate data from database
-    const aggregates = await this.repository.findAggregates(
+    const aggregates = await this.repository.findSnapshots(
       deviceId,
       allKeys,
       interval,
@@ -206,8 +206,14 @@ export class EnergyMeterCalculator implements ReportCalculator {
       if (energyClosing !== null) previousEnergyClosing = energyClosing;
       if (kvahClosing !== null) previousKvahClosing = kvahClosing;
 
-      const energyDelta = energyClosing !== null && energyOpening !== null ? (energyClosing < energyOpening ? energyClosing : energyClosing - energyOpening) : null;
-      const kvahDelta = kvahClosing !== null && kvahOpening !== null ? (kvahClosing < kvahOpening ? kvahClosing : kvahClosing - kvahOpening) : null;
+      const energyDelta = eRecs[0]?.sumValue ??
+        (energyClosing !== null && energyOpening !== null
+          ? (energyClosing < energyOpening ? energyClosing : energyClosing - energyOpening)
+          : null);
+      const kvahDelta = kvahRecs[0]?.sumValue ??
+        (kvahClosing !== null && kvahOpening !== null
+          ? (kvahClosing < kvahOpening ? kvahClosing : kvahClosing - kvahOpening)
+          : null);
 
       const demandMax = demandRecs.length > 0 ? Math.max(...demandRecs.map((r) => r.maxValue || 0)) : null;
 

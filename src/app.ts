@@ -45,6 +45,47 @@ import invitationRoutes from './modules/invitation/invitation.routes';
 import tagRoutes from './modules/tag/tag.routes';
 import deviceTemplateRoutes from './modules/device-template/device-template.routes';
 
+export const MOUNTED_ROUTERS: Array<{ mount: string; router: express.Router }> = [
+  { mount: '/api/v1/auth', router: authRoutes },
+  { mount: '/api/v1/roles', router: roleRoutes },
+  { mount: '/api/v1/permissions', router: permissionRoutes },
+  { mount: '/api/v1/invitations', router: invitationRoutes },
+  { mount: '/api/v1/locations', router: locationRoutes },
+  { mount: '/api/v1/companies', router: companyRoutes },
+  { mount: '/api/v1/tenants', router: tenantRoutes },
+  { mount: '/api/v1/tags', router: tagRoutes },
+  { mount: '/api/v1/device-templates', router: deviceTemplateRoutes },
+  { mount: '/api/v1/users', router: userRoutes },
+  { mount: '/api/v1/sites', router: siteRoutes },
+  { mount: '/api/v1/sites/:siteId/buildings', router: buildingRoutes },
+  { mount: '/api/v1/sites/:siteId/areas', router: areaRoutes },
+  { mount: '/api/v1/sites/:siteId/energy-groups', router: energyGroupRoutes },
+  { mount: '/api/v1/profiles', router: profileRoutes },
+  { mount: '/api/v1/sites/:siteId/devices', router: deviceRoutes },
+  { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: commandRoutes },
+  { mount: '/api/v1/sites/:siteId', router: telemetryRoutes },
+  { mount: '/api/v1/sites/:siteId', router: rawTelemetryRoutes },
+  { mount: '/api/v1/sites/:siteId', router: dgRoutes },
+  { mount: '/api/v1/dg', router: dgCrossSiteRouter },
+  { mount: '/api/v1/devices', router: crossSiteDeviceRouter },
+  { mount: '/api/v1/sites/:siteId/reports', router: reportRoutes },
+  { mount: '/api/v1/reports', router: reportsRoutes },
+  { mount: '/api/v1/sites/:siteId/tickets', router: ticketRoutes },
+  { mount: '/api/v1/sites/:siteId/aqi-deviation-range', router: aqiDeviationRoutes },
+  { mount: '/api/v1', router: globalResyncRouter },
+  { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: deviceRuleRoutes },
+  { mount: '/api/v1/tenants/:tenantId/zones', router: zoneRoutes },
+  { mount: '/api/v1/zones', router: zoneRoutes },
+  { mount: '/api/v1/tenants/:tenantId/zones/:zoneId/areas', router: tenantAreaRoutes },
+  { mount: '/api/v1/tenants/:tenantId/areas', router: tenantAreaRoutes },
+  { mount: '/api/v1/areas', router: tenantAreaRoutes },
+  { mount: '/api/v1/sites/:siteId/assets', router: assetRoutes },
+  { mount: '/api/v1/assets', router: assetRoutes },
+  { mount: '/api/v1/sites/:siteId/devices/:deviceId/widgets', router: widgetRoutes },
+  { mount: '/api/v1/widgets', router: standaloneWidgetRouter },
+  { mount: '/invitations', router: invitationRoutes },
+];
+
 /**
  * Express application factory
  * Creates configured Express app with Socket.IO attached
@@ -96,46 +137,16 @@ export function createApp() {
     const readiness = await getReadinessStatus();
     res.status(readiness.httpStatus).json(readiness.body);
   });
-  apiRouter.use('/auth', authRoutes);
-  apiRouter.use('/roles', roleRoutes);
-  apiRouter.use('/permissions', permissionRoutes);
-  apiRouter.use('/invitations', invitationRoutes);
-  apiRouter.use('/locations', locationRoutes);
-  apiRouter.use('/companies', companyRoutes);
-  apiRouter.use('/tenants', tenantRoutes);
-  apiRouter.use('/tags', tagRoutes);
-  apiRouter.use('/device-templates', deviceTemplateRoutes);
-  apiRouter.use('/users', userRoutes);
-  apiRouter.use('/sites', siteRoutes);
-  apiRouter.use('/sites/:siteId/buildings', buildingRoutes);
-  apiRouter.use('/sites/:siteId/areas', areaRoutes);
-  apiRouter.use('/sites/:siteId/energy-groups', energyGroupRoutes);
-  apiRouter.use('/profiles', profileRoutes);
-  apiRouter.use('/sites/:siteId/devices', deviceRoutes);
-  apiRouter.use('/sites/:siteId/devices/:deviceId', commandRoutes);
-  apiRouter.use('/sites/:siteId', telemetryRoutes);
-  apiRouter.use('/sites/:siteId', rawTelemetryRoutes);
-  apiRouter.use('/sites/:siteId', dgRoutes);
-  apiRouter.use('/dg', dgCrossSiteRouter);
-  apiRouter.use('/devices', crossSiteDeviceRouter);
-  apiRouter.use('/sites/:siteId/reports', reportRoutes);
-  apiRouter.use('/reports', reportsRoutes);
-  apiRouter.use('/sites/:siteId/tickets', ticketRoutes);
-  apiRouter.use('/sites/:siteId/aqi-deviation-range', aqiDeviationRoutes);
-  apiRouter.use('/', globalResyncRouter);
-  apiRouter.use('/sites/:siteId/devices/:deviceId', deviceRuleRoutes);
-  apiRouter.use('/tenants/:tenantId/zones', zoneRoutes);
-  apiRouter.use('/zones', zoneRoutes);
-  apiRouter.use('/tenants/:tenantId/zones/:zoneId/areas', tenantAreaRoutes);
-  apiRouter.use('/tenants/:tenantId/areas', tenantAreaRoutes);
-  apiRouter.use('/areas', tenantAreaRoutes);
-  apiRouter.use('/sites/:siteId/assets', assetRoutes);
-  apiRouter.use('/assets', assetRoutes);
-  apiRouter.use('/sites/:siteId/devices/:deviceId/widgets', widgetRoutes);
-  apiRouter.use('/widgets', standaloneWidgetRouter);
-  
+  for (const { mount, router } of MOUNTED_ROUTERS) {
+    if (mount.startsWith('/api/v1')) {
+      const subMount = mount.slice('/api/v1'.length) || '/';
+      apiRouter.use(subMount, router);
+    } else {
+      app.use(mount, router);
+    }
+  }
+
   app.use('/api/v1', apiRouter);
-  app.use('/invitations', invitationRoutes);
   
   // root check
   app.get('/', (_req, res) => {

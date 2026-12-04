@@ -26,6 +26,7 @@ import { telemetryClockStages } from '../../mongo/telemetry-clock';
 import type { ClockedDeviceEvent } from '../../mongo/telemetry-clock';
 import { isTelemetrySourceId } from '../../mongo/telemetry-source';
 import { isCumulativeEnergyField } from '../../common/utils/energyAggregation';
+import { mapWithConcurrency } from '../../common/utils/concurrency';
 import dayjs from 'dayjs';
 
 const siteService = new SiteService();
@@ -39,6 +40,7 @@ const energyGroupService = new EnergyGroupService();
  */
 export class DeviceService {
     private repository: DeviceRepository;
+    private inFlightLatest = new Map<string, Promise<any>>();
 
     constructor() {
         this.repository = new DeviceRepository();
@@ -1309,8 +1311,11 @@ export class DeviceService {
      * 3. Deduplicate the combined list
      * 4. Query MongoDB deviceEvents for recent events matching those moduleIds
      */
-    async getRecentEvents(siteId: number) {
+    async getRecentEvents(siteId: number, page = 1, pageSize = 100) {
         await this.validateSite(siteId);
+        const safePage = Math.max(1, Math.floor(page));
+        const safePageSize = Math.min(100, Math.max(1, Math.floor(pageSize)));
+        const skip = (safePage - 1) * safePageSize;
 
         // Step 1: Get all devices for this site with their settings and sochiotMeta
         const devices = await this.repository.findDevicesForRecentEvents(siteId);
@@ -1350,7 +1355,7 @@ export class DeviceService {
         });
 
         // Step 3: Query MongoDB for recent events matching these moduleIds
-        // Cache event count in Redis for 60s to prevent full historical index scans on every poll
+        // Cache event count in Redis for 60s and bound cold count scans.
         const filter = { module_id: { $in: allModuleIds } };
         const countCacheKey = redisKey('site_events_count', 'v3', String(siteId));
         let cachedTotal: number | null = null;
@@ -1359,21 +1364,29 @@ export class DeviceService {
             cachedTotal = parseInt(countStr, 10);
         }
 
-        const dataPromise = DeviceEventModel.find(filter)
-            .sort({ createdAt: -1 })
-            .limit(100)
+        let dataQuery: any = DeviceEventModel.find(filter).sort({ createdAt: -1 });
+        if (skip > 0 && typeof dataQuery.skip === 'function') {
+            dataQuery = dataQuery.skip(skip);
+        }
+        const dataPromise = dataQuery
+            .limit(safePageSize)
             .lean()
             .exec();
 
         const totalPromise = cachedTotal !== null
             ? Promise.resolve(cachedTotal)
-            : DeviceEventModel.countDocuments(filter)
+            : DeviceEventModel.countDocuments(filter, { limit: 10000, maxTimeMS: 1500 } as any)
                 .then(async (cnt) => {
                     await safeRedisSet(countCacheKey, String(cnt), 60);
                     return cnt;
+                })
+                .catch(async (err) => {
+                    logger.warn('Bounded recent event count failed, using page lower bound', { siteId, error: err });
+                    return null;
                 });
 
-        const [data, total] = await Promise.all([dataPromise, totalPromise]);
+        const [data, countedTotal] = await Promise.all([dataPromise, totalPromise]);
+        const total = countedTotal ?? (skip + data.length);
 
         return { data, total };
     }
@@ -1403,6 +1416,24 @@ export class DeviceService {
         if (cached) {
             return JSON.parse(cached);
         }
+
+        const flightKey = `${device.siteId}:${device.id}`;
+        const existingFlight = this.inFlightLatest.get(flightKey);
+        if (existingFlight) {
+            return existingFlight;
+        }
+
+        const computePromise = this.computeLatestDeviceEvents(device, cacheKey).finally(() => {
+            this.inFlightLatest.delete(flightKey);
+        });
+        this.inFlightLatest.set(flightKey, computePromise);
+        return computePromise;
+    }
+
+    private async computeLatestDeviceEvents(
+        device: NonNullable<Awaited<ReturnType<DeviceRepository['findDeviceForLatestEvents']>>>,
+        cacheKey: string
+    ) {
 
         // 1. Collect settings for this device (prefer displayed settings, fall back to all settings)
         let settings = device.settings || [];
@@ -1445,17 +1476,26 @@ export class DeviceService {
                 }
             }
 
-            const query = DeviceEventModel.aggregate<ClockedDeviceEvent>([
-                { $match: { module_id: { $in: moduleIds } } },
-                ...telemetryClockStages,
-                { $match: { eventTimeMs: { $gt: 0 } } },
-                ...(projection ? [{ $project: projection }] : []),
-                { $sort: { eventTimeMs: -1, arrivalTimeMs: -1, _id: -1 } },
-                { $group: { _id: '$module_id', event: { $first: '$$ROOT' } } },
-                { $replaceRoot: { newRoot: '$event' } },
-            ]);
-            for (const event of await query.allowDiskUse(true).exec()) {
-                eventMap.set(event.module_id, event);
+            const moduleChunks: number[][] = [];
+            for (let offset = 0; offset < moduleIds.length; offset += 20) {
+                moduleChunks.push(moduleIds.slice(offset, offset + 20));
+            }
+            const chunkResults = await mapWithConcurrency(moduleChunks, 4, async (chunk) => {
+                const query = DeviceEventModel.aggregate<ClockedDeviceEvent>([
+                    { $match: { module_id: { $in: chunk } } },
+                    ...telemetryClockStages,
+                    { $match: { eventTimeMs: { $gt: 0 } } },
+                    ...(projection ? [{ $project: projection }] : []),
+                    { $sort: { eventTimeMs: -1, arrivalTimeMs: -1, _id: -1 } },
+                    { $group: { _id: '$module_id', event: { $first: '$$ROOT' } } },
+                    { $replaceRoot: { newRoot: '$event' } },
+                ]);
+                return query.allowDiskUse(true).exec();
+            });
+            for (const events of chunkResults) {
+                for (const event of events) {
+                    eventMap.set(event.module_id, event);
+                }
             }
         }
 

@@ -211,22 +211,49 @@ export class ReportService {
     // 1. Batch fetch all devices with profiles and energy groups
     const devices = await prisma.device.findMany({
       where: { id: { in: deviceIds } },
-      include: {
-        profile: true,
-        energyGroup: true,
+      select: {
+        id: true,
+        name: true,
+        category: true,
+        profile: { select: { fieldMappings: true } },
+        energyGroup: { select: { name: true } },
       },
     });
 
-    // 2. Batch fetch all daily snapshots for these devices in the report period
+    const graphableFieldKeys = Array.from(
+      new Set(
+        devices.flatMap(d =>
+          Object.entries((d.profile?.fieldMappings || {}) as Record<string, any>)
+            .filter(([, def]) => Boolean(def?.graphable))
+            .map(([key]) => key)
+        )
+      )
+    );
+
+    // 2. Batch fetch all daily snapshots for graphable fields in the report period
     const stringDeviceIds = deviceIds.map((id) => String(id));
-    const allSnapshots = await prisma.telemetrySnapshot.findMany({
-      where: {
-        internalDeviceId: { in: stringDeviceIds },
-        interval: SnapshotInterval.DAILY,
-        windowStart: { gte: report.periodStart, lte: report.periodEnd },
-      },
-      orderBy: { windowStart: 'asc' },
-    });
+    const allSnapshots = graphableFieldKeys.length > 0 && stringDeviceIds.length > 0
+      ? await prisma.telemetrySnapshot.findMany({
+          where: {
+            internalDeviceId: { in: stringDeviceIds },
+            interval: SnapshotInterval.DAILY,
+            fieldKey: { in: graphableFieldKeys },
+            windowStart: { gte: report.periodStart, lte: report.periodEnd },
+          },
+          select: {
+            internalDeviceId: true,
+            fieldKey: true,
+            windowStart: true,
+            avgValue: true,
+            minValue: true,
+            maxValue: true,
+            sumValue: true,
+            alarmCount: true,
+            alarmState: true,
+          },
+          orderBy: { windowStart: 'asc' },
+        })
+      : [];
 
     // Map snapshots by internal device ID and field key.
     const snapshotMap = new Map<string, typeof allSnapshots>();
@@ -242,13 +269,28 @@ export class ReportService {
 
     // 3. Batch fetch DG sessions for generator devices
     const generatorIds = devices.filter((d) => d.category === 'GENERATOR').map((d) => d.id);
-    const dgSessionsByDevice = new Map<number, any[]>();
+    const dgSessionsByDevice = new Map<number, Array<{
+      deviceId: number;
+      startedAt: Date;
+      stoppedAt: Date | null;
+      runtimeMinutes: number | null;
+      generatedUnits: number | null;
+      totalCost: number | null;
+    }>>();
     if (generatorIds.length > 0) {
       const allDgSessions = await prisma.dgSession.findMany({
         where: {
           deviceId: { in: generatorIds },
           stoppedAt: { not: null },
           startedAt: { gte: report.periodStart, lte: report.periodEnd },
+        },
+        select: {
+          deviceId: true,
+          startedAt: true,
+          stoppedAt: true,
+          runtimeMinutes: true,
+          generatedUnits: true,
+          totalCost: true,
         },
       });
       for (const sess of allDgSessions) {

@@ -3,75 +3,9 @@ import path from 'path';
 import { PREDEFINED_ROLES_CONFIG, expandPermissions } from './permissions.registry';
 import { permissionResolver } from './permission-resolver';
 import { UserRole } from '../../generated/prisma';
+import { MOUNTED_ROUTERS } from '../../app';
 
-import siteRoutes from '../site/site.routes';
-import buildingRoutes from '../building/building.routes';
-import areaRoutes from '../area/area.routes';
-import energyGroupRoutes from '../energy-group/energy-group.routes';
-import profileRoutes from '../profile/profile.routes';
-import deviceRoutes, { crossSiteDeviceRouter, globalResyncRouter } from '../device/device.routes';
-import commandRoutes from '../command/command.routes';
-import telemetryRoutes from '../telemetry/telemetry.routes';
-import dgRoutes, { crossSiteRouter as dgCrossSiteRouter } from '../dg/dg.routes';
-import reportRoutes from '../report/report.routes';
-import reportsRoutes from '../reports/reports.routes';
-import ticketRoutes from '../ticket/ticket.routes';
-import rawTelemetryRoutes from '../raw-telemetry/raw-telemetry.routes';
-import userRoutes from '../user/user.routes';
-import aqiDeviationRoutes from '../aqi-deviation/aqi-deviation.routes';
-import deviceRuleRoutes from '../device-rule/device_rule.routes';
-import companyRoutes from '../company/company.routes';
-import tenantRoutes from '../tenant/tenant.routes';
-import zoneRoutes from '../zone/zone.routes';
-import tenantAreaRoutes from '../tenant-area/tenant-area.routes';
-import assetRoutes from '../asset/asset.routes';
-import widgetRoutes, { standaloneWidgetRouter } from '../device/widget/widget.routes';
-import authRoutes from '../identity/auth.routes';
-import { roleRoutes, permissionRoutes } from './role.routes';
-import locationRoutes from '../location/location.routes';
-import invitationRoutes from '../invitation/invitation.routes';
-import tagRoutes from '../tag/tag.routes';
-import deviceTemplateRoutes from '../device-template/device-template.routes';
-
-export const MOUNTED_ROUTERS: Array<{ mount: string; router: any }> = [
-  { mount: '/api/v1/auth', router: authRoutes },
-  { mount: '/api/v1/users', router: userRoutes },
-  { mount: '/api/v1/roles', router: roleRoutes },
-  { mount: '/api/v1/permissions', router: permissionRoutes },
-  { mount: '/api/v1/tenants', router: tenantRoutes },
-  { mount: '/api/v1/tags', router: tagRoutes },
-  { mount: '/api/v1/device-templates', router: deviceTemplateRoutes },
-  { mount: '/api/v1/companies', router: companyRoutes },
-  { mount: '/api/v1/locations', router: locationRoutes },
-  { mount: '/api/v1/sites', router: siteRoutes },
-  { mount: '/api/v1/sites/:siteId/buildings', router: buildingRoutes },
-  { mount: '/api/v1/sites/:siteId/areas', router: areaRoutes },
-  { mount: '/api/v1/sites/:siteId/energy-groups', router: energyGroupRoutes },
-  { mount: '/api/v1/profiles', router: profileRoutes },
-  { mount: '/api/v1/sites/:siteId/devices', router: deviceRoutes },
-  { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: commandRoutes },
-  { mount: '/api/v1/sites/:siteId', router: telemetryRoutes },
-  { mount: '/api/v1/sites/:siteId', router: rawTelemetryRoutes },
-  { mount: '/api/v1/sites/:siteId', router: dgRoutes },
-  { mount: '/api/v1/dg', router: dgCrossSiteRouter },
-  { mount: '/api/v1/devices', router: crossSiteDeviceRouter },
-  { mount: '/api/v1/sites/:siteId/reports', router: reportRoutes },
-  { mount: '/api/v1/reports', router: reportsRoutes },
-  { mount: '/api/v1/sites/:siteId/tickets', router: ticketRoutes },
-  { mount: '/api/v1/sites/:siteId/aqi-deviation-range', router: aqiDeviationRoutes },
-  { mount: '/api/v1', router: globalResyncRouter },
-  { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: deviceRuleRoutes },
-  { mount: '/api/v1/tenants/:tenantId/zones', router: zoneRoutes },
-  { mount: '/api/v1/zones', router: zoneRoutes },
-  { mount: '/api/v1/tenants/:tenantId/zones/:zoneId/areas', router: tenantAreaRoutes },
-  { mount: '/api/v1/tenants/:tenantId/areas', router: tenantAreaRoutes },
-  { mount: '/api/v1/areas', router: tenantAreaRoutes },
-  { mount: '/api/v1/sites/:siteId/assets', router: assetRoutes },
-  { mount: '/api/v1/assets', router: assetRoutes },
-  { mount: '/api/v1/sites/:siteId/devices/:deviceId/widgets', router: widgetRoutes },
-  { mount: '/api/v1/widgets', router: standaloneWidgetRouter },
-  { mount: '/invitations', router: invitationRoutes },
-];
+export { MOUNTED_ROUTERS };
 
 export const ALL_ROLES: UserRole[] = [
   UserRole.SUPER_ADMIN,
@@ -112,7 +46,7 @@ export function extractAllRoutes(): ExtractedRoute[] {
       if (layer.route) {
         const routePath = layer.route.path === '/' ? '' : layer.route.path;
         const fullPath = (mount + routePath).replace(/\/+/g, '/');
-        const methods = Object.keys(layer.route.methods).map((m: string) => m.toUpperCase());
+        const methods = Object.keys((layer.route as any).methods).map((m: string) => m.toUpperCase());
         const routeGuards = layer.route.stack.slice(0, -1).map((s: any) => s.handle);
         const allGuards = [...routerMiddlewares, ...routeGuards];
 

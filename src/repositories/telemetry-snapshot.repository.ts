@@ -48,6 +48,29 @@ export class TelemetrySnapshotRepository {
     await prisma.telemetryRollupClaim.deleteMany({ where: { token } });
   }
 
+  async findSnapshots(
+    deviceId: number,
+    fieldKeys: string[],
+    interval: SnapshotInterval,
+    startDate: Date,
+    endDate: Date
+  ) {
+    return prisma.telemetrySnapshot.findMany({
+      where: {
+        internalDeviceId: String(deviceId),
+        fieldKey: { in: fieldKeys },
+        interval,
+        windowStart: {
+          gte: startDate,
+          lt: endDate,
+        },
+      },
+      orderBy: {
+        windowStart: 'asc',
+      },
+    });
+  }
+
   async findPreviousSnapshots(deviceIds: string[], interval: SnapshotInterval, windowStart: Date) {
     return prisma.telemetrySnapshot.findMany({
       where: { internalDeviceId: { in: deviceIds }, interval, windowStart },

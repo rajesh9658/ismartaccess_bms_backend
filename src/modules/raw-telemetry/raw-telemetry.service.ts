@@ -12,6 +12,7 @@ import { NotFoundError, BadRequestError } from '../../common/errors/HttpErrors';
 import { ResyncTelemetryInput, ResyncDeviceTelemetryInput } from './raw-telemetry.dto';
 import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
+import { mapWithConcurrency } from '../../common/utils/concurrency';
 
 const siteService = new SiteService();
 const deviceService = new DeviceService();
@@ -46,67 +47,96 @@ export class RawTelemetryService {
     let processed = 0;
     let skipped = 0;
     let errors = 0;
-    for (const module of modules) {
+    if (modules.length === 0) return { processed, skipped, errors };
+
+    const MODULE_CHUNK_SIZE = 50;
+    for (let offset = 0; offset < modules.length; offset += MODULE_CHUNK_SIZE) {
+      const moduleBatch = modules.slice(offset, offset + MODULE_CHUNK_SIZE);
+      const uniqueModuleIds = [...new Set(moduleBatch.map(m => m.moduleId))];
+      const moduleMatch = uniqueModuleIds.length === 1
+        ? uniqueModuleIds[0]
+        : { $in: uniqueModuleIds };
+
+      const eventsByModule = new Map<number, ClockedDeviceEvent[]>();
       try {
         const events = await DeviceEventModel.aggregate<ClockedDeviceEvent>([
-          { $match: { module_id: module.moduleId,
-            ...telemetryTimeCandidates('generated_at', start.getTime(), end.getTime()) } },
+          {
+            $match: {
+              module_id: moduleMatch,
+              ...telemetryTimeCandidates('generated_at', start.getTime(), end.getTime()),
+            },
+          },
           ...telemetryClockStages,
           { $match: { eventTimeMs: { $gte: start.getTime(), $lt: end.getTime() } } },
           { $sort: telemetryEventOrder },
         ]).read('primary').allowDiskUse(true).exec();
 
-        const readings = new Map<string, Prisma.InputJsonObject>();
         for (const event of events) {
-          const id: unknown = event._id;
-          let sourceEventId: string;
-          if (id instanceof Types.ObjectId) {
-            sourceEventId = `oid:${id.toHexString()}`;
-          } else if (typeof id === 'string' && id.length > 0) {
-            sourceEventId = `string:${id}`;
-          } else {
-            throw new Error('Raw telemetry event has an unsupported MongoDB _id');
+          const list = eventsByModule.get(event.module_id) ?? [];
+          list.push(event);
+          eventsByModule.set(event.module_id, list);
+        }
+      } catch (error) {
+        errors += moduleBatch.length;
+        logger.error('Failed to query raw telemetry chunk', { siteId, moduleCount: uniqueModuleIds.length, error });
+        continue;
+      }
+
+      await mapWithConcurrency(moduleBatch, 4, async (module) => {
+        try {
+          const events = eventsByModule.get(module.moduleId) ?? [];
+          const readings = new Map<string, Prisma.InputJsonObject>();
+          for (const event of events) {
+            const id: unknown = event._id;
+            let sourceEventId: string;
+            if (id instanceof Types.ObjectId) {
+              sourceEventId = `oid:${id.toHexString()}`;
+            } else if (typeof id === 'string' && id.length > 0) {
+              sourceEventId = `string:${id}`;
+            } else {
+              throw new Error('Raw telemetry event has an unsupported MongoDB _id');
+            }
+
+            const eventFields = Object.fromEntries(
+              Object.entries(event).filter(([key]) => /^\d+,\d+[a-zA-Z]*$/.test(key))
+            ) as Prisma.InputJsonObject;
+            readings.set(sourceEventId, {
+              eventType: event.event_type || 'device',
+              eventFields,
+              status: event._status || 'SUCCESS',
+              moduleId: event.module_id,
+              locationId: event.location_id,
+              generatedAt: event.eventTimeMs,
+              createdAt: event.createdAt instanceof Date
+                ? event.createdAt.toISOString()
+                : event.createdAt ?? event.created_at_timestamp,
+              deviceId: event.device_id,
+            });
           }
 
-          const eventFields = Object.fromEntries(
-            Object.entries(event).filter(([key]) => /^\d+,\d+[a-zA-Z]*$/.test(key))
-          ) as Prisma.InputJsonObject;
-          readings.set(sourceEventId, {
-            eventType: event.event_type || 'device',
-            eventFields,
-            status: event._status || 'SUCCESS',
-            moduleId: event.module_id,
-            locationId: event.location_id,
-            generatedAt: event.eventTimeMs,
-            createdAt: event.createdAt instanceof Date
-              ? event.createdAt.toISOString()
-              : event.createdAt ?? event.created_at_timestamp,
-            deviceId: event.device_id,
-          });
-        }
-
-        const saved = await this.repository.saveRawTelemetryBatch({
-          siteId,
-          deviceId: module.deviceId,
-          moduleId: module.moduleId,
-          data: {
-            moduleId: module.moduleId,
-            moduleName: module.moduleName,
-            moduleNumber: module.moduleNumber,
+          const saved = await this.repository.saveRawTelemetryBatch({
+            siteId,
             deviceId: module.deviceId,
-            sochiotDeviceIds: module.sochiotDeviceIds || null,
-            windowStart: start.toISOString(),
-            windowEnd: end.toISOString(),
-          },
-          events: readings,
-          createdAt: end,
-        });
-        if (saved > 0) processed++;
-        else skipped++;
-      } catch (error) {
-        errors++;
-        logger.error('Failed to process raw telemetry', { siteId, deviceId: module.deviceId, moduleId: module.moduleId, error });
-      }
+            moduleId: module.moduleId,
+            data: {
+              moduleId: module.moduleId,
+              moduleName: module.moduleName,
+              moduleNumber: module.moduleNumber,
+              deviceId: module.deviceId,
+              sochiotDeviceIds: module.sochiotDeviceIds || null,
+              windowStart: start.toISOString(),
+              windowEnd: end.toISOString(),
+            },
+            events: readings,
+            createdAt: end,
+          });
+          if (saved > 0) processed++;
+          else skipped++;
+        } catch (error) {
+          errors++;
+          logger.error('Failed to process raw telemetry', { siteId, deviceId: module.deviceId, moduleId: module.moduleId, error });
+        }
+      });
     }
     return { processed, skipped, errors };
   }
@@ -174,8 +204,9 @@ export class RawTelemetryService {
       ...result,
     };
   }
+
   /**
-   * Get raw telemetry with pagination
+   * Get raw telemetry with keyset cursor or bounded offset pagination
    */
   async getRawTelemetry(
     siteId: number,
@@ -186,6 +217,7 @@ export class RawTelemetryService {
       moduleId?: number;
       from?: Date;
       to?: Date;
+      cursor?: string;
     }
   ) {
     await siteService.findById(siteId);
@@ -210,12 +242,12 @@ export class RawTelemetryService {
    */
   async getDeviceModules(siteId: number, deviceId?: number) {
     await siteService.findById(siteId);
-    
+
     if (deviceId) {
       await deviceService.findById(siteId, deviceId);
       return this.repository.getDeviceModules(deviceId, siteId);
     }
-    
+
     return this.repository.getDevicesWithModules(siteId);
   }
 }

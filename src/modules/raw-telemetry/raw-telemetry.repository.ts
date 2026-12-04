@@ -3,6 +3,30 @@ import { prisma } from '../../config/prisma';
 import { Prisma } from '../../generated/prisma/client';
 import { EXCLUDED_MODULE_TYPES } from './raw-telemetry.dto';
 import { isTelemetrySourceId } from '../../mongo/telemetry-source';
+import { BadRequestError } from '../../common/errors/HttpErrors';
+
+const MAX_RAW_OFFSET = 10_000;
+
+export function encodeRawTelemetryCursor(createdAt: Date, id: number): string {
+  return Buffer.from(JSON.stringify({ t: createdAt.toISOString(), id }), 'utf8').toString('base64url');
+}
+
+export function decodeRawTelemetryCursor(cursor: string): { createdAt: Date; id: number } {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+      t?: unknown;
+      id?: unknown;
+    };
+    const date = typeof parsed.t === 'string' ? new Date(parsed.t) : new Date(NaN);
+    const id = typeof parsed.id === 'number' ? parsed.id : NaN;
+    if (Number.isNaN(date.getTime()) || !Number.isInteger(id) || id <= 0) {
+      throw new Error('Invalid cursor fields');
+    }
+    return { createdAt: date, id };
+  } catch {
+    throw new BadRequestError('Invalid raw telemetry pagination cursor', 'INVALID_CURSOR');
+  }
+}
 
 export interface DeviceModule {
   deviceId: number;
@@ -149,7 +173,7 @@ export class RawTelemetryRepository {
   }
 
   /**
-   * Get raw telemetry with pagination
+   * Get raw telemetry with keyset cursor or bounded offset pagination
    */
   async getRawTelemetry(
     siteId: number,
@@ -160,27 +184,70 @@ export class RawTelemetryRepository {
       moduleId?: number;
       from?: Date;
       to?: Date;
+      cursor?: string;
     }
   ) {
-    const where: Prisma.RawTelemetryWhereInput = {
+    const createdAtFilter: Prisma.DateTimeFilter | undefined =
+      filters?.from || filters?.to
+        ? {
+            ...(filters.from && { gte: filters.from }),
+            ...(filters.to && { lte: filters.to }),
+          }
+        : undefined;
+
+    const baseWhere: Prisma.RawTelemetryWhereInput = {
       siteId,
       ...(filters?.deviceId && { deviceId: filters.deviceId }),
       ...(filters?.moduleId && { moduleId: filters.moduleId }),
-      ...(filters?.from && { createdAt: { gte: filters.from } }),
-      ...(filters?.to && { createdAt: { lte: filters.to } }),
+      ...(createdAtFilter && { createdAt: createdAtFilter }),
     };
+
+    if (filters?.cursor) {
+      const { createdAt: cursorDate, id: cursorId } = decodeRawTelemetryCursor(filters.cursor);
+      const rows = await prisma.rawTelemetry.findMany({
+        where: {
+          AND: [
+            baseWhere,
+            {
+              OR: [
+                { createdAt: { lt: cursorDate } },
+                { createdAt: cursorDate, id: { lt: cursorId } },
+              ],
+            },
+          ],
+        },
+        take: take + 1,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+
+      const hasMore = rows.length > take;
+      const data = hasMore ? rows.slice(0, take) : rows;
+      const last = data[data.length - 1];
+      const nextCursor = hasMore && last ? encodeRawTelemetryCursor(last.createdAt, last.id) : null;
+      return { data, total: null as number | null, nextCursor, hasMore };
+    }
+
+    if (skip > MAX_RAW_OFFSET) {
+      throw new BadRequestError(
+        `Offset pagination is capped at ${MAX_RAW_OFFSET} rows; pass cursor for deeper history`,
+        'OFFSET_LIMIT_EXCEEDED'
+      );
+    }
 
     const [data, total] = await Promise.all([
       prisma.rawTelemetry.findMany({
-        where,
+        where: baseWhere,
         skip,
         take,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
-      prisma.rawTelemetry.count({ where }),
+      prisma.rawTelemetry.count({ where: baseWhere }),
     ]);
 
-    return { data, total };
+    const hasMore = skip + data.length < total;
+    const last = data[data.length - 1];
+    const nextCursor = hasMore && last ? encodeRawTelemetryCursor(last.createdAt, last.id) : null;
+    return { data, total, nextCursor, hasMore };
   }
 
   /**

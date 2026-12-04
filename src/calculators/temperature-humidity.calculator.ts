@@ -1,13 +1,13 @@
 import { ReportCalculator } from '../interfaces/report-calculator.interface';
 import { SnapshotInterval } from '../generated/prisma/client';
 import { prisma } from '../config/prisma';
-import { TelemetryAggregateRepository } from '../repositories/telemetry-aggregate.repository';
+import { TelemetrySnapshotRepository } from '../repositories/telemetry-snapshot.repository';
 
 export class TemperatureHumidityCalculator implements ReportCalculator {
-  private repository: TelemetryAggregateRepository;
+  private repository: TelemetrySnapshotRepository;
 
   constructor() {
-    this.repository = new TelemetryAggregateRepository();
+    this.repository = new TelemetrySnapshotRepository();
   }
 
   async generate(
@@ -54,7 +54,7 @@ export class TemperatureHumidityCalculator implements ReportCalculator {
     }
 
     // 2. Fetch aggregate data from database
-    const aggregates = await this.repository.findAggregates(
+    const aggregates = await this.repository.findSnapshots(
       deviceId,
       allKeys,
       interval,

@@ -18,6 +18,7 @@ import {
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
 import { parsePagination, buildMeta } from '../../common/utils/pagination';
+import { mapWithConcurrency } from '../../common/utils/concurrency';
 import { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 import { TelemetryService } from '../telemetry/telemetry.service';
@@ -362,11 +363,11 @@ export class DeviceController {
    */
   static getRecentEvents = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
-    const { page, pageSize } = parsePagination(req.query);
-    
-    const { data, total } = await deviceService.getRecentEvents(siteId);
+    const { page, pageSize } = parsePagination(req.query, 100, 100);
+
+    const { data, total } = await deviceService.getRecentEvents(siteId, page, pageSize);
     const meta = buildMeta(total, page, pageSize);
-    
+
     sendSuccess(res, data, meta);
   });
 
@@ -415,20 +416,30 @@ export class DeviceController {
       throw new BadRequestError('All deviceIds must be non-empty strings (bmsDeviceId)', 'INVALID_DEVICE_ID_TYPE');
     }
 
-    const settled = await Promise.allSettled(
-      deviceIds.map((id: string) => deviceService.getLatestDeviceEvents(id, undefined, req.user))
-    );
+    const BATCH_CONCURRENCY = 4;
+    const uniqueIds = Array.from(new Set(deviceIds as string[]));
+    const byId = new Map<string, { status: 'fulfilled'; value: any } | { status: 'rejected'; error: string }>();
+
+    await mapWithConcurrency(uniqueIds, BATCH_CONCURRENCY, async (id) => {
+      try {
+        const value = await deviceService.getLatestDeviceEvents(id, undefined, req.user);
+        byId.set(id, { status: 'fulfilled', value });
+      } catch (err: any) {
+        byId.set(id, { status: 'rejected', error: err?.message ?? 'Unknown error' });
+      }
+    });
 
     const results: any[] = [];
     const errors: { deviceId: string; error: string }[] = [];
 
-    settled.forEach((outcome, idx) => {
+    for (const id of deviceIds as string[]) {
+      const outcome = byId.get(id)!;
       if (outcome.status === 'fulfilled') {
         results.push(outcome.value);
       } else {
-        errors.push({ deviceId: deviceIds[idx], error: outcome.reason?.message ?? 'Unknown error' });
+        errors.push({ deviceId: id, error: outcome.error });
       }
-    });
+    }
 
     sendSuccess(res, { results, errors });
   });

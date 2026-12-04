@@ -67,24 +67,27 @@ export class RawTelemetryController {
   static getRawTelemetry = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
     const siteId = Number(req.params.siteId);
     const { page, pageSize } = parsePagination(req.query);
-    const { deviceId, moduleId, from, to } = rawTelemetryQuerySchema.parse(req.query);
-    
+    const { deviceId, moduleId, from, to, cursor } = rawTelemetryQuerySchema.parse(req.query);
+
     const fromDate = from ? new Date(from) : undefined;
     const toDate = to ? new Date(to) : undefined;
-    
-    const { data, total } = await rawTelemetryService.getRawTelemetry(
+
+    const { data, total, nextCursor, hasMore } = await rawTelemetryService.getRawTelemetry(
       siteId,
       page,
       pageSize,
       {
-        deviceId: deviceId ? Number(deviceId) : undefined,
-        moduleId: moduleId ? Number(moduleId) : undefined,
+        deviceId,
+        moduleId,
         from: fromDate,
         to: toDate,
+        cursor,
       }
     );
-    
-    const meta = buildMeta(total, page, pageSize);
+
+    const meta = total !== null
+      ? { ...buildMeta(total, page, pageSize), nextCursor, hasMore }
+      : { pageSize, nextCursor, hasMore };
     sendSuccess(res, data, meta);
   });
 

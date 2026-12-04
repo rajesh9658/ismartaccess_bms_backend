@@ -22,10 +22,11 @@ export const resyncDeviceTelemetrySchema = z.object({
 
 // Raw telemetry query params
 export const rawTelemetryQuerySchema = z.object({
-  deviceId: z.number().int().optional(),
-  moduleId: z.number().int().optional(),
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  deviceId: z.coerce.number().int().positive().optional(),
+  moduleId: z.coerce.number().int().positive().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  cursor: z.string().min(1).max(200).optional(),
   page: z.string().optional(),
   pageSize: z.string().optional(),
 });
