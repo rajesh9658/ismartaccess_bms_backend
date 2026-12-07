@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UserRole } from '../../generated/prisma/client';
+import { ServiceIdentity, UserRole } from '../../generated/prisma/client';
 
 /**
  * Identity Module DTOs
@@ -47,11 +47,36 @@ export const verifyEmailSchema = z.object({
   token: z.string().min(1, 'Verification token is required'),
 });
 
-// API Key Request
+// API Key Requests
 export const createApiKeySchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  expiresAt: z.string().datetime().optional(),
-  permissions: z.array(z.string()).default([]),
+  name: z.string().trim().min(1, 'Name is required').max(120, 'Name must be at most 120 characters'),
+  serviceIdentity: z.nativeEnum(ServiceIdentity).optional().nullable(),
+  tenantId: z.string().trim().min(1).optional(),
+  siteIds: z.array(z.coerce.number().int().positive()).max(500).optional().default([]),
+  allTenantSites: z.boolean().optional().default(false),
+  expiresAt: z.string().datetime({ offset: true }).optional(),
+  expiresInSeconds: z.coerce.number().int().positive().max(365 * 24 * 3600).optional(),
+  permissions: z.array(z.string().trim().min(1)).default([]),
+});
+
+export const listApiKeysQuerySchema = z.object({
+  tenantId: z.string().trim().min(1).optional(),
+  serviceIdentity: z.nativeEnum(ServiceIdentity).optional(),
+  includeRevoked: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+});
+
+export const rotateApiKeySchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  overlapSeconds: z.coerce.number().int().min(0).max(86400).optional().default(300),
+  expiresAt: z.string().datetime({ offset: true }).optional(),
+  expiresInSeconds: z.coerce.number().int().positive().max(365 * 24 * 3600).optional(),
+});
+
+export const revokeApiKeySchema = z.object({
+  reason: z.string().trim().max(255).optional(),
 });
 
 // Auth Response
@@ -77,4 +102,7 @@ export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 export type CreateApiKeyInput = z.infer<typeof createApiKeySchema>;
+export type ListApiKeysQuery = z.infer<typeof listApiKeysQuerySchema>;
+export type RotateApiKeyInput = z.infer<typeof rotateApiKeySchema>;
+export type RevokeApiKeyInput = z.infer<typeof revokeApiKeySchema>;
 export type AuthResponse = z.infer<typeof authResponseSchema>;

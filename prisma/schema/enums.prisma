@@ -364,3 +364,9 @@ enum TagCategory {
   EQUIPMENT
   OTHER
 }
+
+enum ServiceIdentity {
+  CONFIG_ENGINE
+  SCHEDULER_ENGINE
+  EVENT_ENGINE
+}

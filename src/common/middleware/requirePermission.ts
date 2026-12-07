@@ -5,6 +5,7 @@ import { AuthenticatedRequest } from './authenticate';
 import logger from '../utils/logger';
 import { isValidPermissionCode } from '../../modules/rbac/permissions.registry';
 import { permissionResolver } from '../../modules/rbac/permission-resolver';
+import { hasExplicitScope } from '../../modules/service-auth/service-access.policy';
 export { requireSuperAdmin } from './requireSuperAdmin';
 
 
@@ -31,8 +32,29 @@ export function requirePermission(requiredPermission: string) {
     }
 
     try {
-      // Resolve permissions via PermissionResolver (60s Redis cache, user active check, role fallback)
-      if (authenticatedReq.user.id) {
+      if (authenticatedReq.apiKey) {
+        if (authenticatedReq.apiKey.serviceIdentity) {
+          authenticatedReq.user.permissions = authenticatedReq.apiKey.permissions;
+          if (hasExplicitScope(authenticatedReq.apiKey.permissions, requiredPermission)) {
+            return next();
+          }
+          return next(new ForbiddenError(
+            `Insufficient API key scope. Required: ${requiredPermission}`,
+            'INSUFFICIENT_SCOPE'
+          ));
+        }
+
+        // Legacy user API key: enforce user RBAC permissions intersected with non-empty key permissions
+        const resolved = await permissionResolver.resolve(authenticatedReq.user.id);
+        const keyPerms = authenticatedReq.apiKey.permissions;
+        authenticatedReq.user.permissions =
+          keyPerms.length > 0
+            ? resolved.includes('*')
+              ? keyPerms
+              : resolved.filter((p) => keyPerms.includes(p))
+            : resolved;
+      } else if (authenticatedReq.user.id) {
+        // Resolve permissions via PermissionResolver (60s Redis cache, user active check, role fallback)
         const resolved = await permissionResolver.resolve(authenticatedReq.user.id);
         authenticatedReq.user.permissions = resolved;
       }
@@ -79,7 +101,27 @@ export function requireAnyPermission(requiredPermissions: string[]) {
     }
 
     try {
-      if (authenticatedReq.user.id) {
+      if (authenticatedReq.apiKey) {
+        if (authenticatedReq.apiKey.serviceIdentity) {
+          authenticatedReq.user.permissions = authenticatedReq.apiKey.permissions;
+          if (requiredPermissions.some((perm) => hasExplicitScope(authenticatedReq.apiKey!.permissions, perm))) {
+            return next();
+          }
+          return next(new ForbiddenError(
+            `Insufficient API key scope. Required one of: ${requiredPermissions.join(', ')}`,
+            'INSUFFICIENT_SCOPE'
+          ));
+        }
+
+        const resolved = await permissionResolver.resolve(authenticatedReq.user.id);
+        const keyPerms = authenticatedReq.apiKey.permissions;
+        authenticatedReq.user.permissions =
+          keyPerms.length > 0
+            ? resolved.includes('*')
+              ? keyPerms
+              : resolved.filter((p) => keyPerms.includes(p))
+            : resolved;
+      } else if (authenticatedReq.user.id) {
         const resolved = await permissionResolver.resolve(authenticatedReq.user.id);
         authenticatedReq.user.permissions = resolved;
       }

@@ -3,6 +3,7 @@ import { AssetController } from './asset.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
 import { requireSiteAccess, requireAssetAccess } from '../../common/middleware/requireScopeAccess';
+import { requireServiceAccess } from '../../common/middleware/requireServiceAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
@@ -27,6 +28,7 @@ router.post(
  */
 router.get(
   '/',
+  requireServiceAccess('assets.list'),
   requireSiteAccess({ allowNavSite: true }),
   catchAsync(AssetController.getAll)
 );
@@ -37,6 +39,7 @@ router.get(
  */
 router.get(
   '/hierarchy',
+  requireServiceAccess('assets.hierarchy.read'),
   requireSiteAccess({ allowNavSite: true }),
   catchAsync(AssetController.getHierarchy)
 );

@@ -1,10 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
-import { UnauthorizedError } from '../errors/HttpErrors';
+import { ForbiddenError, UnauthorizedError } from '../errors/HttpErrors';
 import { BMSUser } from '../utils/api-client';
 import { redis, redisKey } from '../../config/redis';
 import logger from '../utils/logger';
 import { JwtService } from '../../modules/identity/application/jwt.service';
+import { apiKeyService, type AuthenticatedApiKeyContext } from '../../modules/identity/application/api-key.service';
 import { userRepository } from '../../modules/user/user.repository';
+import { findMatchingServicePolicy } from '../../modules/service-auth/service-access.policy';
 
 const jwtService = new JwtService();
 
@@ -15,6 +17,7 @@ export interface AuthenticatedRequest extends Request {
   user: BMSUser;
   token: string;
   siteId?: number; // Extracted from user's zone locations (may be absent for root users)
+  apiKey?: AuthenticatedApiKeyContext;
 }
 
 /**
@@ -34,6 +37,38 @@ export async function authenticate(
   next: NextFunction
 ): Promise<void> {
   try {
+    // Check for inbound API key via X-API-Key header
+    const rawApiKeyHeader = req.headers['x-api-key'];
+    if (rawApiKeyHeader !== undefined) {
+      if (typeof rawApiKeyHeader !== 'string') {
+        throw new UnauthorizedError('Invalid API key header', 'API_KEY_INVALID');
+      }
+
+      const { user, apiKey } = await apiKeyService.authenticateRawKey(rawApiKeyHeader);
+      (req as AuthenticatedRequest).user = user;
+      (req as AuthenticatedRequest).token = '';
+      (req as AuthenticatedRequest).apiKey = apiKey;
+
+      // Deny-by-default for service identities: only explicitly approved endpoints are reachable
+      if (apiKey.serviceIdentity) {
+        const policy = findMatchingServicePolicy(req.method, req.originalUrl || req.url);
+        if (!policy) {
+          throw new ForbiddenError(
+            'Endpoint is not approved for service API key access',
+            'SERVICE_ENDPOINT_FORBIDDEN'
+          );
+        }
+        if (!policy.allowedServices.includes(apiKey.serviceIdentity)) {
+          throw new ForbiddenError(
+            `Service '${apiKey.serviceIdentity}' is not permitted to access this endpoint`,
+            'SERVICE_IDENTITY_FORBIDDEN'
+          );
+        }
+      }
+
+      return next();
+    }
+
     // Extract token from Authorization header
     let authHeader = req.headers.authorization || req.headers['Authorization'] as string;
     

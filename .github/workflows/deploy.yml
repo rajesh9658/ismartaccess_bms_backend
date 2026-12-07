@@ -73,6 +73,7 @@ jobs:
           npx tsx src/__tests__/role-route-matrix.test.ts
           npx tsx src/__tests__/deploy-config.test.ts
           npx tsx src/__tests__/performance-bounds.test.ts
+          npx tsx src/__tests__/service-api-key.test.ts
 
   # ───────────────────────── Build & Push ──────────────────────
   build-and-push:

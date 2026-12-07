@@ -4,6 +4,7 @@ import { DeviceController } from '../device/device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
 import { requireSiteAccess, requireTenantAccess, requireZoneAccess, requireTenantAreaAccess } from '../../common/middleware/requireScopeAccess';
+import { requireServiceAccess } from '../../common/middleware/requireServiceAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router();
@@ -50,13 +51,13 @@ router.get(
 // ============================================================
 
 router.post('/', requirePermission('site:manage'), catchAsync(SiteController.create));
-router.get('/', catchAsync(SiteController.getAll));
+router.get('/', requireServiceAccess('sites.list'), catchAsync(SiteController.getAll));
 
 /**
  * GET /api/v1/sites/filter
  * Filter sites with multi-tenant parameters
  */
-router.get('/filter', catchAsync(SiteController.getFiltered));
+router.get('/filter', requireServiceAccess('sites.filter'), catchAsync(SiteController.getFiltered));
 
 /**
  * GET /api/v1/sites/templates-and-features
@@ -64,7 +65,7 @@ router.get('/filter', catchAsync(SiteController.getFiltered));
  */
 router.get('/templates-and-features', catchAsync(SiteController.getTemplatesAndFeatures));
 
-router.get('/:siteId', requireSiteAccess(), catchAsync(SiteController.getOne));
+router.get('/:siteId', requireServiceAccess('sites.read'), requireSiteAccess(), catchAsync(SiteController.getOne));
 router.patch('/:siteId', requirePermission('site:manage'), requireSiteAccess(), catchAsync(SiteController.update));
 router.delete('/:siteId', requirePermission('site:manage'), requireSiteAccess(), catchAsync(SiteController.delete));
 
@@ -72,7 +73,7 @@ router.delete('/:siteId', requirePermission('site:manage'), requireSiteAccess(),
  * GET /api/v1/sites/:siteId/hierarchy
  * Get site hierarchy
  */
-router.get('/:siteId/hierarchy', requireSiteAccess(), catchAsync(SiteController.getHierarchy));
+router.get('/:siteId/hierarchy', requireServiceAccess('sites.hierarchy.read'), requireSiteAccess(), catchAsync(SiteController.getHierarchy));
 
 /**
  * GET /api/v1/sites/:siteId/stats
@@ -86,6 +87,6 @@ router.get('/:siteId/stats', requireSiteAccess(), catchAsync(SiteController.getS
  * Collects moduleIds from device settings and sochiotMeta,
  * then returns the latest events from MongoDB.
  */
-router.get('/:siteId/recent_events', requireSiteAccess(), catchAsync(DeviceController.getRecentEvents));
+router.get('/:siteId/recent_events', requireServiceAccess('events.recentSite'), requireSiteAccess(), catchAsync(DeviceController.getRecentEvents));
 
 export default router;

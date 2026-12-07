@@ -4,6 +4,7 @@
 >
 > **Companion documents:**
 > - API Contract: [docs/openapi.yaml](./openapi.yaml)
+> - Inbound Service API Key Matrix: [docs/SERVICE_ACCESS_MATRIX.md](./SERVICE_ACCESS_MATRIX.md)
 > - Live Permission Matrix: [docs/ROLE_ROUTE_MATRIX.md](./ROLE_ROUTE_MATRIX.md)
 > - Security, Data & Reliability Audit Ledger: [docs/audit/backend-architecture-review.md](./audit/backend-architecture-review.md)
 

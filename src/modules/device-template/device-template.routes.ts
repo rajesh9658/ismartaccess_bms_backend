@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { DeviceTemplateController } from './device-template.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
+import { requireServiceAccess } from '../../common/middleware/requireServiceAccess';
 
 const router = Router();
 
@@ -13,6 +14,7 @@ router.use(authenticate);
  */
 router.get(
   '/',
+  requireServiceAccess('templates.list'),
   requirePermission('template:read'),
   DeviceTemplateController.getTemplates
 );
@@ -23,6 +25,7 @@ router.get(
  */
 router.get(
   '/:id',
+  requireServiceAccess('templates.read'),
   requirePermission('template:read'),
   DeviceTemplateController.getTemplateById
 );

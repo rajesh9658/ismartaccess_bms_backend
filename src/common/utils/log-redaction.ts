@@ -21,6 +21,7 @@ function redactText(value: string): string {
     .replace(/\b(\w[\w+.-]*:\/\/)[^/\s@]+@/g, '$1[redacted]@')
     .replace(/\bBearer\s+[^\s"',;]+/gi, 'Bearer [redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, REDACTED)
+    .replace(/\bbms_(?:cfg|sch|evt|key)_[A-Za-z0-9_-]+\b/g, REDACTED)
     .replace(/(\b[\w-]*(?:password|secret|token|api[-_]?key)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s&;,]+)/gi, '$1[redacted]')
     .replace(/(\/invitations\/)[^\s"'?#]+/gi, '$1[redacted]');
 }

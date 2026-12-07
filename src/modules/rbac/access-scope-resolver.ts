@@ -3,6 +3,7 @@ import logger from '../../common/utils/logger';
 import { BMSUser, isSuperAdminUser } from '../../common/utils/api-client';
 import { ForbiddenError, NotFoundError } from '../../common/errors/HttpErrors';
 import { userLocationMappingRepository } from '../location/user-location-mapping.repository';
+import { apiKeyRepository } from '../identity/infrastructure/repositories/api-key.repository';
 
 export interface AccessScope {
   all: boolean;
@@ -72,6 +73,10 @@ export class AccessScopeResolver {
    * Compute scope from database
    */
   private async computeScope(userId: string): Promise<AccessScope> {
+    if (userId.startsWith('svc:')) {
+      return this.computeServiceKeyScope(userId.slice(4));
+    }
+
     const user = await userLocationMappingRepository.getUserLocationContext(userId);
 
     if (!user || user.status !== 'ACTIVE' || user.deletedAt !== null) {
@@ -273,6 +278,56 @@ export class AccessScopeResolver {
       assetIds: [],
       deviceIds: [],
     };
+  }
+
+  private async computeServiceKeyScope(keyId: string): Promise<AccessScope> {
+    const emptyScope: AccessScope = {
+      all: false,
+      operationalSiteIds: [],
+      navSiteIds: [],
+      assetIds: [],
+      deviceIds: [],
+    };
+
+    const keyRecord = await apiKeyRepository.findActiveScopeById(keyId);
+    if (
+      !keyRecord ||
+      !keyRecord.serviceIdentity ||
+      !keyRecord.isActive ||
+      keyRecord.revokedAt !== null ||
+      (keyRecord.expiresAt && keyRecord.expiresAt.getTime() <= Date.now()) ||
+      !keyRecord.tenantId ||
+      !keyRecord.tenant ||
+      keyRecord.tenant.deletedAt !== null ||
+      keyRecord.tenant.status !== 'ACTIVE'
+    ) {
+      return emptyScope;
+    }
+
+    const activeTenantSites = await userLocationMappingRepository.getActiveSiteIdsByTenant(keyRecord.tenantId);
+
+    if (keyRecord.allTenantSites) {
+      return {
+        all: false,
+        operationalSiteIds: activeTenantSites,
+        navSiteIds: [...activeTenantSites],
+        assetIds: null,
+        deviceIds: null,
+      };
+    }
+
+    if (keyRecord.siteIds.length > 0) {
+      const permittedSites = activeTenantSites.filter((id) => keyRecord.siteIds.includes(id));
+      return {
+        all: false,
+        operationalSiteIds: permittedSites,
+        navSiteIds: [...permittedSites],
+        assetIds: null,
+        deviceIds: null,
+      };
+    }
+
+    return emptyScope;
   }
 
   /**

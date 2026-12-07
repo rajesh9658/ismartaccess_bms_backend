@@ -4,6 +4,7 @@ import { UnauthorizedError } from '../../common/errors/HttpErrors';
 import logger from '../../common/utils/logger';
 import { userRepository } from '../user/user.repository';
 import { roleRepository } from './role.repository';
+import { apiKeyRepository } from '../identity/infrastructure/repositories/api-key.repository';
 
 export interface CachedUserPermissions {
   status: string;
@@ -23,6 +24,22 @@ export class PermissionResolver {
     // Input guard: reject null, undefined, non-string, or empty userId
     if (!userId || typeof userId !== 'string' || userId.trim() === '') {
       throw new UnauthorizedError('Invalid user identifier', 'USER_NOT_FOUND');
+    }
+
+    if (userId.startsWith('svc:')) {
+      const keyRecord = await apiKeyRepository.findActiveScopeById(userId.slice(4));
+      if (
+        !keyRecord ||
+        !keyRecord.isActive ||
+        keyRecord.revokedAt !== null ||
+        (keyRecord.expiresAt && keyRecord.expiresAt.getTime() <= Date.now())
+      ) {
+        throw new UnauthorizedError('API key is invalid or inactive', 'API_KEY_INVALID');
+      }
+      const rawPerms = Array.isArray(keyRecord.permissions) ? keyRecord.permissions : [];
+      return rawPerms.filter(
+        (p): p is string => typeof p === 'string' && p !== '*' && !p.endsWith(':*')
+      );
     }
 
     const cacheKey = redisKey('rbac', 'user', userId);

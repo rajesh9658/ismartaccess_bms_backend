@@ -1,8 +1,10 @@
 import { LocationRepository } from './location.repository';
 import { LocationTreeNode, LocationTreeQueryParams, mapAssetTypeToLocationNodeType } from './location.dto';
 import { isSuperAdminUser, BMSUser } from '../../common/utils/api-client';
+import { ForbiddenError } from '../../common/errors/HttpErrors';
 import logger from '../../common/utils/logger';
 import { accessScopeResolver } from '../rbac/access-scope-resolver';
+import { userLocationMappingRepository } from './user-location-mapping.repository';
 
 interface RawAsset {
   id: string;
@@ -55,6 +57,27 @@ export class LocationService {
     this.repository = new LocationRepository();
   }
 
+  async resolveAuthorizedSite(caller: BMSUser, siteId: number) {
+    await accessScopeResolver.assertAccess(caller, { type: 'site', id: siteId });
+    return userLocationMappingRepository.getActiveSite(
+      siteId,
+      isSuperAdminUser(caller) ? undefined : caller.tenantId,
+      isSuperAdminUser(caller) ? undefined : caller.companyId
+    );
+  }
+
+  async assertTenantSiteOwnership(tenantId: string, siteIds: number[]): Promise<void> {
+    for (const siteId of siteIds) {
+      const site = await userLocationMappingRepository.getActiveSite(siteId, tenantId);
+      if (!site) {
+        throw new ForbiddenError(
+          `Site ${siteId} does not exist, is inactive, or does not belong to tenant ${tenantId}`,
+          'FORBIDDEN_SITE_ACCESS'
+        );
+      }
+    }
+  }
+
   /**
    * Assemble recursive multi-level spatial and organizational hierarchy tree.
    * 
@@ -88,6 +111,15 @@ export class LocationService {
     // Multi-tenant isolation: non-superadmin without a tenant or company receives an empty tree
     if (!isSuper && !caller.tenantId && !callerCompanyId) {
       return [];
+    }
+
+    if (!isSuper) {
+      if (query.tenantId && caller.tenantId && query.tenantId !== caller.tenantId) {
+        throw new ForbiddenError('Access denied to requested tenant hierarchy', 'FORBIDDEN_TENANT_ACCESS');
+      }
+      if (query.companyId && callerCompanyId && query.companyId !== callerCompanyId) {
+        throw new ForbiddenError('Access denied to requested company hierarchy', 'FORBIDDEN_COMPANY_ACCESS');
+      }
     }
 
     // Resolve effective scopes

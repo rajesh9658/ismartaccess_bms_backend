@@ -3,6 +3,7 @@ import { AqiDeviationController } from './aqi-deviation.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requireSiteAccess } from '../../common/middleware/requireScopeAccess';
 import { requireSuperAdmin } from '../../common/middleware/requireSuperAdmin';
+import { requireServiceAccess } from '../../common/middleware/requireServiceAccess';
 
 const router = Router({ mergeParams: true });
 
@@ -11,7 +12,7 @@ router.use(authenticate);
 router.use(requireSiteAccess());
 
 // GET /api/v1/sites/:siteId/aqi-deviation-range
-router.get('/', AqiDeviationController.getRange);
+router.get('/', requireServiceAccess('aqi.deviation.read'), AqiDeviationController.getRange);
 
 // POST /api/v1/sites/:siteId/aqi-deviation-range (Restrict to superadmin)
 router.post(

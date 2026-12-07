@@ -58,6 +58,7 @@ model Tenant {
   roles                Role[]
   userLocationMappings UserLocationMapping[]
   deviceTemplates      DeviceTemplate[]
+  apiKeys              ApiKey[]
 
   @@index([companyId])
   @@map("tenants")
@@ -378,25 +379,37 @@ model LoginHistory {
 }
 
 model ApiKey {
-  id                String   @id @default(cuid())
+  id                String           @id @default(cuid())
   userId            String
-  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   
   name              String
-  key               String   @unique
-  hash              String   @unique
+  key               String           @unique
+  hash              String           @unique
+  serviceIdentity   ServiceIdentity?
+  tenantId          String?
+  tenant            Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  siteIds           Int[]            @default([])
+  allTenantSites    Boolean          @default(false)
   expiresAt         DateTime?
   lastUsedAt        DateTime?
+  rotatedFromId     String?
+  revokedAt         DateTime?
+  revokedById       String?
+  revokeReason      String?
   
   // Permissions (scoped)
-  permissions       Json?    // ["device.read", "telemetry.write"]
+  permissions       Json?    // ["site:read", "device:read"]
   
-  isActive          Boolean  @default(true)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
 
   @@index([userId])
   @@index([key])
+  @@index([tenantId])
+  @@index([serviceIdentity])
+  @@index([rotatedFromId])
   @@map("api_keys")
 }
 

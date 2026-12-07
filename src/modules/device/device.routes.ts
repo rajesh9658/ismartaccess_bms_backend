@@ -3,6 +3,7 @@ import { DeviceController } from './device.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission, requireSuperAdmin } from '../../common/middleware/requirePermission';
 import { requireSiteAccess, requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
+import { requireServiceAccess } from '../../common/middleware/requireServiceAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
@@ -63,6 +64,7 @@ router.get(
  */
 router.get(
     '/recent_events',
+    requireServiceAccess('events.recentDevices'),
     requireSiteAccess(),
     catchAsync(DeviceController.getRecentEvents)
 );
@@ -84,6 +86,7 @@ router.post(
  */
 router.get(
     '/',
+    requireServiceAccess('devices.list'),
     requireSiteAccess({ allowNavSite: true }),
     catchAsync(DeviceController.getAll)
 );
@@ -97,6 +100,7 @@ router.use('/:deviceId', requireDeviceAccess());
  */
 router.get(
     '/:deviceId',
+    requireServiceAccess('devices.read'),
     catchAsync(DeviceController.getOne)
 );
 
@@ -106,11 +110,13 @@ router.get(
  */
 router.patch(
     '/:deviceId',
+    requireServiceAccess('devices.update.patch'),
     requirePermission('device:write'),
     catchAsync(DeviceController.update)
 );
 router.put(
     '/:deviceId',
+    requireServiceAccess('devices.update.put'),
     requirePermission('device:write'),
     catchAsync(DeviceController.update)
 );
@@ -131,6 +137,7 @@ router.delete(
  */
 router.post(
     '/:deviceId/sync',
+    requireServiceAccess('devices.sync'),
     requirePermission('device:write'),
     catchAsync(DeviceController.sync)
 );
@@ -141,6 +148,7 @@ router.post(
  */
 router.get(
     '/:deviceId/live',
+    requireServiceAccess('events.live'),
     catchAsync(DeviceController.getLive)
 );
 
@@ -150,6 +158,7 @@ router.get(
  */
 router.get(
     '/:deviceId/events/latest',
+    requireServiceAccess('events.latest'),
     catchAsync(DeviceController.getLatestEvents)
 );
 
@@ -159,6 +168,7 @@ router.get(
  */
 router.get(
     '/:deviceId/latest',
+    requireServiceAccess('events.latestAlias'),
     catchAsync(DeviceController.getLatestEvents)
 );
 
@@ -168,6 +178,7 @@ router.get(
  */
 router.patch(
     '/:deviceId/thresholds',
+    requireServiceAccess('devices.thresholds.write'),
     requirePermission('device:write'),
     catchAsync(DeviceController.updateThresholds)
 );
@@ -178,6 +189,7 @@ router.patch(
  */
 router.get(
     '/:deviceId/settings',
+    requireServiceAccess('devices.settings.read'),
     catchAsync(DeviceController.getSettings)
 );
 
@@ -187,6 +199,7 @@ router.get(
  */
 router.put(
     '/:deviceId/settings',
+    requireServiceAccess('devices.settings.write'),
     requirePermission('device:write'),
     catchAsync(DeviceController.updateSettings)
 );
@@ -209,6 +222,7 @@ router.get(
  */
 router.get(
     '/:deviceId/rules',
+    requireServiceAccess('devices.rules.list'),
     catchAsync(DeviceController.getRules)
 );
 
@@ -218,6 +232,7 @@ router.get(
  */
 router.get(
     '/:deviceId/rules/:ruleId',
+    requireServiceAccess('devices.rules.read'),
     catchAsync(DeviceController.getRule)
 );
 
@@ -257,6 +272,7 @@ router.delete(
  */
 router.post(
     '/:deviceId/rules/sync',
+    requireServiceAccess('devices.rules.bulkSync'),
     requirePermission('device:write'),
     catchAsync(DeviceController.syncRules)
 );
@@ -287,7 +303,7 @@ crossSiteDeviceRouter.get('/:deviceId/latest', catchAsync(DeviceController.getLa
  * GET /api/v1/devices/:id
  * Get device detail directly by numeric ID or bmsDeviceId
  */
-crossSiteDeviceRouter.get('/:id', catchAsync(DeviceController.getOneCrossSite));
+crossSiteDeviceRouter.get('/:id', requireServiceAccess('devices.direct.read'), catchAsync(DeviceController.getOneCrossSite));
 
 /**
  * PATCH /api/v1/devices/:id

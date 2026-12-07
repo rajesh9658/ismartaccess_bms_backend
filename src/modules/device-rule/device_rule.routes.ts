@@ -3,6 +3,7 @@ import { RuleController } from './device_rule.controller';
 import { authenticate } from '../../common/middleware/authenticate';
 import { requirePermission } from '../../common/middleware/requirePermission';
 import { requireDeviceAccess } from '../../common/middleware/requireScopeAccess';
+import { requireServiceAccess } from '../../common/middleware/requireServiceAccess';
 import { catchAsync } from '../../common/utils/catchAsync';
 
 const router = Router({ mergeParams: true });
@@ -27,6 +28,7 @@ router.use(requireDeviceAccess());
  */
 router.post(
   '/rules/:ruleId/sync',
+  requireServiceAccess('devices.rules.sync'),
   requirePermission('device:write'),
   catchAsync(RuleController.syncRule)
 );
@@ -45,6 +47,7 @@ router.post(
  */
 router.post(
   '/rules/:ruleId/sync-with-fields',
+  requireServiceAccess('devices.rules.syncFields'),
   requirePermission('device:write'),
   catchAsync(RuleController.syncRuleWithFields)
 );

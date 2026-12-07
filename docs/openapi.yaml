@@ -327,6 +327,101 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api-keys:
+    get:
+      tags: [Auth]
+      summary: List API Keys
+      description: Lists API keys administrable by the caller (non-secret metadata and keyPrefix only). Requires role:manage permission via user JWT.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+        - name: serviceIdentity
+          in: query
+          schema:
+            type: string
+            enum: [CONFIG_ENGINE, SCHEDULER_ENGINE, EVENT_ENGINE]
+        - name: includeRevoked
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: API keys listed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Auth]
+      summary: Issue Service or User API Key
+      description: Issues a hashed API key bounded to explicit scopes, tenant/site grants, and optional expiration. Returns the raw secret once.
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: API key issued
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api-keys/{id}/rotate:
+    post:
+      tags: [Auth]
+      summary: Rotate API Key With Bounded Overlap
+      description: Issues a replacement API key and bounds the prior key's expiration to the requested overlapSeconds window (0..86400s).
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: API key rotated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api-keys/{id}/revoke:
+    post:
+      tags: [Auth]
+      summary: Revoke API Key
+      description: Immediately deactivates and revokes an API key.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: API key revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api-keys/{id}:
+    delete:
+      tags: [Auth]
+      summary: Revoke API Key (DELETE alias)
+      description: Immediately deactivates and revokes an API key.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: API key revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   # ============================================================
   # B. USERS SERVICE
   # ============================================================
@@ -4814,6 +4909,11 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Service-to-service or scoped API key passed via X-API-Key header.
 
   parameters:
     IdPath:
