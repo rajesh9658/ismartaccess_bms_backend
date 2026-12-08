@@ -62,6 +62,244 @@ export function calculateCumulativeDelta(
   return delta;
 }
 
+export interface TelemetryPointSample {
+  eventId?: string;
+  eventAt: Date | string | number;
+  arrivalAt?: Date | string | number;
+  firstMode?: 'live' | 'replay';
+  timeQuality?: 'verified' | 'estimated' | string;
+  excludeFromHistoricalTotals?: boolean;
+  quality?: string | null;
+  freshness?: string | null;
+  normalizedValue: number | null;
+  resetFlag?: 'reset' | 'rollover' | 'hardware_swap' | null;
+  counterReset?: boolean;
+  meterMax?: number;
+}
+
+export interface EvaluatedWindowMetrics {
+  avgValue: number | null;
+  minValue: number | null;
+  maxValue: number | null;
+  firstValue: number | null;
+  lastValue: number | null;
+  delta: number | null;
+  sumValue: number | null;
+  readingCount: number;
+  badQualityCount: number;
+  excludedCount: number;
+  dataQuality: 'good' | 'partial' | 'degraded' | 'absent' | 'counter_anomaly';
+  freshnessState: 'live' | 'replay' | null;
+  latestVerifiedGoodValue: number | null;
+  latestVerifiedGoodAt: Date | null;
+  anomalyFlags: string[];
+}
+
+const BAD_TELEMETRY_QUALITIES = new Set([
+  'timeout',
+  'crc_error',
+  'exception',
+  'absent',
+  'bad',
+  'error',
+  'comm_error',
+]);
+
+export function isBadTelemetryQuality(quality?: string | null): boolean {
+  if (!quality) return false;
+  return BAD_TELEMETRY_QUALITIES.has(quality.trim().toLowerCase());
+}
+
+/**
+ * Evaluate a window of typed Event Engine point samples without ever inventing 0
+ * for absent/error points, honoring excludeFromHistoricalTotals, preserving
+ * latestVerifiedGood against estimated timestamps, and rejecting negative
+ * cumulative kWh deltas as explicit anomalies.
+ */
+export function evaluateTelemetryWindowSamples(
+  samples: TelemetryPointSample[],
+  options: {
+    isCumulative: boolean;
+    previousWindow?: {
+      lastValue: number | null;
+      maxValue: number | null;
+      latestVerifiedGoodValue?: number | null;
+      latestVerifiedGoodAt?: Date | null;
+    } | null;
+    maxCeiling?: number;
+    glitchZeroThreshold?: number;
+  }
+): EvaluatedWindowMetrics {
+  const maxCeiling = options.maxCeiling ?? 500;
+  const glitchThreshold = options.glitchZeroThreshold ?? 10;
+
+  let badQualityCount = 0;
+  let excludedCount = 0;
+  let hasReplay = false;
+  let hasLive = false;
+  const anomalyFlags = new Set<string>();
+
+  let latestVerifiedGoodValue: number | null =
+    options.previousWindow?.latestVerifiedGoodValue ?? null;
+  let latestVerifiedGoodAt: Date | null =
+    options.previousWindow?.latestVerifiedGoodAt ?? null;
+
+  const validSamples: Array<{ val: number; sample: TelemetryPointSample }> = [];
+
+  for (const sample of samples) {
+    if (sample.firstMode === 'replay') hasReplay = true;
+    else if (sample.firstMode === 'live') hasLive = true;
+
+    const qualityLower = sample.quality?.trim().toLowerCase() || null;
+    if (
+      isBadTelemetryQuality(qualityLower) ||
+      sample.normalizedValue === null ||
+      sample.normalizedValue === undefined ||
+      !Number.isFinite(sample.normalizedValue)
+    ) {
+      badQualityCount++;
+      if (qualityLower && isBadTelemetryQuality(qualityLower)) {
+        anomalyFlags.add(`QUALITY_${qualityLower.toUpperCase()}`);
+      } else {
+        anomalyFlags.add('NULL_VALUE');
+      }
+      continue;
+    }
+
+    const numericVal = Number(sample.normalizedValue);
+    const eventTime = new Date(sample.eventAt);
+
+    if (sample.timeQuality !== 'estimated' && !Number.isNaN(eventTime.getTime())) {
+      if (!latestVerifiedGoodAt || eventTime.getTime() >= latestVerifiedGoodAt.getTime()) {
+        latestVerifiedGoodValue = numericVal;
+        latestVerifiedGoodAt = eventTime;
+      }
+    }
+
+    if (sample.excludeFromHistoricalTotals) {
+      excludedCount++;
+      anomalyFlags.add('EXCLUDED_HISTORICAL_TOTALS');
+      continue;
+    }
+
+    validSamples.push({ val: numericVal, sample });
+  }
+
+  const freshnessState: 'live' | 'replay' | null = hasReplay
+    ? 'replay'
+    : hasLive
+      ? 'live'
+      : null;
+
+  if (validSamples.length === 0) {
+    return {
+      avgValue: null,
+      minValue: null,
+      maxValue: null,
+      firstValue: null,
+      lastValue: null,
+      delta: null,
+      sumValue: null,
+      readingCount: 0,
+      badQualityCount,
+      excludedCount,
+      dataQuality: badQualityCount > 0 ? 'degraded' : 'absent',
+      freshnessState,
+      latestVerifiedGoodValue,
+      latestVerifiedGoodAt,
+      anomalyFlags: Array.from(anomalyFlags),
+    };
+  }
+
+  let sum = 0;
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  for (const { val } of validSamples) {
+    sum += val;
+    minValue = Math.min(minValue, val);
+    maxValue = Math.max(maxValue, val);
+  }
+
+  let delta: number | null = null;
+  let hasCounterAnomaly = false;
+
+  if (options.isCumulative) {
+    // Filter out in-window transient zero glitches while keeping explicit resets/rollovers
+    const filtered: Array<{ val: number; sample: TelemetryPointSample }> = [];
+    for (let i = 0; i < validSamples.length; i++) {
+      const curr = validSamples[i];
+      if (curr.val === 0 && !curr.sample.counterReset && curr.sample.resetFlag !== 'reset') {
+        const prevNonZero = filtered[filtered.length - 1]?.val;
+        const nextNonZero = validSamples.slice(i + 1).find((v) => v.val > glitchThreshold);
+        if (prevNonZero !== undefined && prevNonZero > glitchThreshold && nextNonZero !== undefined) {
+          continue;
+        }
+      }
+      filtered.push(curr);
+    }
+
+    const lastValue = options.previousWindow?.lastValue;
+    const previousMax = options.previousWindow?.maxValue ?? 0;
+    let baseline: number | null | undefined =
+      lastValue === 0 && previousMax > glitchThreshold ? previousMax : lastValue;
+
+    let totalDelta = 0;
+    for (const { val, sample } of filtered) {
+      if (baseline != null) {
+        if (val >= baseline) {
+          const step = val - baseline;
+          if (step > maxCeiling) {
+            anomalyFlags.add('SANITY_CEILING_CLAMPED');
+          }
+          totalDelta += Math.min(step, maxCeiling);
+        } else if (sample.counterReset || sample.resetFlag === 'reset') {
+          anomalyFlags.add('EXPLICIT_COUNTER_RESET');
+          totalDelta += Math.min(val, maxCeiling);
+        } else if (
+          sample.resetFlag === 'rollover' &&
+          typeof sample.meterMax === 'number' &&
+          sample.meterMax >= baseline
+        ) {
+          anomalyFlags.add('METER_ROLLOVER');
+          const step = (sample.meterMax - baseline) + val;
+          totalDelta += Math.min(step, maxCeiling);
+        } else {
+          // Negative kWh delta policy: never emit negative energy consumption
+          hasCounterAnomaly = true;
+          anomalyFlags.add('NEGATIVE_COUNTER_DELTA');
+        }
+      }
+      baseline = val;
+    }
+
+    delta = hasCounterAnomaly ? null : totalDelta;
+  }
+
+  const dataQuality: EvaluatedWindowMetrics['dataQuality'] = hasCounterAnomaly
+    ? 'counter_anomaly'
+    : badQualityCount > 0 || excludedCount > 0
+      ? 'partial'
+      : 'good';
+
+  return {
+    avgValue: sum / validSamples.length,
+    minValue,
+    maxValue,
+    firstValue: validSamples[0].val,
+    lastValue: validSamples[validSamples.length - 1].val,
+    delta,
+    sumValue: delta,
+    readingCount: validSamples.length,
+    badQualityCount,
+    excludedCount,
+    dataQuality,
+    freshnessState,
+    latestVerifiedGoodValue,
+    latestVerifiedGoodAt,
+    anomalyFlags: Array.from(anomalyFlags),
+  };
+}
+
 export function isCumulativeEnergyField(fieldKey: string, setting?: any): boolean {
   if (setting?.isCumulative !== undefined && setting.isCumulative !== null) {
     return Boolean(setting.isCumulative);

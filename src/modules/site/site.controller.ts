@@ -107,17 +107,30 @@ export class SiteController {
       req.user?.roles?.includes('SUPER_ADMIN') ||
       (req.user as any)?.role === 'SUPER_ADMIN';
 
-    // Superadmin can view even inactive site
-    const site = await siteService.findById(siteId, isSuperAdmin);
+    const isAllowedInactiveService =
+      req.apiKey?.serviceIdentity === 'CONFIG_ENGINE' ||
+      req.apiKey?.serviceIdentity === 'EVENT_ENGINE';
 
-    // Check if user has access to this site
-    const accessibleSites = await siteService.getAccessibleSites(null, req.user);
-    if (!accessibleSites.some((s: any) => s.id === siteId)) {
-      throw new ForbiddenError('You do not have access to this site');
-    }
+    // Superadmin, CONFIG_ENGINE, and EVENT_ENGINE service callers can view inactive sites
+    const site = await siteService.findById(siteId, isSuperAdmin || isAllowedInactiveService);
 
-    if (!isSuperAdmin && site.isActive === false) {
-      throw new BadRequestError('Site is inactive', 'SITE_INACTIVE');
+    if (isAllowedInactiveService) {
+      const apiKey = req.apiKey!;
+      const hasSiteGrant = apiKey.allTenantSites || apiKey.siteIds.includes(siteId);
+      const tenantMatches = !apiKey.tenantId || site.tenantId === apiKey.tenantId;
+      if (!hasSiteGrant || !tenantMatches) {
+        throw new ForbiddenError('You do not have access to this site');
+      }
+    } else {
+      // Check if user has access to this site
+      const accessibleSites = await siteService.getAccessibleSites(null, req.user);
+      if (!accessibleSites.some((s: any) => s.id === siteId)) {
+        throw new ForbiddenError('You do not have access to this site');
+      }
+
+      if (!isSuperAdmin && site.isActive === false) {
+        throw new BadRequestError('Site is inactive', 'SITE_INACTIVE');
+      }
     }
 
     sendSuccess(res, {

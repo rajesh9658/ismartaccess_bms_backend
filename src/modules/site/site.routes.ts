@@ -65,7 +65,12 @@ router.get('/filter', requireServiceAccess('sites.filter'), catchAsync(SiteContr
  */
 router.get('/templates-and-features', catchAsync(SiteController.getTemplatesAndFeatures));
 
-router.get('/:siteId', requireServiceAccess('sites.read'), requireSiteAccess(), catchAsync(SiteController.getOne));
+router.get(
+  '/:siteId',
+  requireServiceAccess('sites.read'),
+  requireSiteAccess({ allowInactiveForConfigEngine: true }),
+  catchAsync(SiteController.getOne)
+);
 router.patch('/:siteId', requirePermission('site:manage'), requireSiteAccess(), catchAsync(SiteController.update));
 router.delete('/:siteId', requirePermission('site:manage'), requireSiteAccess(), catchAsync(SiteController.delete));
 

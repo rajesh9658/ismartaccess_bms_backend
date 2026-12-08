@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ServiceIdentity, TenantStatus, UserRole, UserStatus } from '../generated/prisma/client';
 import { createApp } from '../app';
 import { prisma } from '../config/prisma';
@@ -8,12 +10,13 @@ import { redis } from '../config/redis';
 import { extractAllRoutes } from '../modules/rbac/matrix-generator';
 import { ALL_SERVICE_ENDPOINT_POLICIES } from '../modules/service-auth/service-access.policy';
 import { JwtService } from '../modules/identity/application/jwt.service';
-import { userRepository } from '../modules/user/user.repository';
+import { UserRepository, userRepository } from '../modules/user/user.repository';
 import { permissionResolver } from '../modules/rbac/permission-resolver';
 import { accessScopeResolver } from '../modules/rbac/access-scope-resolver';
 import { userLocationMappingRepository } from '../modules/location/user-location-mapping.repository';
 import { LocationRepository } from '../modules/location/location.repository';
 import { SiteRepository } from '../modules/site/site.repository';
+import { AssetRepository } from '../modules/asset/asset.repository';
 import { AqiDeviationService } from '../modules/aqi-deviation/aqi-deviation.service';
 import { CommandService } from '../modules/command/command.service';
 import { redactLogValue } from '../common/utils/log-redaction';
@@ -132,10 +135,18 @@ async function run() {
     ['tenant-b', { id: 'tenant-b', companyId: 'comp-2', name: 'Tenant B', status: TenantStatus.ACTIVE, deletedAt: null }],
   ]);
 
-  const sites = new Map<number, { id: number; name: string; tenantId: string; zoneId: string | null; areaId: string | null; isActive: boolean; sochiotLocationId: number | null }>([
-    [10, { id: 10, name: 'Site A-10', tenantId: 'tenant-a', zoneId: 'zone-a1', areaId: null, isActive: true, sochiotLocationId: 1010 }],
-    [11, { id: 11, name: 'Site A-11', tenantId: 'tenant-a', zoneId: 'zone-a1', areaId: null, isActive: true, sochiotLocationId: 1011 }],
-    [20, { id: 20, name: 'Site B-20', tenantId: 'tenant-b', zoneId: 'zone-b1', areaId: null, isActive: true, sochiotLocationId: 2020 }],
+  const updatedAtNow = new Date('2026-12-07T09:00:00.000Z');
+  const sites = new Map<number, { id: number; name: string; tenantId: string; zoneId: string | null; areaId: string | null; isActive: boolean; sochiotLocationId: number | null; updatedAt: Date }>([
+    [10, { id: 10, name: 'Site A-10', tenantId: 'tenant-a', zoneId: 'zone-a1', areaId: null, isActive: true, sochiotLocationId: 1010, updatedAt: updatedAtNow }],
+    [11, { id: 11, name: 'Site A-11', tenantId: 'tenant-a', zoneId: 'zone-a1', areaId: null, isActive: true, sochiotLocationId: 1011, updatedAt: updatedAtNow }],
+    [12, { id: 12, name: 'Site A-12 (Inactive)', tenantId: 'tenant-a', zoneId: 'zone-a1', areaId: null, isActive: false, sochiotLocationId: 1012, updatedAt: updatedAtNow }],
+    [20, { id: 20, name: 'Site B-20', tenantId: 'tenant-b', zoneId: 'zone-b1', areaId: null, isActive: true, sochiotLocationId: 2020, updatedAt: updatedAtNow }],
+    [21, { id: 21, name: 'Site B-21 (Inactive)', tenantId: 'tenant-b', zoneId: 'zone-b1', areaId: null, isActive: false, sochiotLocationId: 2021, updatedAt: updatedAtNow }],
+  ]);
+
+  const assets = new Map<string, { id: string; siteId: number; name: string; assetType: string; status: string; path: string; deletedAt: Date | null }>([
+    ['ast-10-1', { id: 'ast-10-1', siteId: 10, name: 'Chiller Plant 1', assetType: 'EQUIPMENT', status: 'ACTIVE', path: '/ast-10-1', deletedAt: null }],
+    ['ast-20-1', { id: 'ast-20-1', siteId: 20, name: 'Tenant B Pump', assetType: 'EQUIPMENT', status: 'MAINTENANCE', path: '/ast-20-1', deletedAt: null }],
   ]);
 
   const devices = new Map<number, { id: number; siteId: number; name: string; isActive: boolean }>([
@@ -172,6 +183,66 @@ async function run() {
         companyId: 'comp-1',
         sochiotUserId: null,
         locationRestricted: true,
+      },
+    ],
+    [
+      'installer-a',
+      {
+        id: 'installer-a',
+        name: 'Field Installer',
+        email: 'installer@tenant-a.local',
+        role: UserRole.INSTALLER,
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
+        tenantId: 'tenant-a',
+        companyId: 'comp-1',
+        sochiotUserId: null,
+        locationRestricted: true,
+      },
+    ],
+    [
+      'viewer-a',
+      {
+        id: 'viewer-a',
+        name: 'Read Only Viewer',
+        email: 'viewer@tenant-a.local',
+        role: UserRole.VIEWER,
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
+        tenantId: 'tenant-a',
+        companyId: 'comp-1',
+        sochiotUserId: null,
+        locationRestricted: true,
+      },
+    ],
+    [
+      'suspended-a',
+      {
+        id: 'suspended-a',
+        name: 'Suspended User',
+        email: 'suspended@tenant-a.local',
+        role: UserRole.VIEWER,
+        status: UserStatus.SUSPENDED,
+        deletedAt: null,
+        tenantId: 'tenant-a',
+        companyId: 'comp-1',
+        sochiotUserId: null,
+        locationRestricted: false,
+      },
+    ],
+    [
+      'viewer-b',
+      {
+        id: 'viewer-b',
+        name: 'Tenant B Viewer',
+        email: 'viewer@tenant-b.local',
+        role: UserRole.VIEWER,
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
+        tenantId: 'tenant-b',
+        companyId: 'comp-2',
+        sochiotUserId: null,
+        locationRestricted: false,
       },
     ],
   ]);
@@ -258,6 +329,7 @@ async function run() {
 
   // Stub RBAC, Redis, Location, Site, and downstream stubs cleanly without touching real DB/Redis
   const redisCache = new Map<string, string>();
+  const revokedTokens = new Set<string>();
   Object.assign(redis, {
     get: async (k: string) => redisCache.get(k) ?? null,
     set: async (k: string, v: string) => {
@@ -268,10 +340,14 @@ async function run() {
       redisCache.delete(k);
       return 1;
     },
+    mget: async (...keys: string[]) => keys.map((k) => redisCache.get(k) ?? null),
   });
 
   Object.assign(jwtService, {
-    isTokenRevoked: async () => false,
+    isTokenRevoked: async (t: string) => revokedTokens.has(t),
+  });
+  Object.assign(UserRepository.prototype, {
+    findById: async (id: string) => users.get(id) ?? null,
   });
   Object.assign(userRepository, {
     findById: async (id: string) => users.get(id) ?? null,
@@ -279,20 +355,22 @@ async function run() {
 
   // Ensure authenticate uses non-revoked JWTs in offline test without Redis
   const origIsRevoked = JwtService.prototype.isTokenRevoked;
-  JwtService.prototype.isTokenRevoked = async () => false;
+  JwtService.prototype.isTokenRevoked = async (t: string) => revokedTokens.has(t);
 
   const origPermResolve = permissionResolver.resolve.bind(permissionResolver);
   permissionResolver.resolve = async (userId: string) => {
     if (userId.startsWith('svc:')) return origPermResolve(userId);
-    if (userId === 'admin-a') return ['role:manage', 'site:read', 'device:read', 'device:write', 'device:control', 'aqi:read'];
+    if (userId === 'admin-a') return ['role:manage', 'site:read', 'asset:read', 'device:read', 'device:write', 'device:control', 'aqi:read'];
     if (userId === 'restricted-admin-a') return ['role:manage', 'site:read', 'device:read'];
+    if (userId === 'installer-a') return ['site:read', 'device:read', 'device:write', 'asset:read'];
+    if (userId === 'viewer-a') return ['site:read', 'device:read', 'asset:read'];
     return ['site:read', 'device:read'];
   };
 
   const origComputeScope = (accessScopeResolver as any).computeScope.bind(accessScopeResolver);
   (accessScopeResolver as any).executeResolve = async (userId: string) => {
     if (userId.startsWith('svc:')) return origComputeScope(userId);
-    if (userId === 'restricted-admin-a') {
+    if (userId === 'restricted-admin-a' || userId === 'installer-a' || userId === 'viewer-a') {
       return { all: false, operationalSiteIds: [10], navSiteIds: [10], assetIds: null, deviceIds: null };
     }
     return { all: false, operationalSiteIds: null, navSiteIds: [10, 11], assetIds: null, deviceIds: null };
@@ -301,9 +379,15 @@ async function run() {
   Object.assign(userLocationMappingRepository, {
     getActiveSiteIdsByTenant: async (tenantId: string) =>
       [...sites.values()].filter((s) => s.tenantId === tenantId && s.isActive).map((s) => s.id),
-    getActiveSite: async (siteId: number, tenantId?: string) => {
+    getActiveSite: async (
+      siteId: number,
+      tenantId?: string,
+      _companyId?: string,
+      options?: { includeInactive?: boolean }
+    ) => {
       const s = sites.get(siteId);
-      if (!s || !s.isActive) return null;
+      if (!s) return null;
+      if (!options?.includeInactive && !s.isActive) return null;
       if (tenantId && s.tenantId !== tenantId) return null;
       return { id: s.id, name: s.name, tenantId: s.tenantId, zoneId: s.zoneId, areaId: s.areaId };
     },
@@ -315,6 +399,27 @@ async function run() {
       if (tenantId && s.tenantId !== tenantId) return null;
       return { id: d.id, siteId: s.id, assetId: null, areaId: null, tenantId: s.tenantId };
     },
+    getAssetWithDescendantsAndDevices: async (assetId: string, tenantId?: string) => {
+      const a = assets.get(assetId);
+      if (!a || a.deletedAt !== null) return null;
+      const s = sites.get(a.siteId);
+      if (!s) return null;
+      if (tenantId && s.tenantId !== tenantId) return null;
+      return {
+        id: a.id,
+        siteId: a.siteId,
+        descendantAssetIds: [],
+        devices: [],
+      };
+    },
+  });
+
+  Object.assign(AssetRepository.prototype, {
+    findAll: async (siteId?: number) => {
+      const rows = [...assets.values()].filter((a) => siteId === undefined || a.siteId === siteId);
+      return { data: rows, total: rows.length };
+    },
+    findById: async (assetId: string) => assets.get(assetId) ?? null,
   });
 
   Object.assign(LocationRepository.prototype, {
@@ -590,8 +695,304 @@ async function run() {
   assert.equal(legacyIssued.statusCode, 201);
   assert.equal((await invokeApp(app, 'GET', '/api/v1/sites/10', { 'x-api-key': legacyIssued.body.data.secret })).statusCode, 200);
 
-  // Every declared SERVICE_ENDPOINT_POLICY maps to a mounted Express route carrying requireServiceAccess(policy.id)
-  const norm = (p: string) => p.replace(/:[^/]+/g, ':p');
+  // =========================================================================
+  // 4. Config Engine Introspection, Granular Capabilities, Inactive Site 200 & Assets
+  // =========================================================================
+
+  const cfgIntrospectKeyRes = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/api-keys',
+    { authorization: `Bearer ${adminToken}` },
+    {
+      name: 'Config Engine Full Integration Key',
+      serviceIdentity: 'CONFIG_ENGINE',
+      allTenantSites: true,
+      permissions: ['site:read', 'asset:read', 'device:read'],
+    }
+  );
+  assert.equal(cfgIntrospectKeyRes.statusCode, 201);
+  const cfgIntegrationSecret: string = cfgIntrospectKeyRes.body.data.secret;
+
+  const viewerToken = jwtService.generateAccessToken({ sub: 'viewer-a', email: 'viewer@tenant-a.local', roles: ['VIEWER'], permissions: [] });
+  const installerToken = jwtService.generateAccessToken({ sub: 'installer-a', email: 'installer@tenant-a.local', roles: ['INSTALLER'], permissions: [] });
+  const suspendedUserToken = jwtService.generateAccessToken({ sub: 'suspended-a', email: 'suspended@tenant-a.local', roles: ['VIEWER'], permissions: [] });
+
+  // Viewer token introspection -> config.read only + restricted accessibleSiteIds [10]
+  const viewerIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: viewerToken, issuer: 'bms-platform', audience: 'bms-api' }
+  );
+  assert.equal(viewerIntrospect.statusCode, 200);
+  assert.equal(viewerIntrospect.body.data.active, true);
+  assert.equal(viewerIntrospect.body.data.actorId, 'viewer-a');
+  assert.equal(viewerIntrospect.body.data.principalKind, 'user');
+  assert.equal(viewerIntrospect.body.data.tenantId, 'tenant-a');
+  assert.equal(viewerIntrospect.body.data.authVersion, 'bms-auth-v1');
+  assert.equal(viewerIntrospect.body.data.allTenantSites, false);
+  assert.deepEqual(viewerIntrospect.body.data.accessibleSiteIds, [10]);
+  assert(viewerIntrospect.body.data.permissions.includes('config.read'));
+  assert(viewerIntrospect.body.data.permissions.includes('site:read'));
+  assert(!viewerIntrospect.body.data.permissions.includes('gateway.configure'));
+  assert(!viewerIntrospect.body.data.permissions.includes('release.publish'));
+
+  // Installer token introspection -> gateway.claim + gateway.configure, NOT admin capabilities
+  const installerIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: installerToken }
+  );
+  assert.equal(installerIntrospect.statusCode, 200);
+  assert.equal(installerIntrospect.body.data.active, true);
+  assert(installerIntrospect.body.data.permissions.includes('config.read'));
+  assert(installerIntrospect.body.data.permissions.includes('gateway.claim'));
+  assert(installerIntrospect.body.data.permissions.includes('gateway.configure'));
+  assert(!installerIntrospect.body.data.permissions.includes('gateway.approve'));
+  assert(!installerIntrospect.body.data.permissions.includes('release.publish'));
+
+  // Admin token introspection -> full granular capabilities + allTenantSites true + [10, 11]
+  const adminIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: adminToken }
+  );
+  assert.equal(adminIntrospect.statusCode, 200);
+  assert.equal(adminIntrospect.body.data.active, true);
+  assert.equal(adminIntrospect.body.data.allTenantSites, true);
+  assert.deepEqual(adminIntrospect.body.data.accessibleSiteIds, [10, 11]);
+  for (const cap of [
+    'config.read',
+    'gateway.claim',
+    'gateway.configure',
+    'gateway.approve',
+    'credential.manage',
+    'catalog.manage',
+    'release.publish',
+    'release.rollback',
+  ]) {
+    assert(adminIntrospect.body.data.permissions.includes(cap), `Missing admin capability ${cap}`);
+  }
+
+  // Wrong issuer / audience / revoked / inactive user / inactive tenant -> active: false
+  const wrongIssuer = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: adminToken, issuer: 'wrong-issuer' }
+  );
+  assert.equal(wrongIssuer.statusCode, 200);
+  assert.equal(wrongIssuer.body.data.active, false);
+
+  const wrongAudience = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: adminToken, audience: 'wrong-audience' }
+  );
+  assert.equal(wrongAudience.statusCode, 200);
+  assert.equal(wrongAudience.body.data.active, false);
+
+  revokedTokens.add(viewerToken);
+  const revokedIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: viewerToken }
+  );
+  assert.equal(revokedIntrospect.statusCode, 200);
+  assert.equal(revokedIntrospect.body.data.active, false);
+  revokedTokens.delete(viewerToken);
+
+  const suspendedUserIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: suspendedUserToken }
+  );
+  assert.equal(suspendedUserIntrospect.statusCode, 200);
+  assert.equal(suspendedUserIntrospect.body.data.active, false);
+
+  const origTenantBStatus = tenants.get('tenant-b')!.status;
+  tenants.get('tenant-b')!.status = TenantStatus.SUSPENDED;
+  const tenantBViewerToken = jwtService.generateAccessToken({ sub: 'viewer-b', email: 'viewer@tenant-b.local', roles: ['VIEWER'], permissions: [] });
+  const inactiveTenantUserIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: tenantBViewerToken }
+  );
+  assert.equal(inactiveTenantUserIntrospect.statusCode, 200);
+  assert.equal(inactiveTenantUserIntrospect.body.data.active, false);
+  tenants.get('tenant-b')!.status = origTenantBStatus;
+
+  // Service key introspection returns principalKind: 'service'
+  const serviceSelfIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': cfgIntegrationSecret },
+    { token: cfgIntegrationSecret }
+  );
+  assert.equal(serviceSelfIntrospect.statusCode, 200);
+  assert.equal(serviceSelfIntrospect.body.data.active, true);
+  assert.equal(serviceSelfIntrospect.body.data.principalKind, 'service');
+  assert(serviceSelfIntrospect.body.data.actorId.startsWith('svc:'));
+
+  // SCHEDULER_ENGINE cannot call /internal/auth/introspect -> 403; EVENT_ENGINE is allowlisted -> 200
+  assert.equal(
+    (await invokeApp(app, 'POST', '/api/v1/internal/auth/introspect', { 'x-api-key': schedulerSecret }, { token: adminToken })).statusCode,
+    403
+  );
+
+  const evtIntrospectKeyRes = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/api-keys',
+    { authorization: `Bearer ${adminToken}` },
+    { name: 'Event Engine Integration Key', serviceIdentity: 'EVENT_ENGINE', allTenantSites: true, permissions: ['site:read', 'device:read'] }
+  );
+  assert.equal(evtIntrospectKeyRes.statusCode, 201);
+  const evtIntegrationSecret: string = evtIntrospectKeyRes.body.data.secret;
+
+  const evtIntrospect = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/internal/auth/introspect',
+    { 'x-api-key': evtIntegrationSecret },
+    { token: viewerToken }
+  );
+  assert.equal(evtIntrospect.statusCode, 200);
+  assert.equal(evtIntrospect.body.data.active, true);
+  assert.equal(evtIntrospect.body.data.actorId, 'viewer-a');
+
+  // GET /api/v1/sites/:siteId for inactive site 12 -> 200 for CONFIG_ENGINE & EVENT_ENGINE, blocked for human admin, 403 for mismatched X-Tenant-Id
+  for (const [label, keySecret] of [
+    ['CONFIG_ENGINE', cfgIntegrationSecret],
+    ['EVENT_ENGINE', evtIntegrationSecret],
+  ] as const) {
+    const inactiveSiteSvc = await invokeApp(
+      app,
+      'GET',
+      '/api/v1/sites/12',
+      { 'x-api-key': keySecret }
+    );
+    assert.equal(inactiveSiteSvc.statusCode, 200, `${label} should get 200 for inactive site 12`);
+    assert.equal(inactiveSiteSvc.body.data.id, 12);
+    assert.equal(inactiveSiteSvc.body.data.tenantId, 'tenant-a');
+    assert.equal(inactiveSiteSvc.body.data.isActive, false);
+    assert.equal(inactiveSiteSvc.body.data.status, 'INACTIVE');
+    assert.ok(inactiveSiteSvc.body.data.updatedAt);
+
+    const inactiveSiteTenantMismatch = await invokeApp(
+      app,
+      'GET',
+      '/api/v1/sites/12',
+      { 'x-api-key': keySecret, 'x-tenant-id': 'tenant-b' }
+    );
+    assert.equal(inactiveSiteTenantMismatch.statusCode, 403);
+    assert.equal(inactiveSiteTenantMismatch.body.error.code, 'FORBIDDEN_TENANT_ACCESS');
+
+    assert.equal(
+      (await invokeApp(app, 'GET', '/api/v1/sites/21', { 'x-api-key': keySecret })).statusCode,
+      403
+    );
+  }
+
+  const inactiveSiteHuman = await invokeApp(
+    app,
+    'GET',
+    '/api/v1/sites/12',
+    { authorization: `Bearer ${adminToken}` }
+  );
+  assert(
+    [400, 403].includes(inactiveSiteHuman.statusCode),
+    `Expected human non-superadmin to be blocked on inactive site, got ${inactiveSiteHuman.statusCode}`
+  );
+
+  // Assets: GET /api/v1/sites/:siteId/assets and GET /api/v1/assets/:assetId
+  const siteAssetsRes = await invokeApp(
+    app,
+    'GET',
+    '/api/v1/sites/10/assets',
+    { 'x-api-key': cfgIntegrationSecret }
+  );
+  assert.equal(siteAssetsRes.statusCode, 200);
+  assert.equal(siteAssetsRes.body.data.length, 1);
+  assert.deepEqual(
+    {
+      id: siteAssetsRes.body.data[0].id,
+      siteId: siteAssetsRes.body.data[0].siteId,
+      name: siteAssetsRes.body.data[0].name,
+      assetType: siteAssetsRes.body.data[0].assetType,
+      status: siteAssetsRes.body.data[0].status,
+      path: siteAssetsRes.body.data[0].path,
+    },
+    {
+      id: 'ast-10-1',
+      siteId: 10,
+      name: 'Chiller Plant 1',
+      assetType: 'EQUIPMENT',
+      status: 'ACTIVE',
+      path: '/ast-10-1',
+    }
+  );
+
+  const directAssetRes = await invokeApp(
+    app,
+    'GET',
+    '/api/v1/assets/ast-10-1',
+    { 'x-api-key': cfgIntegrationSecret }
+  );
+  assert.equal(directAssetRes.statusCode, 200);
+  assert.equal(directAssetRes.body.data.id, 'ast-10-1');
+
+  // Foreign asset and missing asset:read scope are denied with 403
+  assert.equal(
+    (await invokeApp(app, 'GET', '/api/v1/assets/ast-20-1', { 'x-api-key': cfgIntegrationSecret })).statusCode,
+    403
+  );
+  const siteOnlyKeyRes = await invokeApp(
+    app,
+    'POST',
+    '/api/v1/api-keys',
+    { authorization: `Bearer ${adminToken}` },
+    { name: 'Site Only Config Key', serviceIdentity: 'CONFIG_ENGINE', siteIds: [10], permissions: ['site:read'] }
+  );
+  assert.equal(siteOnlyKeyRes.statusCode, 201);
+  assert.equal(
+    (await invokeApp(app, 'GET', '/api/v1/assets/ast-10-1', { 'x-api-key': siteOnlyKeyRes.body.data.secret })).statusCode,
+    403
+  );
+  tenants.get('tenant-b')!.status = origTenantBStatus;
+
+  // Every declared SERVICE_ENDPOINT_POLICY maps to BOTH a mounted Express route AND docs/openapi.yaml
+  const norm = (p: string) => p.replace(/:[^/]+/g, ':p').replace(/\{[^}]+\}/g, ':p');
+  const openapiRaw = fs.readFileSync(path.resolve(__dirname, '../../docs/openapi.yaml'), 'utf8');
+  const openapiRoutes = new Set<string>();
+  let currentPath: string | null = null;
+  for (const line of openapiRaw.split(/\r?\n/)) {
+    const pm = line.match(/^  (\/[^:]+):$/);
+    if (pm) {
+      currentPath = norm(pm[1]);
+      continue;
+    }
+    const mm = line.match(/^    (get|post|put|patch|delete):$/);
+    if (mm && currentPath) {
+      openapiRoutes.add(`${mm[1].toUpperCase()} /api/v1${currentPath}`);
+    }
+  }
   const mounted = extractAllRoutes();
   for (const policy of ALL_SERVICE_ENDPOINT_POLICIES) {
     const match = mounted.find(
@@ -601,6 +1002,10 @@ async function run() {
     assert(
       match.guardMiddlewares.some((g) => (g as any).servicePolicyId === policy.id),
       `Route ${policy.method} ${policy.pathPattern} must mount requireServiceAccess('${policy.id}')`
+    );
+    assert(
+      openapiRoutes.has(`${policy.method} ${norm(policy.pathPattern)}`),
+      `Missing OpenAPI entry in docs/openapi.yaml for service policy ${policy.id} (${policy.method} ${policy.pathPattern})`
     );
   }
 

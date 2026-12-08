@@ -51,6 +51,16 @@ export async function authenticate(
 
       // Deny-by-default for service identities: only explicitly approved endpoints are reachable
       if (apiKey.serviceIdentity) {
+        const tenantHeader = req.headers['x-tenant-id'];
+        if (tenantHeader !== undefined) {
+          if (typeof tenantHeader !== 'string' || tenantHeader.trim() !== apiKey.tenantId) {
+            throw new ForbiddenError(
+              'X-Tenant-Id header does not match API key tenant scope',
+              'FORBIDDEN_TENANT_ACCESS'
+            );
+          }
+        }
+
         const policy = findMatchingServicePolicy(req.method, req.originalUrl || req.url);
         if (!policy) {
           throw new ForbiddenError(

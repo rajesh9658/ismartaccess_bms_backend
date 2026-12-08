@@ -24,14 +24,24 @@ Wildcard scopes (`*`, `*:*`) are strictly disallowed on service keys. Every key 
 
 | Service Identity | Key Prefix | Distinct Principal ID | Permitted Scopes |
 |---|---|---|---|
-| `CONFIG_ENGINE` | `bms_cfg_` | `svc:<apiKeyId>` | `site:read`, `asset:read`, `device:read`, `device:write`, `template:read`, `tag:read` |
+| `CONFIG_ENGINE` | `bms_cfg_` | `svc:<apiKeyId>` | Coarse BMS: `site:read`, `asset:read`, `device:read`, `device:write`, `template:read`, `tag:read`; Granular capabilities: `config.read`, `gateway.claim`, `gateway.configure`, `gateway.approve`, `credential.manage`, `catalog.manage`, `release.publish`, `release.rollback` |
 | `SCHEDULER_ENGINE` | `bms_sch_` | `svc:<apiKeyId>` | `site:read`, `device:read`, `device:write`, `device:control` |
 | `EVENT_ENGINE` | `bms_evt_` | `svc:<apiKeyId>` | `site:read`, `device:read`, `device:write`, `aqi:read` |
+
+### Granular Config Engine Capabilities (`/api/v1/internal/auth/introspect`)
+`POST /api/v1/internal/auth/introspect` verifies bearer JWTs (or BMS API keys) for `CONFIG_ENGINE`, confirms active tenant & user status, and emits both coarse BMS permissions and derived Config Engine capabilities (`authVersion: "bms-auth-v1"`):
+- **Viewer (`VIEWER`, `ZONE_VIEWER`, `AREA_VIEWER`, `SITE_VIEWER`):** `config.read`
+- **Operator (`OPERATOR`, `ZONE_OPERATOR`, `AREA_OPERATOR`, `SITE_OPERATOR`):** `config.read`
+- **Installer (`INSTALLER`):** `config.read`, `gateway.claim`, `gateway.configure`
+- **Manager (`MANAGER`, `ZONE_MANAGER`, `AREA_MANAGER`, `SITE_INCHARGE`):** `config.read`, `gateway.claim`, `gateway.configure`, `gateway.approve`, `release.publish`, `release.rollback`
+- **Admin (`ADMIN`):** `config.read`, `gateway.claim`, `gateway.configure`, `gateway.approve`, `credential.manage`, `catalog.manage`, `release.publish`, `release.rollback`
+- **SuperAdmin (`SUPER_ADMIN`):** all granular Config Engine permissions
 
 ### Location & Ownership Enforcement
 1. `AccessScopeResolver` resolves `svc:<apiKeyId>` strictly from active `api_keys` (`tenantId`, `siteIds`, `allTenantSites`), defaulting to empty access (`[]`) if unset or inactive.
 2. `GET /api/v1/locations/tree` rejects cross-tenant/cross-company query parameters with `403` and filters the returned hierarchy tree through [LocationService](../src/modules/location/location.service.ts).
-3. Scoped resource guards (`requireSiteAccess`, `requireDeviceAccess`, `requireAssetAccess`) verify resource ownership within the key's `tenantId` and `siteIds`.
+3. Scoped resource guards (`requireSiteAccess`, `requireDeviceAccess`, `requireAssetAccess`) verify resource ownership within the key's `tenantId` and `siteIds`. `X-Tenant-Id` (when supplied on service-key requests) must match `apiKey.tenantId` or return `403 FORBIDDEN_TENANT_ACCESS`.
+4. `GET /api/v1/sites/:siteId` returns `{ id, name, tenantId, isActive, status, updatedAt }` with HTTP `200` for inactive sites when called by `CONFIG_ENGINE` or `EVENT_ENGINE` (human non-superadmin callers continue to receive `400 SITE_INACTIVE`).
 
 ---
 
@@ -48,17 +58,19 @@ Key management endpoints accept user JWT auth with `role:manage` (never callable
 
 ## 4. Caller → BMS Endpoint → Scope Matrix
 
-> **Deny by default:** Any endpoint not listed below (including `/api/v1/auth/*`, `/api/v1/api-keys/*`, `/api/v1/users/*`, `/api/v1/roles/*`, `/api/v1/tenants/*`, `/api/v1/companies/*`, `/api/v1/resync-event-stats`, site create/update/delete, device create/delete, reports, tickets, and DG routes) returns `403 SERVICE_ENDPOINT_FORBIDDEN`.
+> **Deny by default:** Any endpoint not listed below (including `/api/v1/auth/*`, `/api/v1/api-keys/*`, `/api/v1/users/*`, `/api/v1/roles/*`, `/api/v1/tenants/*`, `/api/v1/companies/*`, `/api/v1/resync-event-stats`, site create/update/delete, device create/delete, reports, tickets, and DG routes) returns `403 SERVICE_ENDPOINT_FORBIDDEN`. Note: token introspection for `CONFIG_ENGINE` and `EVENT_ENGINE` is exposed specifically at `POST /api/v1/internal/auth/introspect`, and all routes listed below are aligned with `docs/openapi.yaml`.
 
 | Endpoint | Method | Callers Permitted | Required Scope | Site / Ownership Guard |
 |---|---|---|---|---|
+| `/api/v1/internal/auth/introspect` | `POST` | `CONFIG_ENGINE`, `EVENT_ENGINE` | Authenticated `CONFIG_ENGINE` / `EVENT_ENGINE` key | Verifies JWT signature, expiry, `issuer`, `audience`, active tenant & active user |
 | `/api/v1/locations/tree` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `site:read` | `LocationService` tenant + granted sites filter |
 | `/api/v1/sites` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `site:read` | `SiteService.getAccessibleSites` (`tenantId` + `siteIds`) |
 | `/api/v1/sites/filter` | `GET` | `CONFIG_ENGINE` | `site:read` | `SiteService.findAll` (`tenantId` + `siteIds`) |
-| `/api/v1/sites/:siteId` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `site:read` | `requireSiteAccess()` |
+| `/api/v1/sites/:siteId` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `site:read` | `requireSiteAccess({ allowInactiveForConfigEngine: true })` (HTTP `200` on inactive site for `CONFIG_ENGINE` & `EVENT_ENGINE`) |
 | `/api/v1/sites/:siteId/hierarchy` | `GET` | `CONFIG_ENGINE`, `EVENT_ENGINE` | `site:read` | `requireSiteAccess()` |
 | `/api/v1/sites/:siteId/assets` | `GET` | `CONFIG_ENGINE` | `asset:read` | `requireSiteAccess({ allowNavSite: true })` |
 | `/api/v1/sites/:siteId/assets/hierarchy` | `GET` | `CONFIG_ENGINE` | `asset:read` | `requireSiteAccess({ allowNavSite: true })` |
+| `/api/v1/assets/:assetId` | `GET` | `CONFIG_ENGINE` | `asset:read` | `requireAssetAccess()` + `AssetController.verifySiteAccess` |
 | `/api/v1/sites/:siteId/devices` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `device:read` | `requireSiteAccess({ allowNavSite: true })` |
 | `/api/v1/sites/:siteId/devices/:deviceId` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `device:read` | `requireDeviceAccess()` |
 | `/api/v1/devices/:id` | `GET` | `CONFIG_ENGINE`, `SCHEDULER_ENGINE`, `EVENT_ENGINE` | `device:read` | `requireDeviceAccess()` |

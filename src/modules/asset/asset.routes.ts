@@ -73,6 +73,7 @@ router.use('/:assetId', requireAssetAccess());
  */
 router.get(
   '/:assetId',
+  requireServiceAccess('assets.read'),
   catchAsync(AssetController.getOne)
 );
 

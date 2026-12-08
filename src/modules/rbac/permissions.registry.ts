@@ -426,6 +426,64 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     description: 'Create, move, update, and delete equipment in the asset hierarchy',
     implies: ['asset:read'],
   },
+
+  // Config Engine Granular Capabilities
+  {
+    code: 'config.read',
+    name: 'Read Config Engine',
+    category: 'config_engine',
+    description: 'View gateways, drafts, catalogs, and release metadata in Config Engine',
+    implies: [],
+  },
+  {
+    code: 'gateway.claim',
+    name: 'Claim Gateways',
+    category: 'config_engine',
+    description: 'Claim hardware gateways into an assigned site',
+    implies: ['config.read'],
+  },
+  {
+    code: 'gateway.configure',
+    name: 'Configure Gateways',
+    category: 'config_engine',
+    description: 'Draft and edit gateway device/module configuration in Config Engine',
+    implies: ['config.read'],
+  },
+  {
+    code: 'gateway.approve',
+    name: 'Approve Gateway Configurations',
+    category: 'config_engine',
+    description: 'Approve drafted gateway configurations for deployment',
+    implies: ['config.read'],
+  },
+  {
+    code: 'credential.manage',
+    name: 'Manage Config Engine Credentials',
+    category: 'config_engine',
+    description: 'Issue, rotate, and revoke gateway/device credentials',
+    implies: ['config.read'],
+  },
+  {
+    code: 'catalog.manage',
+    name: 'Manage Config Engine Catalog',
+    category: 'config_engine',
+    description: 'Create and edit device profiles, templates, and tag definitions',
+    implies: ['config.read'],
+  },
+  {
+    code: 'release.publish',
+    name: 'Publish Config Releases',
+    category: 'config_engine',
+    description: 'Publish approved gateway configuration releases',
+    implies: ['config.read'],
+  },
+  {
+    code: 'release.rollback',
+    name: 'Rollback Config Releases',
+    category: 'config_engine',
+    description: 'Roll back published gateway configuration releases',
+    implies: ['config.read'],
+  },
 ];
 
 export const PERMISSION_MAP = new Map<string, PermissionDefinition>(
@@ -464,6 +522,85 @@ export function expandPermissions(codes: string[]): string[] {
   }
 
   return Array.from(expanded);
+}
+
+export const CONFIG_ENGINE_PERMISSION_CODES = [
+  'config.read',
+  'gateway.claim',
+  'gateway.configure',
+  'gateway.approve',
+  'credential.manage',
+  'catalog.manage',
+  'release.publish',
+  'release.rollback',
+] as const;
+
+const CONFIG_ENGINE_ROLE_TIERS: Partial<Record<UserRole, readonly string[]>> = {
+  SUPER_ADMIN: CONFIG_ENGINE_PERMISSION_CODES,
+  ADMIN: CONFIG_ENGINE_PERMISSION_CODES,
+  MANAGER: ['config.read', 'gateway.claim', 'gateway.configure', 'gateway.approve', 'release.publish', 'release.rollback'],
+  ZONE_MANAGER: ['config.read', 'gateway.claim', 'gateway.configure', 'gateway.approve'],
+  AREA_MANAGER: ['config.read', 'gateway.claim', 'gateway.configure', 'gateway.approve'],
+  SITE_INCHARGE: ['config.read', 'gateway.claim', 'gateway.configure', 'gateway.approve'],
+  INSTALLER: ['config.read', 'gateway.claim', 'gateway.configure'],
+  OPERATOR: ['config.read'],
+  ZONE_OPERATOR: ['config.read'],
+  AREA_OPERATOR: ['config.read'],
+  SITE_OPERATOR: ['config.read'],
+  VIEWER: ['config.read'],
+  ZONE_VIEWER: ['config.read'],
+  AREA_VIEWER: ['config.read'],
+  SITE_VIEWER: ['config.read'],
+};
+
+/**
+ * Derive fine-grained Config Engine capabilities from the user's BMS role and resolved permissions.
+ * Additive: never replaces coarse BMS permission codes.
+ */
+export function deriveConfigEnginePermissions(
+  role: string | undefined,
+  resolvedPermissions: readonly string[]
+): string[] {
+  const out = new Set<string>();
+
+  if (resolvedPermissions.includes('*')) {
+    CONFIG_ENGINE_PERMISSION_CODES.forEach((c) => out.add(c));
+    return Array.from(out);
+  }
+
+  if (role && role in CONFIG_ENGINE_ROLE_TIERS) {
+    for (const cap of CONFIG_ENGINE_ROLE_TIERS[role as UserRole] || []) {
+      out.add(cap);
+    }
+  }
+
+  for (const perm of resolvedPermissions) {
+    if ((CONFIG_ENGINE_PERMISSION_CODES as readonly string[]).includes(perm)) {
+      out.add(perm);
+    }
+    if (perm === 'site:read' || perm === 'device:read' || perm === 'template:read' || perm === 'tag:read' || perm === 'asset:read') {
+      out.add('config.read');
+    }
+    if (perm === 'device:write') {
+      out.add('config.read');
+      out.add('gateway.claim');
+      out.add('gateway.configure');
+    }
+    if (perm === 'site:manage') {
+      out.add('config.read');
+      out.add('gateway.approve');
+    }
+    if (perm === 'role:manage') {
+      out.add('config.read');
+      out.add('credential.manage');
+    }
+    if (perm === 'profile:manage' || perm === 'template:manage') {
+      out.add('config.read');
+      out.add('catalog.manage');
+    }
+  }
+
+  return Array.from(out);
 }
 
 const BASE_OPERATIONAL_READS = [

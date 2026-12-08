@@ -20,12 +20,37 @@ export interface ServiceEndpointPolicy {
  * Wildcard '*' is strictly disallowed for service API keys.
  */
 export const ALLOWED_SCOPES_BY_SERVICE: Record<ServiceIdentityName, readonly string[]> = {
-  CONFIG_ENGINE: ['site:read', 'asset:read', 'device:read', 'device:write', 'template:read', 'tag:read'],
+  CONFIG_ENGINE: [
+    'site:read',
+    'asset:read',
+    'device:read',
+    'device:write',
+    'template:read',
+    'tag:read',
+    'config.read',
+    'gateway.claim',
+    'gateway.configure',
+    'gateway.approve',
+    'credential.manage',
+    'catalog.manage',
+    'release.publish',
+    'release.rollback',
+  ],
   SCHEDULER_ENGINE: ['site:read', 'device:read', 'device:write', 'device:control'],
   EVENT_ENGINE: ['site:read', 'device:read', 'device:write', 'aqi:read'],
 };
 
 const POLICY_DEFINITIONS: readonly ServiceEndpointPolicy[] = [
+  // Internal token introspection (Config Engine & Event Engine)
+  {
+    id: 'internal.auth.introspect',
+    method: 'POST',
+    pathPattern: '/api/v1/internal/auth/introspect',
+    allowedServices: ['CONFIG_ENGINE', 'EVENT_ENGINE'],
+    requiredScopes: [],
+    description: 'Introspect a user bearer JWT or service credential for Config Engine / Event Engine authorization',
+  },
+
   // Location & Site hierarchy
   {
     id: 'locations.tree.read',
@@ -84,6 +109,14 @@ const POLICY_DEFINITIONS: readonly ServiceEndpointPolicy[] = [
     allowedServices: ['CONFIG_ENGINE'],
     requiredScopes: ['asset:read'],
     description: 'Read asset subtree hierarchy for an authorized site',
+  },
+  {
+    id: 'assets.read',
+    method: 'GET',
+    pathPattern: '/api/v1/assets/:assetId',
+    allowedServices: ['CONFIG_ENGINE'],
+    requiredScopes: ['asset:read'],
+    description: 'Read a direct asset record after tenant/site ownership validation',
   },
 
   // Devices & Metadata
@@ -360,6 +393,7 @@ export const SERVICE_ENDPOINT_POLICIES: Readonly<Record<string, ServiceEndpointP
 export const ALL_SERVICE_ENDPOINT_POLICIES: readonly ServiceEndpointPolicy[] = POLICY_DEFINITIONS;
 
 const RESERVED_DEVICE_LITERALS = new Set(['summary', 'from-template', 'templates', 'recent_events', 'events']);
+const RESERVED_ASSET_LITERALS = new Set(['stats', 'types']);
 const NUMERIC_ID_PARAMS = new Set([':siteId', ':deviceId', ':commandId', ':ruleId']);
 
 function splitPath(rawUrl: string): string[] {
@@ -381,6 +415,9 @@ function matchPattern(pattern: string, target: string): { matched: boolean; lite
     if (p.startsWith(':')) {
       if (!t) return { matched: false, literalScore: -1 };
       if (p === ':deviceId' && RESERVED_DEVICE_LITERALS.has(t)) {
+        return { matched: false, literalScore: -1 };
+      }
+      if (p === ':assetId' && RESERVED_ASSET_LITERALS.has(t)) {
         return { matched: false, literalScore: -1 };
       }
       if (NUMERIC_ID_PARAMS.has(p) && !/^\d+$/.test(t)) {

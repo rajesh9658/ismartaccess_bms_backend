@@ -79,6 +79,13 @@ export const revokeApiKeySchema = z.object({
   reason: z.string().trim().max(255).optional(),
 });
 
+// Internal Token Introspection Request
+export const introspectTokenSchema = z.object({
+  token: z.string().min(1, 'Token is required'),
+  issuer: z.string().min(1).optional(),
+  audience: z.string().min(1).optional(),
+});
+
 // Auth Response
 export const authResponseSchema = z.object({
   accessToken: z.string(),
@@ -105,4 +112,5 @@ export type CreateApiKeyInput = z.infer<typeof createApiKeySchema>;
 export type ListApiKeysQuery = z.infer<typeof listApiKeysQuerySchema>;
 export type RotateApiKeyInput = z.infer<typeof rotateApiKeySchema>;
 export type RevokeApiKeyInput = z.infer<typeof revokeApiKeySchema>;
+export type IntrospectTokenInput = z.infer<typeof introspectTokenSchema>;
 export type AuthResponse = z.infer<typeof authResponseSchema>;

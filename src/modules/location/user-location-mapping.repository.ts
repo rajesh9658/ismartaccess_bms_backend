@@ -130,15 +130,20 @@ export class UserLocationMappingRepository {
   }
 
   /**
-   * Verify and get a single active site within tenant or company boundary
+   * Verify and get a single site within tenant or company boundary
    */
-  async getActiveSite(siteId: number, tenantId?: string | null, companyId?: string | null): Promise<{ id: number; tenantId: string | null } | null> {
+  async getActiveSite(
+    siteId: number,
+    tenantId?: string | null,
+    companyId?: string | null,
+    options?: { includeInactive?: boolean }
+  ): Promise<{ id: number; tenantId: string | null } | null> {
     return prisma.site.findFirst({
       where: {
         id: siteId,
         ...(tenantId ? { tenantId } : {}),
         ...(companyId ? { tenant: { companyId } } : {}),
-        isActive: true,
+        ...(options?.includeInactive ? {} : { isActive: true }),
       },
       select: { id: true, tenantId: true },
     });

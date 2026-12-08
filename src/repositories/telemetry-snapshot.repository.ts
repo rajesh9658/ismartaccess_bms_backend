@@ -10,6 +10,62 @@ interface BucketKey {
 export type StagedSnapshot = Prisma.TelemetrySnapshotUncheckedCreateInput;
 
 export class TelemetrySnapshotRepository {
+  async getDeviceWatermark(siteId: number, deviceId: number) {
+    return prisma.telemetryDeviceWatermark.findUnique({
+      where: { siteId_deviceId: { siteId, deviceId } },
+    });
+  }
+
+  async upsertDeviceWatermark(params: {
+    siteId: number;
+    deviceId: number;
+    lastArrivalAt?: Date | null;
+    lastEventAt?: Date | null;
+    lastEventId?: string | null;
+    cursor?: string | null;
+    lastMode?: string | null;
+  }) {
+    return prisma.telemetryDeviceWatermark.upsert({
+      where: { siteId_deviceId: { siteId: params.siteId, deviceId: params.deviceId } },
+      create: {
+        siteId: params.siteId,
+        deviceId: params.deviceId,
+        lastArrivalAt: params.lastArrivalAt ?? null,
+        lastEventAt: params.lastEventAt ?? null,
+        lastEventId: params.lastEventId ?? null,
+        cursor: params.cursor ?? null,
+        lastMode: params.lastMode ?? null,
+      },
+      update: {
+        ...(params.lastArrivalAt !== undefined ? { lastArrivalAt: params.lastArrivalAt } : {}),
+        ...(params.lastEventAt !== undefined ? { lastEventAt: params.lastEventAt } : {}),
+        ...(params.lastEventId !== undefined ? { lastEventId: params.lastEventId } : {}),
+        ...(params.cursor !== undefined ? { cursor: params.cursor } : {}),
+        ...(params.lastMode !== undefined ? { lastMode: params.lastMode } : {}),
+      },
+    });
+  }
+
+  async listSubsequentBucketStarts(
+    deviceId: number,
+    interval: SnapshotInterval,
+    afterWindowStart: Date,
+    siteId?: number
+  ): Promise<Date[]> {
+    const rows = await prisma.telemetrySnapshot.findMany({
+      where: {
+        internalDeviceId: String(deviceId),
+        ...(siteId !== undefined ? { siteId: String(siteId) } : {}),
+        interval,
+        windowStart: { gt: afterWindowStart },
+      },
+      distinct: ['windowStart'],
+      select: { windowStart: true },
+      orderBy: { windowStart: 'asc' },
+    });
+    return rows.map((r) => r.windowStart);
+  }
+
   async getLateReplayCheckpoint(initialArrivalAt: Date): Promise<Date> {
     const where = { job: 'late-event-replay' };
     const checkpoint = await prisma.telemetryReplayCheckpoint.findUnique({ where });
@@ -74,7 +130,17 @@ export class TelemetrySnapshotRepository {
   async findPreviousSnapshots(deviceIds: string[], interval: SnapshotInterval, windowStart: Date) {
     return prisma.telemetrySnapshot.findMany({
       where: { internalDeviceId: { in: deviceIds }, interval, windowStart },
-      select: { internalDeviceId: true, siteId: true, fieldKey: true, lastValue: true, maxValue: true, avgValue: true, delta: true },
+      select: {
+        internalDeviceId: true,
+        siteId: true,
+        fieldKey: true,
+        lastValue: true,
+        maxValue: true,
+        avgValue: true,
+        delta: true,
+        latestVerifiedGoodValue: true,
+        latestVerifiedGoodAt: true,
+      },
     });
   }
 

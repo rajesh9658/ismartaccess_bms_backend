@@ -13,6 +13,7 @@ import { mapSochiotStatus } from '../common/utils/alarmMapper';
 import { mapWithConcurrency } from '../common/utils/concurrency';
 import logger from '../common/utils/logger';
 import { calculateCumulativeDelta, isCumulativeEnergyField } from '../common/utils/energyAggregation';
+import { eventEngineRollupService, stageEventEngineSnapshot } from './event-engine-rollup.service';
 
 /**
  * IST offset: UTC+5:30 = 5.5 hours in milliseconds
@@ -44,10 +45,18 @@ export interface RollupStats {
 interface RollupField {
   deviceId: number;
   siteId: number;
+  tenantId?: string;
   moduleId: number;
   sochiotDeviceId: number | null;
   fieldKey: string;
   fieldDef: DeviceSetting;
+}
+
+function eventEngineBinding(pairs: RollupField[]) {
+  const pair = pairs[0];
+  if (!env.EVENT_ENGINE_BASE_URL || !pair || !pairs.every((item) => item.moduleId === pair.moduleId)) return undefined;
+  return env.EVENT_ENGINE_DEVICE_BINDINGS.find((binding) => binding.tenantId === pair.tenantId &&
+    binding.siteId === pair.siteId && binding.deviceId === pair.deviceId && binding.moduleId === pair.moduleId);
 }
 
 function* rollupModuleGroups(pairs: RollupField[]) {
@@ -72,7 +81,7 @@ export async function getActiveDevicesWithGraphableFields() {
     include: {
       profile: true,
       site: {
-        select: { id: true },
+        select: { id: true, tenantId: true },
       },
       settings: {
         orderBy: { id: 'asc' },
@@ -108,6 +117,7 @@ export async function getActiveDevicesWithGraphableFields() {
         deviceFieldPairs.push({
           deviceId: device.id,
           siteId: site.id,
+          tenantId: site.tenantId ?? undefined,
           moduleId: setting.moduleId,
           sochiotDeviceId,
           fieldKey: setting.sochiotFieldName,
@@ -358,7 +368,7 @@ export async function runTelemetryRollup(
 
     for (let batchOffset = 0; batchOffset < devices.length; batchOffset += DEVICE_BATCH_SIZE) {
       const deviceBatch = devices.slice(batchOffset, batchOffset + DEVICE_BATCH_SIZE);
-      const batchPairs = deviceBatch.flatMap(([, pairs]) => pairs);
+      const batchPairs = deviceBatch.flatMap(([, pairs]) => eventEngineBinding(pairs) ? [] : pairs);
       const batchDeviceIds = deviceBatch.map(([deviceId]) => deviceId);
 
       const projection: Record<string, 1> = {
@@ -401,10 +411,14 @@ export async function runTelemetryRollup(
 
       await mapWithConcurrency(deviceBatch, PUBLISH_CONCURRENCY, async ([deviceId, pairs]) => {
         try {
+          const binding = eventEngineBinding(pairs);
+          const eventSamples = binding ? await eventEngineRollupService.readWindow({ ...binding, windowStart, windowEnd }) : null;
           const staged = pairs.flatMap(pair => {
             const moduleEvents = eventsByModule.get(pair.moduleId) ?? [];
             const previous = previousByField.get([pair.siteId, deviceId, pair.fieldKey].join('_'));
-            const snapshot = stageSnapshot(pair, interval, windowStart, windowEnd, moduleEvents, previous);
+            const snapshot = eventSamples
+              ? stageEventEngineSnapshot({ ...pair, externalDeviceId: pair.sochiotDeviceId }, interval, windowStart, windowEnd, eventSamples, previous)
+              : stageSnapshot(pair, interval, windowStart, windowEnd, moduleEvents, previous);
             return snapshot ? [snapshot] : [];
           });
           const result = await snapshotRepository.publishBucket(
@@ -481,6 +495,37 @@ export async function runTelemetryRollup(
  * exclusive at the upper bound and advances only after successful publication.
  */
 export async function checkAndAutoResync(nowOverride?: Date): Promise<void> {
+  const allPairs = await getActiveDevicesWithGraphableFields();
+  const byDevice = new Map<number, RollupField[]>();
+  for (const pair of allPairs) {
+    const group = byDevice.get(pair.deviceId) ?? [];
+    group.push(pair);
+    byDevice.set(pair.deviceId, group);
+  }
+  const legacyPairs: RollupField[] = [];
+  let eventEngineFailure: unknown;
+  for (const pairs of byDevice.values()) {
+    const binding = eventEngineBinding(pairs);
+    if (!binding) {
+      legacyPairs.push(...pairs);
+      continue;
+    }
+    try {
+      await eventEngineRollupService.syncDeviceFromEventEngine({
+        ...binding,
+        pairs: pairs.map((pair) => ({ ...pair, externalDeviceId: pair.sochiotDeviceId })),
+        now: nowOverride,
+      });
+    } catch (error) {
+      eventEngineFailure = error;
+      logger.warn('Event Engine repair failed; its checkpoint will be retried', { deviceId: binding.deviceId });
+    }
+  }
+  await repairLegacyTelemetry(legacyPairs, nowOverride);
+  if (eventEngineFailure) throw eventEngineFailure;
+}
+
+async function repairLegacyTelemetry(activePairs: RollupField[], nowOverride?: Date): Promise<void> {
   const minute = 60_000;
   const hour = 60 * minute;
   const day = 24 * hour;
@@ -490,7 +535,6 @@ export async function checkAndAutoResync(nowOverride?: Date): Promise<void> {
   const scanEnd = new Date(Math.min(arrivalCutoff, scanStart.getTime() + hour));
   if (scanEnd <= scanStart) return;
 
-  const activePairs = await getActiveDevicesWithGraphableFields();
   const devicesByModule = new Map<number, Set<number>>();
   const pairsByDevice = new Map<number, RollupField[]>();
   for (const pair of activePairs) {

@@ -18,11 +18,16 @@ model TelemetrySnapshot {
   sumValue         Float?
   readingCount     Int              @default(0)
   alarmState       AlarmState       @default(NORMAL)
-  alarmCount       Int              @default(0)
-  normalCount      Int              @default(0)
-  maintenanceCount Int              @default(0)
-  sensorFaultCount Int              @default(0)
-  createdAt        DateTime         @default(now())
+  alarmCount              Int              @default(0)
+  normalCount             Int              @default(0)
+  maintenanceCount        Int              @default(0)
+  sensorFaultCount        Int              @default(0)
+  dataQuality             String?          @default("good")
+  freshnessState          String?
+  latestVerifiedGoodValue Float?
+  latestVerifiedGoodAt    DateTime?
+  anomalyFlags            String[]         @default([])
+  createdAt               DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
   @@unique([internalDeviceId, fieldKey, interval, windowStart])
@@ -50,6 +55,21 @@ model TelemetryReplayCheckpoint {
   nextArrivalAt DateTime
 
   @@map("telemetry_replay_checkpoints")
+}
+
+model TelemetryDeviceWatermark {
+  siteId        Int
+  deviceId      Int
+  lastArrivalAt DateTime?
+  lastEventAt   DateTime?
+  lastEventId   String?
+  cursor        String?
+  lastMode      String?
+  updatedAt     DateTime  @updatedAt
+
+  @@id([siteId, deviceId])
+  @@index([lastArrivalAt])
+  @@map("telemetry_device_watermarks")
 }
 
 model TelemetryAggregate {

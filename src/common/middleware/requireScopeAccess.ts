@@ -19,7 +19,10 @@ import { userLocationMappingRepository } from '../../modules/location/user-locat
  *   - Organization-wide access is limited to active sites in the caller's organization.
  *   - Restricted users need a site grant or an explicitly allowed navigation grant.
  */
-export function requireSiteAccess(options?: { allowNavSite?: boolean }) {
+export function requireSiteAccess(options?: {
+  allowNavSite?: boolean;
+  allowInactiveForConfigEngine?: boolean;
+}) {
   const guard = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     const user = (req as AuthenticatedRequest).user;
     if (!user) return next(new ForbiddenError('Authentication required', 'AUTH_REQUIRED'));
@@ -34,7 +37,31 @@ export function requireSiteAccess(options?: { allowNavSite?: boolean }) {
       return next(new BadRequestError(`Invalid siteId '${rawSiteId}'`, 'INVALID_SITE_ID'));
     }
 
+    const authReq = req as AuthenticatedRequest;
+    const isConfigEngineInactiveAllowed =
+      Boolean(options?.allowInactiveForConfigEngine) &&
+      (authReq.apiKey?.serviceIdentity === 'CONFIG_ENGINE' ||
+        authReq.apiKey?.serviceIdentity === 'EVENT_ENGINE');
+
     try {
+      if (isConfigEngineInactiveAllowed) {
+        const apiKey = authReq.apiKey!;
+        const hasKeySiteGrant = apiKey.allTenantSites || apiKey.siteIds.includes(siteId);
+        if ((user.tenantId || user.companyId) && hasKeySiteGrant) {
+          const site = await userLocationMappingRepository.getActiveSite(
+            siteId,
+            user.tenantId,
+            user.companyId,
+            { includeInactive: true }
+          );
+          if (site) {
+            authReq.siteId = siteId;
+            return next();
+          }
+        }
+        return next(new ForbiddenError(`Access denied to site ${siteId}`, 'FORBIDDEN_SITE_ACCESS'));
+      }
+
       const scope = await accessScopeResolver.resolve(user.id);
 
       const hasOperationalGrant = scope.operationalSiteIds === null || scope.operationalSiteIds.includes(siteId);

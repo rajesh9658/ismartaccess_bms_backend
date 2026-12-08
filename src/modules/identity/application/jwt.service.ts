@@ -98,11 +98,14 @@ export class JwtService {
   /**
    * Verify access token
    */
-  verifyAccessToken(token: string): JwtPayload | null {
+  verifyAccessToken(
+    token: string,
+    options?: { issuer?: string; audience?: string }
+  ): JwtPayload | null {
     try {
       const decoded = jwt.verify(token, this.accessSecret, {
-        issuer: this.issuer,
-        audience: this.audience,
+        issuer: options?.issuer || this.issuer,
+        audience: options?.audience || this.audience,
         algorithms: ['HS256'],
       }) as JwtPayload;
 

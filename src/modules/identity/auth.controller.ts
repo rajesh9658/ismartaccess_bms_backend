@@ -6,6 +6,7 @@ import {
   changePasswordSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  introspectTokenSchema,
 } from './identity.dto';
 import { catchAsync } from '../../common/utils/catchAsync';
 import { sendSuccess } from '../../common/utils/response';
@@ -127,5 +128,22 @@ export class AuthController {
     }
     const token = await getSochiotToken();
     sendSuccess(res, { token });
+  });
+
+  /**
+   * POST /api/v1/internal/auth/introspect
+   * Introspect a bearer JWT (or BMS API key) for allowlisted internal service callers (CONFIG_ENGINE, EVENT_ENGINE).
+   */
+  static introspect = catchAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const serviceId = req.apiKey?.serviceIdentity;
+    if (serviceId !== 'CONFIG_ENGINE' && serviceId !== 'EVENT_ENGINE' && !isSuperAdminUser(req.user)) {
+      throw new ForbiddenError(
+        'CONFIG_ENGINE / EVENT_ENGINE service identity or superadmin required',
+        'SERVICE_ENDPOINT_FORBIDDEN'
+      );
+    }
+    const validated = introspectTokenSchema.parse(req.body);
+    const result = await authService.introspectToken(validated);
+    sendSuccess(res, result);
   });
 }

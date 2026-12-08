@@ -327,6 +327,35 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /internal/auth/introspect:
+    post:
+      tags: [Auth]
+      summary: Introspect Token (Internal Service)
+      description: >
+        Verifies a bearer JWT (or BMS API key) for allowlisted internal services (`CONFIG_ENGINE` via `X-API-Key: bms_cfg_<token>`, `EVENT_ENGINE` via `X-API-Key: bms_evt_<token>`, or `SUPER_ADMIN`).
+        Validates token signature, expiration, expected `issuer` and `audience`, revocation status, active user account, and active tenant.
+        Emits resolved BMS scopes alongside granular Config Engine permissions (`config.read`, `gateway.claim`, `gateway.configure`, `gateway.approve`, `credential.manage`, `catalog.manage`, `release.publish`, `release.rollback`).
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenIntrospectionRequest'
+      responses:
+        '200':
+          description: Introspection result (`active: true` with actor/tenant/permissions/sites, or `active: false` when invalid/expired/revoked/inactive)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenIntrospectionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api-keys:
     get:
       tags: [Auth]
@@ -1890,6 +1919,55 @@ paths:
               schema:
                 $ref: '#/components/schemas/Site'
 
+  /sites/filter:
+    get:
+      tags: [Sites]
+      summary: Filter Sites
+      description: Filter accessible sites by hierarchy attributes (tenant, zone, area, company, active status, search). Allowlisted for CONFIG_ENGINE (`site:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+        - name: zoneId
+          in: query
+          schema:
+            type: string
+        - name: areaId
+          in: query
+          schema:
+            type: string
+        - name: isActive
+          in: query
+          schema:
+            type: boolean
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Filtered list of accessible sites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Site'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /sites/templates-and-features:
     get:
       tags: [Sites]
@@ -1936,7 +2014,13 @@ paths:
     get:
       tags: [Sites]
       summary: Get Site Details
-      description: Retrieve details for a specific site. Superadmin users can retrieve details of active or inactive sites. For non-superadmin users, inactive sites return a 400 error with code SITE_INACTIVE.
+      description: >
+        Retrieve details for a specific site including `tenantId`, `isActive`, `status`, and `updatedAt`.
+        Superadmin users and authenticated `CONFIG_ENGINE` (`bms_cfg_<token>`) / `EVENT_ENGINE` (`bms_evt_<token>`) service callers receive HTTP `200` for inactive sites (with `isActive: false` and `status: "INACTIVE"`) within their tenant/site scope.
+        Human non-superadmin callers receive HTTP `400` (`SITE_INACTIVE`) for inactive sites.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
@@ -1945,15 +2029,23 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Site'
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Site'
         '400':
-          description: Bad Request - Site is inactive
+          description: Bad Request - Site is inactive (non-superadmin human callers)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden - User does not have access to this site
+          description: Forbidden - Caller does not have access to this site or tenant
           content:
             application/json:
               schema:
@@ -2002,6 +2094,30 @@ paths:
               schema:
                 $ref: '#/components/schemas/Site'
 
+  /sites/{siteId}/hierarchy:
+    get:
+      tags: [Sites]
+      summary: Get Site Hierarchy
+      description: Retrieve building/asset/device hierarchy for a site. Allowlisted for CONFIG_ENGINE and EVENT_ENGINE (`site:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Site hierarchy tree
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /sites/{id}/stats:
     get:
       tags: [Sites]
@@ -2011,6 +2127,50 @@ paths:
       responses:
         '200':
           description: Site device count, active alarms, energy metrics
+
+  /sites/{siteId}/recent_events:
+    get:
+      tags: [Telemetry]
+      summary: Get Site Recent Events
+      description: Retrieve recent device events across all devices in the site. Allowlisted for EVENT_ENGINE (`device:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Recent site device events
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /sites/{siteId}/aqi-deviation-range:
+    get:
+      tags: [Telemetry]
+      summary: Get Site AQI Deviation Range
+      description: Retrieve AQI sensor deviation thresholds/range for a site. Allowlisted for EVENT_ENGINE (`aqi:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Site AQI deviation range
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /sites/{siteId}/telemetry/resync:
     post:
@@ -2526,6 +2686,10 @@ paths:
     get:
       tags: [Assets]
       summary: Get Asset Details
+      description: Retrieve an asset record (`id`, `siteId`, `name`, `assetType`, `status`, `path`, etc.). Allowlisted for CONFIG_ENGINE (`asset:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
@@ -2541,6 +2705,10 @@ paths:
                     example: true
                   data:
                     $ref: '#/components/schemas/Asset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           description: Asset not found
           content:
@@ -2965,6 +3133,92 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /device-templates:
+    get:
+      tags: [Devices]
+      summary: List Device Templates
+      description: Query device templates visible to caller (system templates and caller's tenant templates). Allowlisted for CONFIG_ENGINE (`template:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: List of device templates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /device-templates/{id}:
+    get:
+      tags: [Devices]
+      summary: Get Device Template By ID
+      description: Fetch detailed template including tags and register mappings (scoped to system or caller tenant). Allowlisted for CONFIG_ENGINE (`template:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Device template details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /tags:
+    get:
+      tags: [Devices]
+      summary: List Canonical Tags
+      description: Query canonical tags, categories, data types, and alias mappings. Allowlisted for CONFIG_ENGINE (`tag:read`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Canonical tag catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /devices:
     get:
@@ -3544,6 +3798,44 @@ paths:
       tags: [Devices]
       summary: Update Device (Site-scoped)
       description: Updates device within a specific site. Also accessible directly via PATCH `/api/v1/devices/{id}` where siteId is automatically resolved.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDeviceRequest'
+      responses:
+        '200':
+          description: Device updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Device'
+
+    put:
+      tags: [Devices]
+      summary: Replace / Update Device (Site-scoped)
+      description: Full/alias update endpoint for a device within a site. Allowlisted for CONFIG_ENGINE (`device:write`).
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - name: siteId
           in: path
@@ -4903,6 +5195,430 @@ paths:
                 $ref: '#/components/schemas/SiteEnergySummaryResponse'
 
 
+  /sites/{siteId}/devices/{deviceId}/placement:
+    get:
+      tags: [Devices]
+      summary: Get BMS Asset Placement (Config Engine BFF)
+      description: Proxy to Config Engine `GET /api/config/v1/sites/{siteId}/devices/{deviceId}/placement`.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Asset placement returned
+    put:
+      tags: [Devices]
+      summary: Update BMS Asset Placement (Config Engine BFF)
+      description: Proxy to Config Engine `PUT /api/config/v1/sites/{siteId}/devices/{deviceId}/placement`.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Asset placement updated
+
+  /config-engine/catalog/hardware-models:
+    get:
+      tags: [Devices]
+      summary: List Config Engine Hardware Models
+      responses:
+        '200':
+          description: Hardware model catalog
+
+  /config-engine/catalog/device-templates:
+    get:
+      tags: [Devices]
+      summary: List Config Engine Device Templates
+      responses:
+        '200':
+          description: Config Engine device templates
+
+  /config-engine/catalog/device-templates/{templateId}:
+    get:
+      tags: [Devices]
+      summary: Get Config Engine Device Template
+      parameters:
+        - name: templateId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Config Engine device template detail
+
+  /config-engine/catalog/tags:
+    get:
+      tags: [Devices]
+      summary: List Config Engine Tag Definitions
+      responses:
+        '200':
+          description: Config Engine tag definitions
+
+  /config-engine/catalog/tags/{tagId}/revisions:
+    get:
+      tags: [Devices]
+      summary: List Config Engine Tag Revisions
+      parameters:
+        - name: tagId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Config Engine tag revisions
+
+  /config-engine/sites/{siteId}/gateways:
+    get:
+      tags: [Devices]
+      summary: List Site Gateways (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Gateway list
+
+  /config-engine/sites/{siteId}/gateways/claims:
+    post:
+      tags: [Devices]
+      summary: Claim Gateway (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '201':
+          description: Gateway claimed
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}:
+    get:
+      tags: [Devices]
+      summary: Get Gateway Detail (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Gateway detail including identityState, onlineState, configurationState
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}/approve:
+    post:
+      tags: [Devices]
+      summary: Approve Gateway (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Gateway approved
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}/buses:
+    get:
+      tags: [Devices]
+      summary: List RS485 Buses (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: RS485 bus list
+    put:
+      tags: [Devices]
+      summary: Upsert RS485 Bus (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: RS485 bus saved
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}/modbus-devices:
+    get:
+      tags: [Devices]
+      summary: List Modbus Devices (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Modbus device list
+    put:
+      tags: [Devices]
+      summary: Upsert Modbus Device (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Modbus device saved
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}/releases:
+    get:
+      tags: [Devices]
+      summary: List Config Releases (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release list
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}/releases/preview:
+    post:
+      tags: [Devices]
+      summary: Preview Config Release (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release preview
+
+  /config-engine/sites/{siteId}/gateways/{gatewayId}/releases/publish:
+    post:
+      tags: [Devices]
+      summary: Publish Config Release (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: gatewayId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release published
+
+  /config-engine/sites/{siteId}/releases/{releaseId}:
+    get:
+      tags: [Devices]
+      summary: Get Config Release Detail (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: releaseId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release detail
+
+  /config-engine/sites/{siteId}/releases/{releaseId}/resend:
+    post:
+      tags: [Devices]
+      summary: Resend Config Release (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: releaseId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release resend initiated
+
+  /config-engine/sites/{siteId}/releases/{releaseId}/rollback:
+    post:
+      tags: [Devices]
+      summary: Rollback Config Release (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: releaseId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release rolled back
+
+  /config-engine/sites/{siteId}/releases/{releaseId}/status:
+    get:
+      tags: [Devices]
+      summary: Get Release Deployment Status (Config Engine BFF)
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: releaseId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Release deployment status
+
+  /event-engine/sites/{siteId}/devices/{deviceId}/latest:
+    get:
+      tags: [Telemetry]
+      summary: Get Latest Device Events (Device Event Engine BFF)
+      description: Proxy to Device Event Engine `GET /api/events/v1/sites/{siteId}/devices/{deviceId}/latest`.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Latest device event telemetry and quality metadata
+
+  /event-engine/sites/{siteId}/devices/{deviceId}/history:
+    get:
+      tags: [Telemetry]
+      summary: Get Device Event History (Device Event Engine BFF)
+      description: Proxy to Device Event Engine `GET /api/events/v1/sites/{siteId}/devices/{deviceId}/history`.
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: from
+          in: query
+          schema:
+            type: string
+        - name: to
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated device event history and replay cursor
+
+
 components:
   securitySchemes:
     BearerAuth:
@@ -6075,6 +6791,21 @@ components:
         name:
           type: string
           example: "Noida Testing Site"
+        tenantId:
+          type: string
+          nullable: true
+          example: "cm71tenant0001"
+        isActive:
+          type: boolean
+          example: true
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+          example: "ACTIVE"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2026-12-07T10:00:00.000Z"
 
     Building:
       type: object
@@ -8321,5 +9052,63 @@ components:
                         totalKwh:
                           type: number
                           example: 14250.75
+
+    TokenIntrospectionRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Bearer JWT (or BMS API key) to verify
+        issuer:
+          type: string
+          example: "bms-platform"
+        audience:
+          type: string
+          example: "bms-api"
+
+    TokenIntrospectionData:
+      type: object
+      required: [active]
+      properties:
+        active:
+          type: boolean
+          example: true
+        actorId:
+          type: string
+          example: "usr_cm71abc"
+        principalKind:
+          type: string
+          enum: [user, service]
+          example: "user"
+        tenantId:
+          type: string
+          nullable: true
+          example: "cm71tenant0001"
+        permissions:
+          type: array
+          items:
+            type: string
+          example: ["site:read", "device:read", "config.read", "gateway.claim", "gateway.configure"]
+        authVersion:
+          type: string
+          example: "bms-auth-v1"
+        allTenantSites:
+          type: boolean
+          example: false
+        accessibleSiteIds:
+          type: array
+          items:
+            type: integer
+          example: [101, 102]
+
+    TokenIntrospectionResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/TokenIntrospectionData'
 
     # --- RBAC SCHEMAS ---

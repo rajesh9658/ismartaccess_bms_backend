@@ -59,9 +59,30 @@ const envSchema = z.object({
   JWT_REFRESH_EXPIRY: z.string().optional().default('604800'),
   COOKIE_DOMAIN: z.string().optional(),
 
-  // Config engine
+  // Config engine (legacy gateway paths + independent service URL)
   CONFIG_ENGINE_COMMAND_PATH: z.string().default('/v1/api/commands/device/111111/commands'),
   CONFIG_ENGINE_DEVICE_PATH: z.string().default('/v1/api/devices/111111'),
+  CONFIG_ENGINE_BASE_URL: z.string().url().optional(),
+  CONFIG_ENGINE_API_KEY: z.string().optional(),
+
+  // Device Event Engine (independent service URL)
+  EVENT_ENGINE_BASE_URL: z.string().url().optional(),
+  EVENT_ENGINE_API_KEY: z.string().optional(),
+  EVENT_ENGINE_DEVICE_BINDINGS: z.string().default('[]').transform((value, ctx) => {
+    try {
+      const bindings = z.array(z.object({
+        tenantId: z.string().min(1), siteId: z.number().int().positive(), deviceId: z.number().int().positive(),
+        eventDeviceId: z.string().uuid(), moduleId: z.number().int().min(1).max(2147483647),
+      }).strict()).parse(JSON.parse(value));
+      const keys = bindings.map((item) => JSON.stringify([item.tenantId, item.siteId, item.deviceId]));
+      if (new Set(keys).size !== keys.length) throw new Error('Ambiguous BMS device bindings');
+      return bindings;
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Expected scoped Event Engine device bindings' });
+      return z.NEVER;
+    }
+  }),
+  ENGINE_REQUEST_TIMEOUT_MS: z.string().default('10000').transform(Number),
 
   // Reports
   REPORT_OUTPUT_DIR: z.string().default('./reports'),

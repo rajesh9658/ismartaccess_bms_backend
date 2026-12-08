@@ -38,15 +38,22 @@ import tenantAreaRoutes from './modules/tenant-area/tenant-area.routes';
 import assetRoutes from './modules/asset/asset.routes';
 import widgetRoutes, { standaloneWidgetRouter } from './modules/device/widget/widget.routes';
 import authRoutes from './modules/identity/auth.routes';
+import internalAuthRoutes from './modules/identity/internal-auth.routes';
 import apiKeyRoutes from './modules/identity/api-key.routes';
 import { roleRoutes, permissionRoutes } from './modules/rbac/role.routes';
 import locationRoutes from './modules/location/location.routes';
 import invitationRoutes from './modules/invitation/invitation.routes';
 import tagRoutes from './modules/tag/tag.routes';
 import deviceTemplateRoutes from './modules/device-template/device-template.routes';
+import {
+  configEngineProxyRoutes,
+  deviceEngineProxyRoutes,
+  eventEngineProxyRoutes,
+} from './modules/engine-proxy/engine-proxy.routes';
 
 export const MOUNTED_ROUTERS: Array<{ mount: string; router: express.Router }> = [
   { mount: '/api/v1/auth', router: authRoutes },
+  { mount: '/api/v1/internal/auth', router: internalAuthRoutes },
   { mount: '/api/v1/api-keys', router: apiKeyRoutes },
   { mount: '/api/v1/roles', router: roleRoutes },
   { mount: '/api/v1/permissions', router: permissionRoutes },
@@ -56,6 +63,9 @@ export const MOUNTED_ROUTERS: Array<{ mount: string; router: express.Router }> =
   { mount: '/api/v1/tenants', router: tenantRoutes },
   { mount: '/api/v1/tags', router: tagRoutes },
   { mount: '/api/v1/device-templates', router: deviceTemplateRoutes },
+  { mount: '/api/v1/config-engine', router: configEngineProxyRoutes },
+  { mount: '/api/v1/event-engine', router: eventEngineProxyRoutes },
+  { mount: '/api/v1/sites/:siteId/devices/:deviceId', router: deviceEngineProxyRoutes },
   { mount: '/api/v1/users', router: userRoutes },
   { mount: '/api/v1/sites', router: siteRoutes },
   { mount: '/api/v1/sites/:siteId/buildings', router: buildingRoutes },

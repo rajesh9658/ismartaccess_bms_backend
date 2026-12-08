@@ -12,7 +12,14 @@ import {
   ChangePasswordInput,
   ForgotPasswordInput,
   ResetPasswordInput,
+  IntrospectTokenInput,
 } from '../identity.dto';
+import { apiKeyRepository } from '../infrastructure/repositories/api-key.repository';
+import { apiKeyService } from './api-key.service';
+import { deriveConfigEnginePermissions } from '../../rbac/permissions.registry';
+import { permissionResolver } from '../../rbac/permission-resolver';
+import { accessScopeResolver } from '../../rbac/access-scope-resolver';
+import { userLocationMappingRepository } from '../../location/user-location-mapping.repository';
 import {
   NotFoundError,
   UnauthorizedError,
@@ -34,6 +41,17 @@ const refreshTokenService = new RefreshTokenService();
 const passwordResetRepository = new PasswordResetRepository();
 
 const DUMMY_HASH = '00000000000000000000000000000000:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000';
+
+export interface TokenIntrospectionResult {
+  active: boolean;
+  actorId?: string;
+  principalKind?: 'user' | 'service';
+  tenantId?: string | null;
+  permissions?: string[];
+  authVersion?: string;
+  allTenantSites?: boolean;
+  accessibleSiteIds?: number[];
+}
 
 export class AuthService {
   /**
@@ -598,6 +616,110 @@ export class AuthService {
 
     return [...new Set(permissions)];
   }
+
+  /**
+   * Introspect a bearer JWT or BMS API key for internal service callers (e.g. CONFIG_ENGINE).
+   * Verifies token signature/expiry/issuer/audience, revocation status, active user, and active tenant.
+   */
+  async introspectToken(input: IntrospectTokenInput): Promise<TokenIntrospectionResult> {
+    const token = input.token.trim();
+    if (!token) {
+      return { active: false };
+    }
+
+    if (token.startsWith('bms_')) {
+      try {
+        const { user, apiKey } = await apiKeyService.authenticateRawKey(token);
+        const scope = await accessScopeResolver.resolve(user.id);
+        const resolvedPerms = apiKey.permissions;
+        const granularPerms = deriveConfigEnginePermissions(
+          user.roles?.[0],
+          resolvedPerms
+        );
+        const permissions = [...new Set([...resolvedPerms, ...granularPerms])];
+
+        const apiKeySiteIds = apiKey.allTenantSites ? null : apiKey.siteIds;
+        const ownerSiteIds = scope.operationalSiteIds;
+        const allTenantSites = apiKeySiteIds === null && ownerSiteIds === null;
+        const accessibleSiteIds = apiKeySiteIds === null
+          ? ownerSiteIds ?? []
+          : apiKeySiteIds.filter((siteId) => ownerSiteIds === null || ownerSiteIds.includes(siteId));
+
+        return {
+          active: true,
+          actorId: user.id,
+          principalKind: apiKey.serviceIdentity ? 'service' : 'user',
+          tenantId: apiKey.tenantId ?? user.tenantId ?? null,
+          permissions,
+          authVersion: 'bms-auth-v1',
+          allTenantSites,
+          accessibleSiteIds,
+        };
+      } catch {
+        return { active: false };
+      }
+    }
+
+    const decoded = jwtService.verifyAccessToken(token, {
+      issuer: input.issuer,
+      audience: input.audience,
+    });
+    if (!decoded || !decoded.sub) {
+      return { active: false };
+    }
+
+    const isRevoked = await jwtService.isTokenRevoked(token);
+    if (isRevoked) {
+      return { active: false };
+    }
+
+    const user = await userRepository.findById(decoded.sub, true);
+    if (!user || user.deletedAt !== null || user.status !== UserStatus.ACTIVE) {
+      return { active: false };
+    }
+
+    if (user.tenantId) {
+      const tenant = await apiKeyRepository.findTenantStatus(user.tenantId);
+      if (!tenant || tenant.deletedAt !== null || tenant.status !== 'ACTIVE') {
+        return { active: false };
+      }
+    }
+
+    let resolvedPermissions: string[];
+    try {
+      resolvedPermissions = await permissionResolver.resolve(user.id);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        return { active: false };
+      }
+      throw err;
+    }
+
+    const granularPermissions = deriveConfigEnginePermissions(user.role, resolvedPermissions);
+    const permissions = [...new Set([...resolvedPermissions, ...granularPermissions])];
+
+    const scope = await accessScopeResolver.resolve(user.id);
+    const allTenantSites = scope.all || scope.operationalSiteIds === null;
+    const accessibleSiteIds =
+      scope.operationalSiteIds !== null
+        ? scope.operationalSiteIds
+        : scope.navSiteIds.length > 0
+          ? scope.navSiteIds
+          : user.tenantId
+            ? await userLocationMappingRepository.getActiveSiteIdsByTenant(user.tenantId)
+            : [];
+
+    return {
+      active: true,
+      actorId: user.id,
+      principalKind: 'user',
+      tenantId: user.tenantId ?? null,
+      permissions,
+      authVersion: 'bms-auth-v1',
+      allTenantSites,
+      accessibleSiteIds,
+    };
+  }
 }
 
-export const authService = new AuthService();
+export const authService = new AuthService();
