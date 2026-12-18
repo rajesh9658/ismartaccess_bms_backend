@@ -1,7 +1,6 @@
 import assert from 'assert';
 import { prisma } from '../config/prisma';
 import { deviceTemplateService } from '../modules/device-template/device-template.service';
-import { tagService } from '../modules/tag/tag.service';
 import { UserRole, FieldDataType, TagCategory } from '../generated/prisma/client';
 
 async function runDeviceTemplateTests() {
@@ -69,51 +68,18 @@ async function runDeviceTemplateTests() {
     };
 
     // -------------------------------------------------------------------------
-    // Test 1: Tag Dictionary & Super Admin Write Constraint
+    // Test 1: Create fixture tag via Prisma (tag module moved to config-engine)
     // -------------------------------------------------------------------------
-    console.log('--- Test 1: Tag catalog read and SUPER_ADMIN write restriction ---');
-    const tags = await tagService.listTags();
-    assert(tags.length >= 190, `Expected at least 190 seeded tags, found ${tags.length}`);
-
-    // Non-superadmin cannot create tags
-    try {
-      await tagService.createTag(tenantAUser, {
-        key: `custom_tag_${timestamp}`,
-        label: 'Custom Tag',
+    const createdTag = await prisma.tagDefinition.create({
+      data: {
+        key: `test_tag_${timestamp}`,
+        label: 'Test Tag',
         dataType: FieldDataType.FLOAT,
         category: TagCategory.ELECTRICAL,
-      });
-      assert.fail('Should have rejected tag creation by non-SUPER_ADMIN');
-    } catch (err: any) {
-      assert.strictEqual(err.statusCode, 403);
-      assert(err.message.includes('SUPER_ADMIN'));
-      console.log('✅ Passed: Non-SUPER_ADMIN forbidden from writing to tag catalog (403)');
-    }
-
-    // Key format validation
-    try {
-      await tagService.createTag(superAdminUser, {
-        key: 'INVALID-KEY-WITH-DASHES',
-        label: 'Invalid Key',
-        dataType: FieldDataType.FLOAT,
-        category: TagCategory.ELECTRICAL,
-      });
-      assert.fail('Should have rejected invalid tag key pattern');
-    } catch (err: any) {
-      assert.strictEqual(err.statusCode, 400);
-      console.log('✅ Passed: Tag key pattern validated against ^[a-z][a-z0-9_]*$ (400)');
-    }
-
-    // SUPER_ADMIN creates valid tag
-    const createdTag = await tagService.createTag(superAdminUser, {
-      key: `test_tag_${timestamp}`,
-      label: 'Test Tag',
-      dataType: FieldDataType.FLOAT,
-      category: TagCategory.ELECTRICAL,
+      },
     });
     createdTagIds.push(createdTag.id);
     assert.strictEqual(createdTag.key, `test_tag_${timestamp}`);
-    console.log('✅ Passed: SUPER_ADMIN successfully created canonical tag definition');
 
     // -------------------------------------------------------------------------
     // Test 2: System Template Read & Immutability

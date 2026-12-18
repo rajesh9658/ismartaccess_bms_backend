@@ -3,7 +3,7 @@ import {
   DeviceTemplateRepository,
   DeviceTemplateWithTags,
 } from './device-template.repository';
-import { tagRepository, TagRepository } from '../tag/tag.repository';
+import { prisma } from '../../config/prisma';
 import type { DeviceTemplate, DeviceCategory } from '../../generated/prisma/client';
 import { UserRole } from '../../generated/prisma/client';
 
@@ -16,7 +16,6 @@ export interface UserContext {
 export class DeviceTemplateService {
   constructor(
     private readonly templateRepo: DeviceTemplateRepository = deviceTemplateRepository,
-    private readonly tagRepo: TagRepository = tagRepository
   ) {}
 
   /**
@@ -173,7 +172,7 @@ export class DeviceTemplateService {
     }
 
     // Verify tag existence
-    const tag = await this.tagRepo.findById(tagData.tagId);
+    const tag = await prisma.tagDefinition.findUnique({ where: { id: tagData.tagId } });
     if (!tag || !tag.isActive) {
       const err = new Error(`Tag with ID "${tagData.tagId}" not found or inactive`);
       (err as any).statusCode = 404;

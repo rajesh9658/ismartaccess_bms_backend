@@ -31,3 +31,4 @@ graphify-out
 details.text
 *.text
 docs/audit/BACKEND_AUDIT_REPORT.md
+.env.test

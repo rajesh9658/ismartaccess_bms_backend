@@ -43,7 +43,6 @@ import apiKeyRoutes from './modules/identity/api-key.routes';
 import { roleRoutes, permissionRoutes } from './modules/rbac/role.routes';
 import locationRoutes from './modules/location/location.routes';
 import invitationRoutes from './modules/invitation/invitation.routes';
-import tagRoutes from './modules/tag/tag.routes';
 import deviceTemplateRoutes from './modules/device-template/device-template.routes';
 import {
   configEngineProxyRoutes,
@@ -61,7 +60,6 @@ export const MOUNTED_ROUTERS: Array<{ mount: string; router: express.Router }> =
   { mount: '/api/v1/locations', router: locationRoutes },
   { mount: '/api/v1/companies', router: companyRoutes },
   { mount: '/api/v1/tenants', router: tenantRoutes },
-  { mount: '/api/v1/tags', router: tagRoutes },
   { mount: '/api/v1/device-templates', router: deviceTemplateRoutes },
   { mount: '/api/v1/config-engine', router: configEngineProxyRoutes },
   { mount: '/api/v1/event-engine', router: eventEngineProxyRoutes },
