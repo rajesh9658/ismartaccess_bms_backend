@@ -16,9 +16,9 @@ interface BackfillStats {
 }
 
 export async function runBackfill(isDryRun = false, isForce = false): Promise<BackfillStats> {
-  const modeLabel = isDryRun ? '🔍 DRY RUN (NO DB WRITES)' : '⚡ LIVE CUTOVER';
+  const modeLabel = isDryRun ? 'DRY RUN (NO DB WRITES)' : 'LIVE CUTOVER';
   console.log('========================================================================');
-  console.log(`🛡️  RUNNING RBAC USER ROLE BACKFILL MIGRATION`);
+  console.log('RUNNING RBAC USER ROLE BACKFILL MIGRATION');
   console.log(`Mode: ${modeLabel}`);
   console.log('========================================================================\n');
 
@@ -84,7 +84,7 @@ export async function runBackfill(isDryRun = false, isForce = false): Promise<Ba
         const predefinedRoleId = predefinedMap.get(user.role);
         if (!predefinedRoleId) {
           stats.errors++;
-          console.error(`❌ [ERROR] Predefined role not found for UserRole: ${user.role} (User: ${user.email})`);
+          console.error(`[ERROR] Predefined role not found for UserRole: ${user.role} (User: ${user.email})`);
           continue;
         }
 
@@ -99,7 +99,7 @@ export async function runBackfill(isDryRun = false, isForce = false): Promise<Ba
           });
           await permissionResolver.invalidateUser(user.id);
           stats.assignedPredefined++;
-          console.log(`✅ [ASSIGNED] User ${user.email} (${user.role}) -> Assigned predefined roleId ${predefinedRoleId}`);
+          console.log(`[ASSIGNED] User ${user.email} (${user.role}) -> Assigned predefined roleId ${predefinedRoleId}`);
         }
         continue;
       }
@@ -174,16 +174,16 @@ export async function runBackfill(isDryRun = false, isForce = false): Promise<Ba
       await permissionResolver.invalidateUser(user.id);
       stats.assignedCustom++;
       console.log(
-        `✅ [ASSIGNED] User ${user.email} (${user.role}) -> Assigned custom role "${customRoleName}" (${customRole.id}) with ${targetCodes.length} permissions`
+        `[ASSIGNED] User ${user.email} (${user.role}) -> Assigned custom role "${customRoleName}" (${customRole.id}) with ${targetCodes.length} permissions`
       );
     } catch (err: any) {
       stats.errors++;
-      console.error(`❌ [ERROR] Failed processing user ${user.email}:`, err.message);
+      console.error(`[ERROR] Failed processing user ${user.email}:`, err.message);
     }
   }
 
   console.log('\n========================================================================');
-  console.log('📊 BACKFILL SUMMARY REPORT');
+  console.log('BACKFILL SUMMARY REPORT');
   console.log('========================================================================');
   console.log(`Total Users Scanned:       ${stats.totalScanned}`);
   console.log(`Already Assigned (Skipped):${stats.alreadyAssigned}`);
@@ -206,11 +206,11 @@ if (require.main === module) {
 
   runBackfill(isDryRun, isForce)
     .then(() => {
-      console.log('✨ Backfill script execution completed successfully!');
+      console.log('Backfill script execution completed successfully.');
       process.exit(0);
     })
     .catch((err) => {
-      console.error('❌ Backfill script failed:', err.message);
+      console.error('[ERROR] Backfill script failed:', err.message);
       process.exit(1);
     });
 }

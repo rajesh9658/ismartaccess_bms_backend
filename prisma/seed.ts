@@ -24,12 +24,12 @@ async function hashPassword(password: string): Promise<string> {
 }
 
 async function main() {
-  console.log('🌱 Starting BMS Platform seeding...');
+  console.log('[seed] Starting BMS platform seed...');
 
   // ============================================================
   // 1. Create Super Admin User (BMS Identity - No Sochiot)
   // ============================================================
-  console.log('\n📝 Creating Super Admin...');
+  console.log('[seed] Creating Super Admin...');
 
   const adminEmail = process.env.SUPERADMIN_EMAIL?.trim();
   const adminPassword = process.env.SUPERADMIN_PASSWORD;
@@ -61,12 +61,12 @@ async function main() {
       },
     },
   });
-  console.log(`  ✅ Super Admin created: ${superAdmin.email}`);
+  console.log(`[seed]   Super Admin ready: ${superAdmin.email}`);
 
   // ============================================================
   // 1.5. Create SAAS Company
   // ============================================================
-  console.log('\n🏢 Creating SAAS Company...');
+  console.log('[seed] Creating SAAS Company...');
 
   const company = await prisma.company.upsert({
     where: { code: 'SAAS_HQ' },
@@ -78,12 +78,12 @@ async function main() {
       status: 'ACTIVE',
     },
   });
-  console.log(`  ✅ SAAS Company created: ${company.name}`);
+  console.log(`[seed]   SAAS Company ready: ${company.name}`);
 
   // ============================================================
   // 2. Create Organization/Tenant
   // ============================================================
-  console.log('\n🏢 Creating Organization/Tenant...');
+  console.log('[seed] Creating Organization/Tenant...');
 
   const tenant = await prisma.tenant.upsert({
     where: { sochiotOrgId: 7 },
@@ -111,19 +111,19 @@ async function main() {
       status: 'ACTIVE',
     },
   });
-  console.log(`  ✅ Tenant created: ${tenant.name}`);
+  console.log(`[seed]   Tenant ready: ${tenant.name}`);
 
   // Link Super Admin to tenant
   await prisma.user.update({
     where: { id: superAdmin.id },
     data: { tenantId: tenant.id, scopeId: tenant.id },
   });
-  console.log(`  ✅ Super Admin linked to tenant: ${tenant.name}`);
+  console.log(`[seed]   Super Admin linked to tenant: ${tenant.name}`);
 
   // ============================================================
   // 3. Create Zone
   // ============================================================
-  console.log('\n📍 Creating Zone...');
+  console.log('[seed] Creating Zone...');
 
   const zone = await prisma.zone.upsert({
     where: { tenantId_name: { tenantId: tenant.id, name: 'Noida' } },
@@ -138,12 +138,12 @@ async function main() {
       status: 'ACTIVE',
     },
   });
-  console.log(`  ✅ Zone created: ${zone.name}`);
+  console.log(`[seed]   Zone ready: ${zone.name}`);
 
   // ============================================================
   // 4. Create Area
   // ============================================================
-  console.log('\n🗺️ Creating Area...');
+  console.log('[seed] Creating Area...');
 
   const area = await prisma.tenantArea.upsert({
     where: { zoneId_name: { zoneId: zone.id, name: 'Sector 63' } },
@@ -156,12 +156,12 @@ async function main() {
       status: 'ACTIVE',
     },
   });
-  console.log(`  ✅ Area created: ${area.name}`);
+  console.log(`[seed]   Area ready: ${area.name}`);
 
   // ============================================================
   // 5. Create Site
   // ============================================================
-  console.log('\n🏗️ Creating Site...');
+  console.log('[seed] Creating Site...');
 
   const site = await prisma.site.upsert({
     where: { sochiotLocationId: 7 },
@@ -184,12 +184,12 @@ async function main() {
       isActive: true,
     },
   });
-  console.log(`  ✅ Site created: ${site.name}`);
+  console.log(`[seed]   Site ready: ${site.name}`);
 
   // ============================================================
   // 6. Create Building (Asset - Level 5)
   // ============================================================
-  console.log('\n🏢 Creating Asset Hierarchy...');
+  console.log('[seed] Creating Asset Hierarchy...');
 
   // Create Building asset
   const building = await prisma.asset.upsert({
@@ -208,7 +208,7 @@ async function main() {
       sochiotDeviceIds: [],
     },
   });
-  console.log(`  ✅ Building created: ${building.name}`);
+  console.log(`[seed]   Building ready: ${building.name}`);
 
   // Create Floor asset
   const floor = await prisma.asset.upsert({
@@ -228,7 +228,7 @@ async function main() {
       sochiotDeviceIds: [],
     },
   });
-  console.log(`  ✅ Floor created: ${floor.name}`);
+  console.log(`[seed]   Floor ready: ${floor.name}`);
 
   // Create Room asset
   const room = await prisma.asset.upsert({
@@ -248,12 +248,12 @@ async function main() {
       sochiotDeviceIds: [1231],
     },
   });
-  console.log(`  ✅ Room created: ${room.name}`);
+  console.log(`[seed]   Room ready: ${room.name}`);
 
   // ============================================================
   // 7. Create Device Profile
   // ============================================================
-  console.log('\n📱 Creating Device Profile...');
+  console.log('[seed] Creating Device Profile...');
 
   const deviceProfile = await prisma.deviceProfile.upsert({
     where: { category: DeviceCategory.ENERGY_METER },
@@ -429,12 +429,12 @@ async function main() {
       isActive: true,
     },
   });
-  console.log(`  ✅ Device Profile created: ${deviceProfile.name}`);
+  console.log(`[seed]   Device Profile ready: ${deviceProfile.name}`);
 
   // ============================================================
   // 8. Create Device with Widgets and Settings
   // ============================================================
-  console.log('\n📟 Creating Device...');
+  console.log('[seed] Creating Device...');
 
   const device = await prisma.device.upsert({
     where: { bmsDeviceId: 'BMS-0001' },
@@ -473,12 +473,12 @@ async function main() {
       installedAt: new Date(),
     },
   });
-  console.log(`  ✅ Device created: ${device.name} (${device.bmsDeviceId})`);
+  console.log(`[seed]   Device ready: ${device.name} (${device.bmsDeviceId})`);
 
   // ============================================================
   // 9. Create Device Settings
   // ============================================================
-  console.log('\n⚙️ Creating Device Settings...');
+  console.log('[seed] Creating Device Settings...');
 
   const settingsData = [
     // CHANGE module settings
@@ -549,12 +549,12 @@ async function main() {
       },
     });
   }
-  console.log(`  ✅ ${settingsData.length} Device Settings created`);
+  console.log(`[seed]   ${settingsData.length} Device Settings ready`);
 
   // ============================================================
   // 10. Create Device Widgets (E1, E2, E3...)
   // ============================================================
-  console.log('\n📊 Creating Device Widgets...');
+  console.log('[seed] Creating Device Widgets...');
 
   const widgets = [
     { widgetId: 'E1', displayName: 'Voltage R-N', moduleId: 4565, eventId: 3477, eventKey: '3,100F', displayOrder: 1 },
@@ -604,12 +604,12 @@ async function main() {
       },
     });
   }
-  console.log(`  ✅ ${widgets.length} Device Widgets created`);
+  console.log(`[seed]   ${widgets.length} Device Widgets ready`);
 
   // ============================================================
   // 11. Create Additional Users
   // ============================================================
-  console.log('\n👥 Creating additional users...');
+  console.log('[seed] Creating additional users...');
 
   const users = [
     {
@@ -681,7 +681,7 @@ async function main() {
     });
 
     if (existing) {
-      console.log(`  ⏭️ User already exists: ${userData.email}`);
+      console.log(`[seed]   Skipped (already exists): ${userData.email}`);
       continue;
     }
 
@@ -700,32 +700,16 @@ async function main() {
         features: userData.features,
       },
     });
-    console.log(`  ✅ User created: ${userData.email} (${userData.role})`);
+    console.log(`[seed]   User created: ${userData.email} (${userData.role})`);
   }
 
   // ============================================================
   // 12. Summary
   // ============================================================
-  console.log('\n' + '='.repeat(60));
-  console.log('✅ BMS PLATFORM SEEDING COMPLETED SUCCESSFULLY!');
-  console.log('='.repeat(60));
-
-  console.log('\n📊 Summary:');
-  console.log(`  • Tenant: ${tenant.name}`);
-  console.log(`  • Zone: ${zone.name}`);
-  console.log(`  • Area: ${area.name}`);
-  console.log(`  • Site: ${site.name}`);
-  console.log(`  • Asset Hierarchy: ${building.name} → ${floor.name} → ${room.name}`);
-  console.log(`  • Device: ${device.name} (${device.bmsDeviceId})`);
-  console.log(`  • Device Settings: ${settingsData.length}`);
-  console.log(`  • Device Widgets: ${widgets.length}`);
-  console.log('\n📟 Device Details:');
-  console.log(`  • Device ID: ${device.id}`);
-  console.log(`  • BMS Device ID: ${device.bmsDeviceId}`);
-  console.log(`  • Sochiot Device IDs: [1231]`);
-  console.log(`  • Widgets: E1-E10 configured`);
-
-  console.log('\n🚀 BMS Platform is ready to use!');
+  console.log('[seed] BMS platform seeding completed successfully.');
+  console.log(`[seed] Summary: tenant=${tenant.name}, zone=${zone.name}, area=${area.name}, site=${site.name}`);
+  console.log(`[seed] Assets: ${building.name} -> ${floor.name} -> ${room.name}`);
+  console.log(`[seed] Device: ${device.name} (${device.bmsDeviceId}, id=${device.id}, settings=${settingsData.length}, widgets=${widgets.length})`);
 }
 
 main()

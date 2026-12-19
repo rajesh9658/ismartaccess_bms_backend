@@ -29,11 +29,11 @@ const prisma = new PrismaClient({
 
 // Handle connection events (don't exit on failure, just log and continue)
 prisma.$connect()
-  .then(() => logger.info('✅ PostgreSQL connected successfully'))
+  .then(() => logger.info('PostgreSQL connected'))
   .catch((err: unknown) => {
-    logger.error('❌ PostgreSQL connection failed:', err);
+    logger.error('PostgreSQL connection failed:', err);
     // Don't exit - let the app continue and retry connections
-    logger.warn('⚠️ Continuing without database - retrying connections automatically');
+    logger.warn('Continuing without database - retrying connections automatically');
   });
 
 // Graceful disconnect on app termination

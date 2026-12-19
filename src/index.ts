@@ -26,17 +26,17 @@ async function bootstrap() {
     const isWeb = processRole === 'all' || processRole === 'web';
     const isWorker = processRole === 'all' || processRole === 'worker';
 
-    logger.info(`🚀 Starting BMS Backend Service [Role: ${processRole}]...`);
+    logger.info(`Starting BMS Backend Service [Role: ${processRole}]...`);
     logger.info(`Environment: ${env.NODE_ENV}`);
 
     // 1. Connect to databases
     await connectMongo();
     await prisma.$connect();
-    logger.info('✅ Databases connected');
+    logger.info('Databases connected');
 
     // 2. Redis connection
     await redis.ping();
-    logger.info('✅ Redis connected');
+    logger.info('Redis connected');
 
     let server: http.Server | null = null;
     let gateway: SocketGateway | null = null;
@@ -56,13 +56,13 @@ async function bootstrap() {
       gateway.setRedisAdapter(createAdapter(redis, socketSubscriber));
       await subscribeToLiveDeviceEvents(socketSubscriber, gateway.getIO());
       
-      logger.info('✅ Socket.IO gateway initialized with Redis adapter');
+      logger.info('Socket.IO gateway initialized with Redis adapter');
 
       const port = parseInt(env.PORT, 10);
       server.listen(port, () => {
-        logger.info(`✅ HTTP server listening on port ${port}`);
-        logger.info(`✅ Socket.IO available at /socket.io`);
-        logger.info(`✅ API available at http://localhost:${port}/api/v1`);
+        logger.info(`HTTP server listening on port ${port}`);
+        logger.info(`Socket.IO available at /socket.io`);
+        logger.info(`API available at http://localhost:${port}/api/v1`);
       });
     }
 
@@ -77,7 +77,7 @@ async function bootstrap() {
 
       // Start cron scheduler (telemetry rollups, raw telemetry sync)
       startScheduler();
-      logger.info('✅ Scheduler started');
+      logger.info('Scheduler started');
     }
 
     // 5. Graceful shutdown
@@ -102,7 +102,7 @@ async function bootstrap() {
         if (result.timedOut) {
           process.exit(1);
         }
-        logger.info('✅ Graceful shutdown completed');
+        logger.info('Graceful shutdown completed');
         process.exit(0);
       })();
 
@@ -112,10 +112,10 @@ async function bootstrap() {
     process.on('SIGTERM', () => shutdown('SIGTERM'));
     process.on('SIGINT', () => shutdown('SIGINT'));
 
-    logger.info(`✅ BMS Backend Service [${processRole}] started successfully`);
+    logger.info(`BMS Backend Service [${processRole}] started successfully`);
 
   } catch (error) {
-    logger.error('❌ Failed to start BMS Backend Service:', error);
+    logger.error('Failed to start BMS Backend Service:', error);
     process.exit(1);
   }
 }

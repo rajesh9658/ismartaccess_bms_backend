@@ -15,36 +15,39 @@ import { redactLogValue } from './log-redaction';
  * Format: timestamp [LEVEL]: message {metadata}
  */
 
-const logFormat = winston.format.combine(
-  winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-  winston.format.errors({ stack: true }),
-  winston.format.splat(),
-  winston.format.printf((info) => {
-    const { timestamp, level, message, stack } = info;
+const colorizer = winston.format.colorize();
 
-    const meta: Record<string, any> = {};
-    for (const [key, val] of Object.entries(info)) {
-      if (['timestamp', 'level', 'message', 'stack'].includes(key)) continue;
-      meta[key] = val;
-    }
+const createLogFormat = (colorize: boolean) =>
+  winston.format.combine(
+    winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+    winston.format.errors({ stack: true }),
+    winston.format.splat(),
+    winston.format.printf((info) => {
+      const { timestamp, level, message, stack } = info;
+      const rawLevel = ((info[Symbol.for('level')] as string | undefined) || level).toLowerCase();
+      const upperLevel = rawLevel.toUpperCase();
+      const levelLabel = colorize ? colorizer.colorize(rawLevel, upperLevel) : upperLevel;
 
-    const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(redactLogValue(meta))}` : '';
-    const stackStr = stack ? `\n${redactLogValue(stack)}` : '';
-    const cleanMessage = redactLogValue(message);
-    const msgStr = typeof cleanMessage === 'object' ? JSON.stringify(cleanMessage) : (cleanMessage ?? '');
-    return `${timestamp} [${level.toUpperCase()}]: ${msgStr}${metaStr}${stackStr}`;
-  })
-);
+      const meta: Record<string, any> = {};
+      for (const [key, val] of Object.entries(info)) {
+        if (['timestamp', 'level', 'message', 'stack'].includes(key)) continue;
+        meta[key] = val;
+      }
+
+      const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(redactLogValue(meta))}` : '';
+      const stackStr = stack ? `\n${redactLogValue(stack)}` : '';
+      const cleanMessage = redactLogValue(message);
+      const msgStr = typeof cleanMessage === 'object' ? JSON.stringify(cleanMessage) : (cleanMessage ?? '');
+      return `${timestamp} [${levelLabel}]: ${msgStr}${metaStr}${stackStr}`;
+    })
+  );
 
 const logger = winston.createLogger({
   level: env.NODE_ENV === 'production' ? 'info' : 'debug',
-  format: logFormat,
+  format: createLogFormat(false),
   transports: [
     new winston.transports.Console({
-      format: winston.format.combine(
-        winston.format.colorize(),
-        logFormat
-      ),
+      format: createLogFormat(Boolean(process.stdout.isTTY)),
     }),
   ],
   // Don't exit on uncaught exceptions - let process handle them

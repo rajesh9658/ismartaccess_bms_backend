@@ -33,7 +33,7 @@ export async function connectMongo(): Promise<void> {
     isConnected = true;
     logger.info('Connected to upstream MongoDB');
   } catch (error) {
-    logger.error('❌ MongoDB connection failed:', error);
+    logger.error('MongoDB connection failed:', error);
     throw error;
   }
 }

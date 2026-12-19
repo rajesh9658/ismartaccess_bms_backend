@@ -3,13 +3,13 @@ import { redis } from '../../src/config/redis';
 import logger from '../../src/common/utils/logger';
 
 export async function flushRbacAndAuthCaches() {
-  logger.info('🧹 Starting Deploy Cache Flush (SCAN-based)...');
+  logger.info('Starting deploy cache flush (SCAN-based)...');
 
   const authDeleted = await permissionResolver.scanDelete('bms:auth:*');
   const rbacDeleted = await permissionResolver.scanDelete('bms:rbac:*');
   const sitesDeleted = await permissionResolver.scanDelete('bms:user:sites:*');
 
-  logger.info('✅ Deploy Cache Flush Completed:', {
+  logger.info('Deploy cache flush completed', {
     authKeysDeleted: authDeleted,
     rbacKeysDeleted: rbacDeleted,
     siteKeysDeleted: sitesDeleted,

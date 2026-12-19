@@ -124,7 +124,7 @@ const result = envSchema.safeParse(process.env);
 
 if (!result.success) {
     const missingVars = result.error.issues.map((err) => err.path.join('.'));
-    console.error('❌ Environment validation failed. Missing or invalid variables:');
+    console.error('[env] Environment validation failed. Missing or invalid variables:');
     console.error(missingVars.join(', '));
     console.error(result.error.format());
     process.exit(1);

@@ -183,7 +183,7 @@ if (require.main === module) {
     .then((md) => {
       const targetPath = path.resolve(__dirname, '../../../docs/ROLE_ROUTE_MATRIX.md');
       fs.writeFileSync(targetPath, md, 'utf-8');
-      console.log(`✅ Saved live matrix to ${targetPath}`);
+      console.log(`Saved live matrix to ${targetPath}`);
       process.exit(0);
     })
     .catch((err) => {

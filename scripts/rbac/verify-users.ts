@@ -120,7 +120,7 @@ interface Discrepancy {
 
 export async function runUsersVerification(): Promise<void> {
   console.log('========================================================================');
-  console.log('🛡️  RUNNING REAL USER DATABASE × ROUTE RBAC PARITY VERIFICATION');
+  console.log('RUNNING REAL USER DATABASE x ROUTE RBAC PARITY VERIFICATION');
   console.log('========================================================================\n');
 
   const users = await prisma.user.findMany({
@@ -168,13 +168,13 @@ export async function runUsersVerification(): Promise<void> {
   }
 
   console.log('========================================================================');
-  console.log(`📊 Total Checks: ${totalChecks}`);
-  console.log(`✅ Matches: ${matches} / ${totalChecks} (${((matches / totalChecks) * 100).toFixed(1)}% parity)`);
-  console.log(`❌ Discrepancies: ${discrepancies.length}`);
+  console.log(`Total Checks: ${totalChecks}`);
+  console.log(`Matches: ${matches} / ${totalChecks} (${((matches / totalChecks) * 100).toFixed(1)}% parity)`);
+  console.log(`Discrepancies: ${discrepancies.length}`);
   console.log('========================================================================\n');
 
   if (discrepancies.length > 0) {
-    console.error('❌ DISCREPANCIES DETECTED IN USER RBAC PERMISSIONS:');
+    console.error('[ERROR] DISCREPANCIES DETECTED IN USER RBAC PERMISSIONS:');
     console.table(
       discrepancies.map((d) => ({
         User: d.userEmail,
@@ -188,7 +188,7 @@ export async function runUsersVerification(): Promise<void> {
     throw new Error(`User verification failed: ${discrepancies.length} discrepancies found!`);
   }
 
-  console.log('✨ All active database users passed 100% bidirectional parity verification against all routes!');
+  console.log('All active database users passed 100% bidirectional parity verification against all routes.');
 }
 
 if (require.main === module) {

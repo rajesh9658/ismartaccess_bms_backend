@@ -13,7 +13,7 @@ export async function createSuperAdmin() {
   if (!isLocal && !isConfirmed) {
     const errorMsg = 'Refusing to create SUPER_ADMIN in non-local environment without explicit confirmation (--confirm).';
     logger.error(errorMsg, { env });
-    console.error(`❌ ${errorMsg}`);
+    console.error(`[ERROR] ${errorMsg}`);
     process.exit(1);
   }
 
@@ -68,7 +68,7 @@ export async function createSuperAdmin() {
     email: user.email,
     role: user.role,
   });
-  console.log(`✅ SUPER_ADMIN successfully bootstrapped: ${user.email} (ID: ${user.id})`);
+  console.log(`[create-superadmin] SUPER_ADMIN bootstrapped: ${user.email} (ID: ${user.id})`);
   return user;
 }
 

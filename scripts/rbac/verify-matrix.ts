@@ -116,8 +116,8 @@ export function evaluateNewAccess(role: UserRole, newGuard: string): boolean {
  */
 export async function runMatrixVerification(testRedisDb: number = 15): Promise<void> {
   console.log('========================================================================');
-  console.log('🛡️  RUNNING BIDIRECTIONAL ROUTE × USERROLE RBAC MATRIX VERIFICATION');
-  console.log(`🔒 Dedicated Test Redis DB Index: ${testRedisDb} (Isolated from DB 0)`);
+  console.log('RUNNING BIDIRECTIONAL ROUTE x USERROLE RBAC MATRIX VERIFICATION');
+  console.log(`Dedicated Test Redis DB Index: ${testRedisDb} (Isolated from DB 0)`);
   console.log('========================================================================\n');
 
   const testRedis = new Redis({
@@ -129,9 +129,9 @@ export async function runMatrixVerification(testRedisDb: number = 15): Promise<v
   try {
     await testRedis.ping();
     await testRedis.flushdb();
-    console.log(`✅ Connected and flushed test Redis DB ${testRedisDb}\n`);
+    console.log(`Connected and flushed test Redis DB ${testRedisDb}\n`);
   } catch (err: any) {
-    console.warn(`⚠️ Redis DB ${testRedisDb} unavailable, continuing with memory validation:`, err.message);
+    console.warn(`Redis DB ${testRedisDb} unavailable, continuing with memory validation:`, err.message);
   }
 
   const allRoles = Object.values(UserRole) as UserRole[];
@@ -183,7 +183,7 @@ export async function runMatrixVerification(testRedisDb: number = 15): Promise<v
             actual: false,
           });
           console.log(
-            `| ${role.padEnd(16)} | ${route.name.slice(0, 36).padEnd(36)} | YES      | POSITIVE   | ❌ FAILED |`
+            `| ${role.padEnd(16)} | ${route.name.slice(0, 36).padEnd(36)} | YES      | POSITIVE   | FAILED |`
           );
         }
       } else {
@@ -198,7 +198,7 @@ export async function runMatrixVerification(testRedisDb: number = 15): Promise<v
             actual: true,
           });
           console.log(
-            `| ${role.padEnd(16)} | ${route.name.slice(0, 36).padEnd(36)} | NO       | NEGATIVE   | ❌ LEAK   |`
+            `| ${role.padEnd(16)} | ${route.name.slice(0, 36).padEnd(36)} | NO       | NEGATIVE   | LEAK   |`
           );
         }
       }
@@ -215,23 +215,23 @@ export async function runMatrixVerification(testRedisDb: number = 15): Promise<v
 
   const totalMatches = positiveMatches + negativeMatches;
   console.log('\n========================================================================');
-  console.log(`📊 Total Bidirectional Checks: ${totalChecks}`);
-  console.log(`  • Positive Direction (Allowed $\\implies$ Granted): ${positiveMatches}`);
-  console.log(`  • Negative Direction (Denied $\\implies$ Blocked):  ${negativeMatches}`);
+  console.log(`Total Bidirectional Checks: ${totalChecks}`);
+  console.log(`  • Positive Direction (Allowed -> Granted): ${positiveMatches}`);
+  console.log(`  • Negative Direction (Denied -> Blocked):  ${negativeMatches}`);
   console.log(`  • False Negatives (Legitimate access blocked):   ${falseNegatives.length}`);
   console.log(`  • False Positives (Unauthorized access leaked):  ${falsePositives.length}`);
-  console.log(`✅ Overall Parity: ${totalMatches} / ${totalChecks} (${((totalMatches / totalChecks) * 100).toFixed(1)}%)`);
+  console.log(`Overall Parity: ${totalMatches} / ${totalChecks} (${((totalMatches / totalChecks) * 100).toFixed(1)}%)`);
   console.log('========================================================================\n');
 
   if (falseNegatives.length > 0 || falsePositives.length > 0) {
     if (falseNegatives.length > 0) {
-      console.error('🚨 FALSE NEGATIVES (Regression / Access Denied):');
+      console.error('FALSE NEGATIVES (Regression / Access Denied):');
       for (const fn of falseNegatives) {
         console.error(`  - Role ${fn.role} denied access to ${fn.route}`);
       }
     }
     if (falsePositives.length > 0) {
-      console.error('🚨 FALSE POSITIVES (Security Leak / Access Granted):');
+      console.error('FALSE POSITIVES (Security Leak / Access Granted):');
       for (const fp of falsePositives) {
         console.error(`  - Role ${fp.role} incorrectly granted access to ${fp.route}`);
       }
@@ -241,14 +241,14 @@ export async function runMatrixVerification(testRedisDb: number = 15): Promise<v
     );
   }
 
-  console.log('✨ All 15 roles passed 100% bidirectional parity verification in BOTH directions against all routes!');
+  console.log('All 15 roles passed 100% bidirectional parity verification in BOTH directions against all routes.');
 }
 
 if (require.main === module) {
   runMatrixVerification(15)
     .then(() => process.exit(0))
     .catch((err: any) => {
-      console.error('\n🛑 ' + err.message);
+      console.error('\n[ERROR] ' + err.message);
       process.exit(1);
     });
 }

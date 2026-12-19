@@ -9,7 +9,7 @@ import { roleRepository } from './role.repository';
 import logger from '../../common/utils/logger';
 
 export async function seedRbac() {
-  logger.info('🌱 Starting RBAC Catalog & Predefined Roles Seed...');
+  logger.info('Seeding RBAC catalog and predefined roles...');
 
   // 1. Upsert all feature permissions via permissionRepository
   const codeToIdMap = new Map<string, string>();
@@ -25,7 +25,7 @@ export async function seedRbac() {
     codeToIdMap.set(perm.code, record.id);
   }
 
-  logger.info(`✅ Seeded ${codeToIdMap.size} feature permissions`);
+  logger.info(`Seeded ${codeToIdMap.size} feature permissions`);
 
   // 2. Upsert the 15 Predefined Roles via roleRepository (tenantId = null, isPredefined = true)
   const roleEntries = Object.entries(PREDEFINED_ROLES_CONFIG) as [
@@ -55,7 +55,7 @@ export async function seedRbac() {
     logger.debug(`Synced permissions for role ${config.name} (${expandedCodes.length} codes)`);
   }
 
-  logger.info('🎉 RBAC Catalog & Predefined Roles Seed completed successfully!');
+  logger.info('RBAC catalog and predefined roles seeded successfully');
 }
 
 // Allow standalone execution

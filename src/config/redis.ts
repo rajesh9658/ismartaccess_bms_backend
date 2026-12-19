@@ -27,7 +27,7 @@ export const redis = new Redis({
 
 // Connection event handlers
 redis.on('connect', () => {
-  logger.info('✅ Redis connected successfully');
+  logger.info('Redis connected');
 });
 
 redis.on('error', (err) => {
