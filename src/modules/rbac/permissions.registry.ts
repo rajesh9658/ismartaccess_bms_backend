@@ -484,6 +484,13 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     description: 'Roll back published gateway configuration releases',
     implies: ['config.read'],
   },
+  {
+    code: 'tag.global.manage',
+    name: 'Manage Global Tag Dictionary',
+    category: 'config_engine',
+    description: 'Create, edit, and deprecate global canonical tags across all tenants in Config Engine',
+    implies: ['config.read', 'catalog.manage'],
+  },
 ];
 
 export const PERMISSION_MAP = new Map<string, PermissionDefinition>(
@@ -535,8 +542,13 @@ export const CONFIG_ENGINE_PERMISSION_CODES = [
   'release.rollback',
 ] as const;
 
+export const CONFIG_ENGINE_SUPER_ADMIN_PERMISSION_CODES = [
+  ...CONFIG_ENGINE_PERMISSION_CODES,
+  'tag.global.manage',
+] as const;
+
 const CONFIG_ENGINE_ROLE_TIERS: Partial<Record<UserRole, readonly string[]>> = {
-  SUPER_ADMIN: CONFIG_ENGINE_PERMISSION_CODES,
+  SUPER_ADMIN: CONFIG_ENGINE_SUPER_ADMIN_PERMISSION_CODES,
   ADMIN: CONFIG_ENGINE_PERMISSION_CODES,
   MANAGER: ['config.read', 'gateway.claim', 'gateway.configure', 'gateway.approve', 'release.publish', 'release.rollback'],
   ZONE_MANAGER: ['config.read', 'gateway.claim', 'gateway.configure', 'gateway.approve'],
@@ -554,6 +566,15 @@ const CONFIG_ENGINE_ROLE_TIERS: Partial<Record<UserRole, readonly string[]>> = {
 };
 
 /**
+ * Full effective permission set emitted for SUPER_ADMIN across auth, profile, and token introspection.
+ */
+export function getSuperAdminPermissions(): string[] {
+  return Array.from(
+    new Set(['*', ...ALL_PERMISSION_CODES, ...CONFIG_ENGINE_SUPER_ADMIN_PERMISSION_CODES])
+  );
+}
+
+/**
  * Derive fine-grained Config Engine capabilities from the user's BMS role and resolved permissions.
  * Additive: never replaces coarse BMS permission codes.
  */
@@ -563,8 +584,8 @@ export function deriveConfigEnginePermissions(
 ): string[] {
   const out = new Set<string>();
 
-  if (resolvedPermissions.includes('*')) {
-    CONFIG_ENGINE_PERMISSION_CODES.forEach((c) => out.add(c));
+  if (resolvedPermissions.includes('*') || role === UserRole.SUPER_ADMIN) {
+    CONFIG_ENGINE_SUPER_ADMIN_PERMISSION_CODES.forEach((c) => out.add(c));
     return Array.from(out);
   }
 
@@ -575,7 +596,7 @@ export function deriveConfigEnginePermissions(
   }
 
   for (const perm of resolvedPermissions) {
-    if ((CONFIG_ENGINE_PERMISSION_CODES as readonly string[]).includes(perm)) {
+    if ((CONFIG_ENGINE_SUPER_ADMIN_PERMISSION_CODES as readonly string[]).includes(perm)) {
       out.add(perm);
     }
     if (perm === 'site:read' || perm === 'device:read' || perm === 'template:read' || perm === 'tag:read' || perm === 'asset:read') {

@@ -4,6 +4,12 @@ import { hasPermission, isSuperAdminUser, BMSUser } from '../common/utils/api-cl
 import jwt from 'jsonwebtoken';
 import { redis, redisKey } from '../config/redis';
 import { redactLogValue, requestPathForLog } from '../common/utils/log-redaction';
+import {
+  ALL_PERMISSION_CODES,
+  deriveConfigEnginePermissions,
+  getSuperAdminPermissions,
+} from '../modules/rbac/permissions.registry';
+import { UserRole } from '../generated/prisma/client';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -172,6 +178,19 @@ async function runAuthSecurityTests() {
   keys.delete(legacyKey);
   await jwtService.revokeToken(tokenForTest, 120);
   assert(await jwtService.isTokenRevoked(tokenForTest), 'Hashed revocations are checked');
+
+  console.log('\n--- Section 6: SuperAdmin Config Engine & Tag Global Capabilities ---');
+  const superAdminPerms = getSuperAdminPermissions();
+  assert(superAdminPerms.includes('*'), 'SuperAdmin permissions include wildcard *');
+  assert(superAdminPerms.includes('tag.global.manage'), 'SuperAdmin permissions include tag.global.manage');
+  assert(superAdminPerms.includes('catalog.manage'), 'SuperAdmin permissions include catalog.manage');
+  for (const code of ALL_PERMISSION_CODES) {
+    assert(superAdminPerms.includes(code), `SuperAdmin permissions include registered code ${code}`);
+  }
+  const derivedSuper = deriveConfigEnginePermissions(UserRole.SUPER_ADMIN, ['*']);
+  assert(derivedSuper.includes('tag.global.manage'), 'Derived Config Engine permissions for SUPER_ADMIN include tag.global.manage');
+  const derivedAdmin = deriveConfigEnginePermissions(UserRole.ADMIN, ['device:write']);
+  assert(!derivedAdmin.includes('tag.global.manage'), 'Tenant ADMIN does not receive tag.global.manage by default');
 
   console.log('\n✨ All Authentication, RBAC, Multi-Tenant, and Security tests passed successfully!\n');
   process.exit(0);

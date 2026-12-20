@@ -16,7 +16,7 @@ import {
 } from '../identity.dto';
 import { apiKeyRepository } from '../infrastructure/repositories/api-key.repository';
 import { apiKeyService } from './api-key.service';
-import { deriveConfigEnginePermissions } from '../../rbac/permissions.registry';
+import { deriveConfigEnginePermissions, getSuperAdminPermissions } from '../../rbac/permissions.registry';
 import { permissionResolver } from '../../rbac/permission-resolver';
 import { accessScopeResolver } from '../../rbac/access-scope-resolver';
 import { userLocationMappingRepository } from '../../location/user-location-mapping.repository';
@@ -27,7 +27,7 @@ import {
   ConflictError,
   TooManyRequestsError,
 } from '../../../common/errors/HttpErrors';
-import { UserStatus, ScopeType } from '../../../generated/prisma/client';
+import { UserRole, UserStatus, ScopeType } from '../../../generated/prisma/client';
 import { prisma } from '../../../config/prisma';
 import { env } from '../../../config/env';
 import { notificationService } from '../../notifications/application/notification.service';
@@ -514,7 +514,7 @@ export class AuthService {
 
     switch (user.role) {
       case 'SUPER_ADMIN':
-        permissions.push('*');
+        permissions.push(...getSuperAdminPermissions());
         break;
       case 'ADMIN':
         permissions.push('user:read', 'user:write', 'device:read', 'device:write', 'report:read', 'ticket:read', 'ticket:write');
@@ -695,8 +695,11 @@ export class AuthService {
       throw err;
     }
 
+    const isSuperAdmin = user.role === UserRole.SUPER_ADMIN || resolvedPermissions.includes('*');
     const granularPermissions = deriveConfigEnginePermissions(user.role, resolvedPermissions);
-    const permissions = [...new Set([...resolvedPermissions, ...granularPermissions])];
+    const permissions = isSuperAdmin
+      ? getSuperAdminPermissions()
+      : [...new Set([...resolvedPermissions, ...granularPermissions])];
 
     const scope = await accessScopeResolver.resolve(user.id);
     const allTenantSites = scope.all || scope.operationalSiteIds === null;

@@ -23,6 +23,7 @@ import { NotificationService } from '../notifications/application/notification.s
 import { env } from '../../config/env';
 import logger from '../../common/utils/logger';
 import { permissionResolver } from '../rbac/permission-resolver';
+import { getSuperAdminPermissions } from '../rbac/permissions.registry';
 import { resolveOrCreateRoleForFeatures } from '../rbac/feature-role-converter';
 import { roleAssignmentGuard } from '../rbac/role-assignment.guard';
 import { roleRepository } from '../rbac/role.repository';
@@ -988,7 +989,7 @@ export class UserService {
       roles: [userRole],
       roleMetadata,
       isRootUser: isSuperAdmin,
-      permissions: resolvedPermissions,
+      permissions: isSuperAdmin ? getSuperAdminPermissions() : resolvedPermissions,
 
       // Multi-tenant & Organization Scoping
       companyId: dbUser?.companyId ?? user.companyId ?? null,
@@ -1019,4 +1020,4 @@ export class UserService {
   }
 }
 
-export const userService = new UserService();
+export const userService = new UserService();
